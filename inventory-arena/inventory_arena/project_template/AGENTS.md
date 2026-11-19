@@ -40,11 +40,16 @@ evaluation, follow the manager skill's delegation boundary for that work.
   stack.
 - Treat Inventory Lab as the source of truth for topology, transitions, demand,
   lead times, costs, rewards, constraints, and KPIs.
-- For Arena experiments, export a frozen policy bundle and provide a project
-  evaluation config plus named input paths for the explicit **Evaluation** stage.
-  Arena executes that stage through `scripts/run-evaluation.sh` by default,
-  using explicit code execution. `scripts/evaluate_inventory_lab.py` owns the
-  Inventory Lab settings and CLI; Arena treats them as opaque project data.
+- For Arena experiments, export a frozen policy bundle and provide it as the
+  `policy_bundle` input for the explicit **Evaluation** stage. Add `catalog`
+  only for a project-owned scenario catalog. The project's root `evaluation/`
+  directory owns shared settings and the protocol. Keep `SCENARIO`, `HORIZON`,
+  `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as constants in
+  `evaluation/run.sh`; it passes them to `evaluation/evaluate_inventory_lab.py`
+  as CLI flags. The installed protocol has 90 warmup days and 365 measurement
+  days, with a total horizon of 455 days. Do not provide separate scenario,
+  protocol, or runtime settings per experiment or create an evaluator config file.
+  Arena hashes the whole evaluation directory and declared inputs for each attempt.
   The runner can be customized for SSH, file transfers, or Slurm. Development
   smoke results do not replace its generic receipt and successful runner job.
 - Require reproducible commands, configurations, seeds, baselines, bundle
@@ -59,9 +64,10 @@ boundaries.
 - `configs/`: experiment and policy configuration.
 - `plans/`: user-approved experiment plans.
 - `src/`: experiment implementations.
-- `scripts/run-evaluation.sh`: customizable evaluation execution entry point.
-- `scripts/evaluate_inventory_lab.py`: default tool adapter and native results.
-- `scripts/evaluation_contract.py`: request loading, input hashing, and result publishing.
+- `evaluation/run.sh`: execution entry point and shared evaluation constants.
+- `evaluation/protocol.yaml`: shared warmup, measurement, and episode settings.
+- `evaluation/evaluate_inventory_lab.py`: default tool adapter and native results.
+- `evaluation/evaluation_contract.py`: request loading, input hashing, and result publishing.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
@@ -70,8 +76,9 @@ boundaries.
 The nearest ancestor containing `.arena/` determines the Arena project root,
 independently of Git boundaries. `project init` creates a tracked marker for
 empty projects. Run project commands within that directory or its descendants.
-`project update` installs a missing evaluation runner and preserves an existing
-script, including local customizations.
+`project update` adds missing evaluation files and preserves existing scripts
+and settings, including older files outside `evaluation/`. Migrate custom
+commands and any `evaluation.runner` override explicitly when adopting this layout.
 
 For an Arena experiment with slug `<slug>`:
 

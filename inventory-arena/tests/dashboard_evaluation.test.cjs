@@ -119,10 +119,10 @@ test("evaluation jobs appear separately and expose their stage in job details", 
     prompt: JSON.stringify({
       schema_version: 1,
       request_id: "request-1",
-      config_path: "configs/accuracy.json",
+      evaluation_path: "evaluation",
       inputs: { predictions: "data/predictions.csv" },
-      input_hashes: { "configs/accuracy.json": "a".repeat(64), "data/predictions.csv": "b".repeat(64) },
-      runner: ["bash", "scripts/run-evaluation.sh"],
+      input_hashes: { "evaluation/run.sh": "a".repeat(64), "data/predictions.csv": "b".repeat(64) },
+      runner: ["bash", "evaluation/run.sh"],
       result_path: "runs/example/evaluation-request-1/evaluation.json",
       log_path: "runs/example/evaluation-request-1.log",
     }),
@@ -153,7 +153,8 @@ test("evaluation jobs appear separately and expose their stage in job details", 
   assert.match(context.jobContent.innerHTML, /Stage<\/dt><dd[^>]*>Evaluation<\/dd>/);
   assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>evaluator<\/dd>/);
   assert.match(context.jobContent.innerHTML, />Execution request<\/p>/);
-  assert.match(context.jobContent.innerHTML, /configs\/accuracy.json/);
+  assert.match(context.jobContent.innerHTML, /evaluation_path/);
+  assert.match(context.jobContent.innerHTML, /evaluation\/run.sh/);
   assert.match(context.jobContent.innerHTML, /data\/predictions.csv/);
   assert.match(context.jobContent.innerHTML, /runs\/example\/evaluation-request-1\/evaluation.json/);
   assert.match(context.jobContent.innerHTML, /runs\/example\/evaluation-request-1.log/);

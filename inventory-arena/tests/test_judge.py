@@ -90,9 +90,12 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "During every review, call exactly one lifecycle tool:" in prompt
     assert "Once a lifecycle tool succeeds, end the review" in prompt
     assert "dispatch_experiment_evaluation" in prompt
+    assert "`experiment_id` and optional `inputs`" in prompt
+    assert "`evaluation/run.sh`" in prompt
     assert "Evaluation uses explicit code execution without an agent or model" in prompt
     assert "configured project runner" in prompt
-    assert "configuration file in `config_path`" in prompt
+    assert "project's root `evaluation/` directory" in prompt
+    assert "config_path" not in prompt
     assert "interpreting their tool-specific schemas" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt

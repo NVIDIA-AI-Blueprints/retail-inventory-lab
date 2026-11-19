@@ -23,13 +23,18 @@ Arena and returns control to you. The judge reviews completed jobs and requests
 follow-up development, dispatches evaluation, records success or failure, or
 pauses for human intervention.
 
-Development prepares a project-owned YAML or JSON evaluation config and named
-input paths. For the default Inventory Lab adapter, these identify the frozen
-policy bundle, protocol, optional catalog, and settings such as scenario and
-horizon. Once those inputs are ready, the judge
+The project's root `evaluation/` directory owns settings shared across its
+experiments. For the Inventory Lab adapter, `evaluation/run.sh` defines
+`SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
+constants passed to the adapter as CLI flags. The installed protocol uses 90
+warmup days and 365 measurement days, for a 455-day horizon. Development exports
+a frozen policy bundle and identifies its `policy_bundle` input, plus optional
+`catalog`. No separate evaluator config or per-experiment scenario, protocol, or
+runtime settings are needed. Once those inputs are ready, the judge
 dispatches evaluation as a managed process. Arena launches the configured runner
 with a persisted JSON request, without an evaluator agent or model. The project
-adapter owns its tool's command and settings; Arena hashes the declared inputs
+adapter owns its tool's command and settings; Arena hashes the entire evaluation
+directory and declared inputs, excluding `__pycache__` directories,
 and validates a generic receipt. Evaluation consumes the supplied candidate
 without training, tuning, or changing it. It writes results and a receipt
 without editing the developer's report. Candidate changes
@@ -87,9 +92,12 @@ and refreshed by `project update`.
 
 ## Find Experiment Artifacts
 
-Arena creates these paths under the initialized project:
+Project initialization installs shared evaluation files. Arena creates an
+experiment's paths beneath the same project:
 
 ```text
+evaluation/run.sh        # Shared settings and execution entry point
+evaluation/protocol.yaml # Shared Inventory Lab protocol
 plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
 src/<slug>/              # Policy code and reproduction scripts
 src/<slug>/README.md     # Final experiment report
@@ -105,8 +113,9 @@ parent so lineage remains traceable. Finalization preserves the plan.
 
 The experiment record's `evaluation` field preserves the requested inputs and
 `evaluation.result_path` locates the receipt. The receipt records complete
-metrics and independently computed hashes for the config and declared inputs. Use those artifacts to
-check which frozen candidate and protocol produced a result.
+metrics and independently computed hashes for the whole evaluation directory
+and declared inputs. Use those artifacts to check which frozen candidate,
+settings, protocol, and evaluator code produced a result.
 
 Development simulation and training jobs can run locally, remotely, or on Slurm.
 The installed policy-development and Slurm skills guide agents through those

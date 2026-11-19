@@ -215,9 +215,6 @@ def build_mcp_server(
     @_tool_errors
     async def dispatch_experiment_evaluation(
         experiment_id: ExperimentId,
-        config_path: Annotated[
-            str, Field(description="Evaluator-owned configuration file relative to the project root."),
-        ],
         inputs: Annotated[
             dict[str, str] | None,
             Field(description="Named project-relative input files or directories; the evaluator defines their names."),
@@ -225,7 +222,7 @@ def build_mcp_server(
     ) -> str:
         """Run the configured evaluator as a managed process without an agent."""
         return await experiment_operations.dispatch_experiment_evaluation(
-            experiment_id, config_path, inputs,
+            experiment_id, inputs,
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)

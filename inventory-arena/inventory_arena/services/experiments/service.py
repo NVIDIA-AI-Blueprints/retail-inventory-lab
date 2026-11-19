@@ -212,7 +212,7 @@ class ExperimentService(ApplicationService):
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
         if experiment.evaluation is not None:
             evaluation = experiment.evaluation.model_dump()
-            for name in ("config_path", "result_path", "log_path"):
+            for name in ("evaluation_path", "result_path", "log_path"):
                 evaluation[name] = resolve_project_path(self._repo_root, evaluation[name]).relative_to(self._repo_root)
             evaluation["inputs"] = {
                 name: resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
@@ -504,11 +504,10 @@ class ExperimentService(ApplicationService):
         self,
         experiment_id: str,
         *,
-        config_path: str,
         inputs: dict[str, str] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch a frozen-policy evaluation through the configured runner.
+        """Dispatch the project evaluator against frozen experiment inputs.
 
         Every attempt owns a fresh output directory and process job. Input
         hashes and the request identity bind finalization to this exact attempt.
@@ -536,15 +535,17 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
             if experiment.run_dir_path is None or experiment.report_md_path is None:
                 raise ExperimentActionRejectedError("Experiment must have run and report paths before evaluation.")
-            configuration = self._relative_input_path(config_path)
+            evaluation_path = self._relative_input_path("evaluation")
+            if not self.artifact_path(evaluation_path).is_dir():
+                raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
             declared_inputs = {name: self._relative_input_path(path) for name, path in (inputs or {}).items()}
             request_id = str(uuid4())
             result_path = experiment.run_dir_path / f"evaluation-{request_id}" / "evaluation.json"
             spec = EvaluationSpec(
                 request_id=request_id,
-                config_path=configuration,
+                evaluation_path=evaluation_path,
                 inputs=declared_inputs,
-                input_hashes=evaluation_input_hashes(self._repo_root, configuration, declared_inputs),
+                input_hashes=evaluation_input_hashes(self._repo_root, evaluation_path, declared_inputs),
                 runner=list(self._evaluation_runner),
                 result_path=result_path,
                 log_path=result_path.parent.with_suffix(".log"),

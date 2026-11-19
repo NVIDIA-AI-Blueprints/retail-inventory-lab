@@ -5,45 +5,38 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import subprocess
-import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import yaml
-
 if TYPE_CHECKING:
-    from inventory_arena.project_template.scripts.evaluation_contract import (
+    from inventory_arena.project_template.evaluation.evaluation_contract import (
         EvaluationRequest,
         load_request,
         publish_result,
         verify_inputs,
     )
 else:
-    # Initialized projects need only their own environment and scripts directory.
+    # Initialized projects need only their own environment and evaluator folder.
     from evaluation_contract import EvaluationRequest, load_request, publish_result, verify_inputs
 
 
-def _settings(config_path: Path) -> dict[str, str | int]:
-    """Validate the adapter's small, explicit set of native evaluator settings."""
-    payload = yaml.safe_load(config_path.read_text(encoding="utf-8"))
-    allowed = {"scenario", "horizon", "device", "num_envs", "policy_seed"}
-    if not isinstance(payload, dict) or payload.keys() - allowed:
-        raise ValueError(f"Inventory Lab configuration accepts only: {', '.join(sorted(allowed))}")
-    settings = {"device": "cpu", "num_envs": 1, "policy_seed": 0, **payload}
+def _validate_settings(settings: dict[str, str | int]) -> None:
+    """Validate fixed settings supplied by the project's runner script."""
     for name in ("scenario", "device"):
-        if not isinstance(settings.get(name), str) or not settings[name].strip():
+        value = settings.get(name)
+        if not isinstance(value, str) or not value.strip():
             raise ValueError(f"{name} must be a nonempty string")
     for name in ("horizon", "num_envs", "policy_seed"):
         value = settings.get(name)
         minimum = 0 if name == "policy_seed" else 1
         if type(value) is not int or value < minimum:
             raise ValueError(f"{name} must be an integer >= {minimum}")
-    if settings["policy_seed"] > 2**63 - 1:
-        raise ValueError("policy_seed must fit in a nonnegative signed 64-bit integer")
-    return settings
+        if name == "policy_seed" and value > 2**63 - 1:
+            raise ValueError("policy_seed must fit in a nonnegative signed 64-bit integer")
 
 
 def _bundle_identity(bundle: Path) -> str:
@@ -60,13 +53,15 @@ def _bundle_identity(bundle: Path) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _native_command(request: EvaluationRequest, settings: dict[str, str | int]) -> list[str]:
+def _native_command(request: EvaluationRequest, protocol_path: Path, settings: dict[str, str | int]) -> list[str]:
     """Build native arguments while keeping simulator-specific options here."""
-    required = {"policy_bundle", "protocol"}
+    required = {"policy_bundle"}
     if not required <= request.inputs.keys() or request.inputs.keys() - required - {"catalog"}:
-        raise ValueError("Inventory Lab inputs require policy_bundle and protocol, with optional catalog")
-    if not request.inputs["policy_bundle"].is_dir() or not request.inputs["protocol"].is_file():
-        raise ValueError("policy_bundle must be a directory and protocol must be a file")
+        raise ValueError("Inventory Lab inputs require policy_bundle, with optional catalog")
+    if not request.inputs["policy_bundle"].is_dir():
+        raise ValueError("policy_bundle must be a directory")
+    if not protocol_path.is_file() or not protocol_path.is_relative_to(request.evaluation_path):
+        raise ValueError("Protocol must be a file within the evaluator directory")
     if "catalog" in request.inputs and not request.inputs["catalog"].is_dir():
         raise ValueError("catalog must be a directory")
     command = [
@@ -78,7 +73,7 @@ def _native_command(request: EvaluationRequest, settings: dict[str, str | int]) 
         "--bundle",
         str(request.inputs["policy_bundle"]),
         "--protocol",
-        str(request.inputs["protocol"]),
+        str(protocol_path),
         "--output",
         str(request.output_directory / "native"),
         "--request-id",
@@ -91,13 +86,20 @@ def _native_command(request: EvaluationRequest, settings: dict[str, str | int]) 
     return command
 
 
-def evaluate(request_path: Path, output_directory: Path) -> None:
+def evaluate(
+    request_path: Path,
+    output_directory: Path,
+    *,
+    protocol_path: Path,
+    settings: dict[str, str | int],
+) -> None:
     """Run the native evaluator and publish verified numeric metrics and artifacts."""
     request = load_request(request_path, output_directory)
-    settings = _settings(request.config_path)
-    command = _native_command(request, settings)
+    _validate_settings(settings)
+    protocol_path = protocol_path.resolve()
+    command = _native_command(request, protocol_path, settings)
     bundle_hash = _bundle_identity(request.inputs["policy_bundle"])
-    protocol_hash = hashlib.sha256(request.inputs["protocol"].read_bytes()).hexdigest()
+    protocol_hash = hashlib.sha256(protocol_path.read_bytes()).hexdigest()
     # Recheck after loading configuration and provenance so a changed input can
     # never silently become the basis for a new request identity.
     verify_inputs(request)
@@ -137,11 +139,30 @@ def evaluate(request_path: Path, output_directory: Path) -> None:
     )
 
 
-def main() -> None:
-    """Accept Arena's two positional runner arguments and execute the adapter."""
-    if len(sys.argv) != 3:
-        raise SystemExit("Usage: evaluate_inventory_lab.py REQUEST_JSON OUTPUT_DIRECTORY")
-    evaluate(Path(sys.argv[1]), Path(sys.argv[2]))
+def main(argv: list[str] | None = None) -> None:
+    """Read fixed runner settings and Arena's positional request/output arguments."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--horizon", type=int, required=True)
+    parser.add_argument("--device", required=True)
+    parser.add_argument("--num-envs", type=int, required=True)
+    parser.add_argument("--policy-seed", type=int, required=True)
+    parser.add_argument("--protocol", type=Path, required=True)
+    parser.add_argument("request_path", type=Path)
+    parser.add_argument("output_directory", type=Path)
+    arguments = parser.parse_args(argv)
+    evaluate(
+        arguments.request_path,
+        arguments.output_directory,
+        protocol_path=arguments.protocol,
+        settings={
+            "scenario": arguments.scenario,
+            "horizon": arguments.horizon,
+            "device": arguments.device,
+            "num_envs": arguments.num_envs,
+            "policy_seed": arguments.policy_seed,
+        },
+    )
 
 
 if __name__ == "__main__":

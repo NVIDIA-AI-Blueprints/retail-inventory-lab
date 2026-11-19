@@ -44,8 +44,8 @@ During every review, call exactly one lifecycle tool:
 
 - `dispatch_experiment_development` for missing development, input preparation,
   evaluation configuration, or report work that requires changing project files.
-- `dispatch_experiment_evaluation` when development provides an evaluation
-  configuration file and the named input paths required by the project runner.
+- `dispatch_experiment_evaluation` when development provides the named input
+  paths required by the project's root `evaluation/` runner.
   Use this tool for the required evaluation stage and for evaluation-only retries.
 - `finish_experiment` only after the explicit evaluation job has completed with
   a valid persisted receipt and the requested report is complete. Supply exactly
@@ -67,24 +67,27 @@ the existing thread cannot be resumed.
 
 ## Explicit Evaluation
 
-Dispatch evaluation with `experiment_id`, the project-relative YAML or JSON
-configuration file in `config_path`, and `inputs`, a mapping from runner-defined
-names to project-relative files or directories. Read project guidance and the
-developer's report to identify the runner's required settings and input names.
-Declare every file or directory consumed by evaluation so it is included in
-the input snapshot. Arena hashes the configuration and declared inputs without
-interpreting their tool-specific schemas.
+Dispatch evaluation with `experiment_id` and optional `inputs`, a mapping from
+runner-defined names to project-relative files or directories. Read project
+guidance and the developer's report to identify the runner's required input
+names. The project's root `evaluation/` directory owns the shared execution
+settings and protocol; do not supply scenario, horizon, runtime, or protocol
+settings per experiment. Declare every candidate input consumed by evaluation
+so it is included in the snapshot. Arena hashes the whole evaluation directory
+and declared inputs without interpreting their tool-specific schemas.
 
 Arena's built-in evaluation process executes the configured project runner with
 a JSON request and local output directory. Project initialization installs
-`scripts/run-evaluation.sh`; its project adapter owns the evaluation command.
+`evaluation/run.sh`; its project adapter owns the evaluation command. Shared
+project settings live as constants in that script and are passed to its adapter
+as command-line flags. No separate evaluator configuration file is required.
 The script may implement SSH, file staging, or Slurm and must wait for completion
 and collect its receipt and artifacts locally before exiting zero.
 Evaluation uses explicit code execution without an agent or model. Developer
 execution settings are not inherited. Evaluation consumes the frozen inputs
 without training, tuning, or modifying them. If inputs need to change, dispatch
 development before evaluating the revised candidate. The runner independently
-hashes the files it evaluates and writes a generic receipt containing
+hashes the evaluation directory and inputs it uses and writes a generic receipt containing
 `schema_version`, `status`, `request_id`, `input_hashes`, `metrics`, and `artifacts`;
 it does not author the developer's report. Do not infer evaluation success from
 job status alone: read the receipt and check the request ID, input hashes,

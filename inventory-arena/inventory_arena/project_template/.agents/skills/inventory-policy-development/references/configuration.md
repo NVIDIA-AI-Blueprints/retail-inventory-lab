@@ -120,41 +120,43 @@ adapter is valid only when those contracts match. Report a rejected checkpoint
 selection as a rejection rather than a successful policy result.
 
 For Arena's explicit evaluation stage, export the directory contract described
-in [policy-design.md](policy-design.md#arena-evaluator-bundles). Write a project
-adapter config such as `configs/evaluation/candidate.yaml`:
+in [policy-design.md](policy-design.md#arena-evaluator-bundles). The root
+`evaluation/` directory owns settings shared across experiments. Keep them as
+constants in `evaluation/run.sh`, which passes them to the Lab adapter as CLI flags:
 
-```yaml
-scenario: constrained_economic_sku_classes
-horizon: 365
-device: cpu
-num_envs: 1
-policy_seed: 0
+```bash
+SCENARIO="constrained_economic_sku_classes"
+HORIZON=455
+DEVICE="cpu"
+NUM_ENVS=1
+POLICY_SEED=0
+PROTOCOL="evaluation/protocol.yaml"
 ```
 
-Use the approved horizon and protocol rather than copying this example budget.
-Record the config path and named input paths in the developer's report:
+The installed protocol uses 90 warmup days and 365 measurement days. All
+experiments in the project use these same settings and protocol. Do not create
+a separate evaluator config or pass scenario, protocol, or runtime settings per
+experiment. Record the candidate's named input paths in the developer's report:
 
 ```json
 {
-  "config_path": "configs/evaluation/candidate.yaml",
   "inputs": {
-    "policy_bundle": "runs/candidate/bundle",
-    "protocol": "configs/evaluation/final.yaml"
+    "policy_bundle": "runs/candidate/bundle"
   }
 }
 ```
 
 Add an input named `catalog` for a project-owned scenario catalog directory.
-Arena hashes this config and the declared inputs without interpreting their
-schemas. `scripts/evaluate_inventory_lab.py` owns Lab settings and invokes the
+Arena hashes the whole evaluation directory and declared inputs without
+interpreting their schemas. `evaluation/evaluate_inventory_lab.py` invokes the
 native CLI, whose separate inputs can also be used for development checks:
 
 ```bash
 uv run python -m inventory_lab.evaluation \
   --bundle runs/candidate/bundle \
   --scenario constrained_economic_sku_classes \
-  --protocol configs/evaluation/final.yaml \
-  --horizon 365 \
+  --protocol evaluation/protocol.yaml \
+  --horizon 455 \
   --device cpu \
   --num-envs 1 \
   --policy-seed 0 \
@@ -164,7 +166,7 @@ uv run python -m inventory_lab.evaluation \
 Add `--catalog` for a project-owned scenario catalog. The adapter writes native
 results under the attempt's `native/` directory, then publishes the generic
 `evaluation.json` receipt with actual input hashes and native metrics. Customize
-`scripts/run-evaluation.sh` for SSH, transfers, or Slurm; it must collect the
+`evaluation/run.sh` for SSH, transfers, or Slurm; it must collect the
 complete output locally before returning zero. No evaluator agent constructs
 or executes the command.
 Do not manually fabricate or overwrite a receipt to complete an experiment.

@@ -35,7 +35,7 @@ request = json.loads(request_path.read_text())
 assert request_path.is_absolute()
 assert output.is_absolute()
 assert not output.exists()
-mode = json.loads(Path(request['config_path']).read_text())['mode']
+mode = json.loads((Path(request['evaluation_path']) / 'settings.json').read_text())['mode']
 Path('runner-invocation.json').write_text(json.dumps({
     'request': request,
     'request_path': str(request_path),
@@ -66,30 +66,34 @@ if mode != 'missing':
     (output / 'evaluation.json').write_text('{' if mode == 'malformed' else json.dumps(receipt))
 if mode == 'changed-input':
     Path(request['inputs']['dataset']).write_text('changed after launch')
+if mode == 'changed-evaluation':
+    (Path(request['evaluation_path']) / 'constants.py').write_text('THRESHOLD = 0.9')
 print('worker finished', flush=True)
 raise SystemExit(7 if mode == 'nonzero' else 0)
 """
 
 
 def _request(root: Path, mode: str = "success", *, runner: list[str] | None = None) -> EvaluationProcessRequest:
-    """Create a generic toy evaluator with frozen config and dataset files."""
-    config = root / "evaluation-config.json"
+    """Freeze a complete toy evaluation program and its declared dataset."""
+    evaluation = root / "evaluation"
+    evaluation.mkdir(exist_ok=True)
+    config = evaluation / "settings.json"
     config.write_text(json.dumps({"mode": mode}), encoding="utf-8")
     dataset = root / "input.txt"
     if not dataset.exists():
         dataset.write_text("Toy dataset", encoding="utf-8")
-    script = root / "runner.py"
+    script = evaluation / "runner.py"
     if not script.exists():
         script.write_text(_RUNNER_SOURCE, encoding="utf-8")
     inputs = {"dataset": Path("input.txt")}
     return EvaluationProcessRequest(
-        config_path=Path("evaluation-config.json"),
+        evaluation_path=Path("evaluation"),
         inputs=inputs,
-        input_hashes=evaluation_input_hashes(root, Path("evaluation-config.json"), inputs),
+        input_hashes=evaluation_input_hashes(root, Path("evaluation"), inputs),
         result_path=Path("evaluation-result/evaluation.json"),
         log_path=Path("evaluation.log"),
         request_id="request-1",
-        runner=[sys.executable, "runner.py"] if runner is None else runner,
+        runner=[sys.executable, "evaluation/runner.py"] if runner is None else runner,
     )
 
 
@@ -108,7 +112,7 @@ def _install_worker(monkeypatch: pytest.MonkeyPatch) -> list[tuple[tuple[str, ..
     async def spawn(*argv: str, **kwargs: Any) -> asyncio.subprocess.Process:
         """Run the project script with its request and output arguments."""
         calls.append((argv, kwargs))
-        assert argv[:2] == (sys.executable, "runner.py")
+        assert argv[:2] == (sys.executable, "evaluation/runner.py")
         return await real_spawn(*argv, **kwargs)
 
     monkeypatch.setattr(evaluation_module.asyncio, "create_subprocess_exec", spawn)
@@ -180,9 +184,8 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
 
 def test_evaluation_backend_runs_configured_script_with_request_and_output(tmp_path: Path) -> None:
     """A configured runner receives the JSON contract as two literal absolute paths."""
-    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     literal_argument = "literal; $(touch unexpected-file)"
-    request = _request(tmp_path, runner=[sys.executable, "runner.py", literal_argument])
+    request = _request(tmp_path, runner=[sys.executable, "evaluation/runner.py", literal_argument])
     backend = _backend(tmp_path)
 
     async def run() -> str:
@@ -209,13 +212,12 @@ def test_evaluation_backend_runs_configured_script_with_request_and_output(tmp_p
 @pytest.mark.parametrize(
     "mode",
     ["nonzero", "missing", "malformed", "wrong-request", "failed-receipt", "wrong-hashes", "invalid-metrics",
-     "missing-artifact", "changed-input"],
+     "missing-artifact", "changed-input", "changed-evaluation"],
 )
 def test_evaluation_backend_requires_valid_receipt_from_configured_runner(tmp_path: Path, mode: str) -> None:
     """Custom execution still requires a matching complete receipt and zero exit."""
-    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     backend = _backend(tmp_path)
-    request = _request(tmp_path, mode, runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, mode, runner=[sys.executable, "evaluation/runner.py"])
 
     async def run() -> None:
         """Reject unproven success regardless of which runner executed the command."""
@@ -253,7 +255,9 @@ def test_evaluation_backend_rejects_failed_or_unproven_results(
 
 
 @pytest.mark.parametrize(
-    "field", ["result_path", "log_path", "config_path", "input", "hashes", "output-name", "input-output"]
+    "field",
+    ["result_path", "log_path", "evaluation_path", "input", "hashes", "output-name", "input-output",
+     "evaluation-changed", "evaluation-log"],
 )
 def test_evaluation_backend_rejects_unsafe_request_before_launch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
@@ -262,7 +266,7 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
     request = _request(tmp_path).model_dump()
-    if field in {"result_path", "log_path", "config_path"}:
+    if field in {"result_path", "log_path", "evaluation_path"}:
         request[field] = tmp_path.parent / "escaped-file"
     elif field == "input":
         request["inputs"] = {"dataset": Path("../outside-input")}
@@ -270,6 +274,10 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
         request["input_hashes"] = {}
     elif field == "output-name":
         request["result_path"] = Path("evaluation-result/wrong.json")
+    elif field == "evaluation-changed":
+        (tmp_path / "evaluation/constants.py").write_text("THRESHOLD = 0.9", encoding="utf-8")
+    elif field == "evaluation-log":
+        request["log_path"] = Path("evaluation/worker.log")
     else:
         request["inputs"] = {"dataset": Path(".")}
 
@@ -285,8 +293,7 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
 @pytest.mark.parametrize("artifact", ["request", "log"])
 def test_evaluation_backend_preserves_existing_runner_artifacts(tmp_path: Path, artifact: str) -> None:
     """A runner cannot overwrite a request or log left by an earlier attempt."""
-    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
-    request = _request(tmp_path, runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, runner=[sys.executable, "evaluation/runner.py"])
     artifact_path = tmp_path / (request.request_path if artifact == "request" else request.log_path)
     artifact_path.write_text("existing artifact", encoding="utf-8")
     backend = _backend(tmp_path)
@@ -345,10 +352,9 @@ def test_evaluation_backend_stops_configured_runner_and_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A script and its local child processes share the managed cancellation boundary."""
-    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     monkeypatch.setattr(evaluation_module, "_SHUTDOWN_TIMEOUT_SECONDS", 0.1)
     backend = _backend(tmp_path)
-    request = _request(tmp_path, "wait", runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, "wait", runner=[sys.executable, "evaluation/runner.py"])
 
     async def run() -> None:
         """Cancel a real script after its child has started and verify both stop."""
@@ -365,17 +371,23 @@ def test_evaluation_backend_stops_configured_runner_and_children(
     asyncio.run(run())
 
 
-def test_evaluation_backend_recovers_configured_runner_without_replaying(tmp_path: Path) -> None:
+def test_evaluation_backend_recovers_configured_runner_without_replaying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A completed runner keeps its exact command and can finalize after service restart."""
-    (tmp_path / "runner.py").write_text(_RUNNER_SOURCE, encoding="utf-8")
     backend = _backend(tmp_path)
-    request = _request(tmp_path, runner=[sys.executable, "runner.py"])
+    request = _request(tmp_path, runner=[sys.executable, "evaluation/runner.py"])
 
     async def run() -> None:
         """Recover the durable successful exit without starting another script."""
         thread_id = await backend.new()
         assert (await backend.prompt(thread_id, request.model_dump_json())).state == "completed"
-        (tmp_path / "runner.py").unlink()
+
+        async def fail_spawn(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
+            """Reject replay while keeping the frozen evaluation program intact."""
+            raise AssertionError("Recovery must not launch the evaluation program again.")
+
+        monkeypatch.setattr(evaluation_module.asyncio, "create_subprocess_exec", fail_spawn)
         decision = await _backend(tmp_path).reconcile(
             SubagentJob(
                 subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
@@ -417,6 +429,42 @@ def test_evaluation_backend_stops_worker_and_children(
         assert await backend.job_status(thread_id) is SubagentJobStatus.CANCELLED
         record = backend._read_record(thread_id)
         assert record.phase == "cancelled"
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")
+@pytest.mark.parametrize("operation", ["stop", "close"])
+@pytest.mark.parametrize("changed_path", ["input", "evaluation"])
+def test_evaluation_backend_stops_owned_process_after_input_path_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, operation: str, changed_path: str
+) -> None:
+    """Input symlink changes cannot prevent cancellation of an already owned process."""
+    _install_worker(monkeypatch)
+    backend = _backend(tmp_path)
+    request = _request(tmp_path, "wait")
+
+    async def run() -> None:
+        """Mutate a frozen input path, then stop the real worker and its child."""
+        thread_id = await backend.new()
+        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
+        try:
+            await _wait_for(lambda: _running_request_ready(tmp_path))
+            process = backend._processes[thread_id]
+            child_pid = int((tmp_path / "child.pid").read_text())
+            path = tmp_path / ("input.txt" if changed_path == "input" else "evaluation")
+            path.rename(path.with_name(f"{path.name}-original"))
+            path.symlink_to(tmp_path.parent / f"outside-{changed_path}")
+
+            await (backend.close() if operation == "close" else backend.stop(thread_id))
+
+            assert (await task).state == "cancelled"
+            await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
+            assert backend._read_record(thread_id).phase == "cancelled"
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(run())
 
@@ -569,6 +617,40 @@ def test_evaluation_backend_interrupts_submitted_legacy_request(tmp_path: Path) 
     asyncio.run(run())
 
 
+def test_evaluation_backend_recovers_completed_configuration_file_request(tmp_path: Path) -> None:
+    """Persisted config_path records still finalize using their original file snapshot."""
+    backend = _backend(tmp_path)
+    request = _request(tmp_path)
+    legacy_path = Path("evaluation/settings.json")
+    legacy = request.model_dump(mode="json")
+    legacy.pop("evaluation_path")
+    legacy["config_path"] = legacy_path.as_posix()
+    legacy["input_hashes"] = evaluation_input_hashes(tmp_path, legacy_path, request.inputs)
+    output = tmp_path / request.result_path.parent
+    output.mkdir()
+    (output / "evaluation.json").write_text(json.dumps({
+        "schema_version": 1, "status": "complete", "request_id": request.request_id,
+        "input_hashes": legacy["input_hashes"], "metrics": {"quality": 3.25},
+    }), encoding="utf-8")
+
+    async def run() -> None:
+        """Recover an already successful legacy process without executing it again."""
+        thread_id = await backend.new()
+        state_path = backend._state_path(thread_id)
+        state_path.parent.mkdir(parents=True)
+        state_path.write_text(json.dumps({
+            "request": legacy, "phase": "exited", "return_code": 0,
+        }), encoding="utf-8")
+        decision = await backend.reconcile(SubagentJob(
+            subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+            submission_started=True, prompt=json.dumps(legacy),
+        ))
+        assert decision.action is SubagentReconciliationAction.COMPLETE
+        assert backend._read_record(thread_id).request.evaluation_path == legacy_path
+
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(sys.platform != "linux", reason="Restart process identity requires Linux /proc.")
 def test_evaluation_backend_reconcile_kills_only_matching_process_identity(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -594,6 +676,44 @@ def test_evaluation_backend_reconcile_kills_only_matching_process_identity(
         assert decision.action is SubagentReconciliationAction.INTERRUPT
         await task
         assert not _process_running(process.pid)
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Restart process identity requires Linux /proc.")
+@pytest.mark.parametrize("changed_path", ["input", "evaluation"])
+def test_evaluation_backend_reconcile_stops_orphan_after_input_path_escapes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_path: str
+) -> None:
+    """Restart cleanup relies on saved process ownership when current inputs are unsafe."""
+    _install_worker(monkeypatch)
+    backend = _backend(tmp_path)
+    request = _request(tmp_path, "wait")
+
+    async def run() -> None:
+        """Recover a proven live process after one input path leaves the project."""
+        thread_id = await backend.new()
+        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
+        try:
+            await _wait_for(lambda: _running_request_ready(tmp_path))
+            process = backend._processes[thread_id]
+            child_pid = int((tmp_path / "child.pid").read_text())
+            path = tmp_path / ("input.txt" if changed_path == "input" else "evaluation")
+            path.rename(path.with_name(f"{path.name}-original"))
+            path.symlink_to(tmp_path.parent / f"outside-{changed_path}")
+
+            decision = await _backend(tmp_path).reconcile(SubagentJob(
+                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+                submission_started=True, prompt=request.model_dump_json(),
+            ))
+
+            assert decision.action is SubagentReconciliationAction.INTERRUPT
+            await task
+            await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(run())
 

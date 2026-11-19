@@ -6,4 +6,4 @@
 # file transfers, or scheduler commands here if this project's evaluator needs
 # them. Wait for completion, collect artifacts, and own remote cleanup on stop.
 set -euo pipefail
-exec uv run python scripts/evaluate_custom.py "$@"
+exec uv run python evaluation/evaluate_custom.py "$@"

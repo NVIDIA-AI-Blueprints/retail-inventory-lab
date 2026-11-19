@@ -493,7 +493,7 @@ class EvaluationConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    runner: list[str] = Field(default_factory=lambda: ["bash", "scripts/run-evaluation.sh"], min_length=1)
+    runner: list[str] = Field(default_factory=lambda: ["bash", "evaluation/run.sh"], min_length=1)
 
     @field_validator("runner")
     @classmethod

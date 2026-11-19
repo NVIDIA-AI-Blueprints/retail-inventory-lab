@@ -13,8 +13,8 @@ publishing. Keep simulator semantics in your chosen tool.
 def main() -> None:
     """Explain the missing implementation without creating a success receipt."""
     raise SystemExit(
-        "Implement scripts/evaluate_custom.py for this project's evaluator. "
-        "See scripts/evaluation_contract.py for the request and result helpers."
+        "Implement evaluation/evaluate_custom.py for this project's evaluator. "
+        "See evaluation/evaluation_contract.py for the request and result helpers."
     )
 
 

@@ -30,20 +30,24 @@ import json
 import sys
 from pathlib import Path
 
+SCALE = EVALUATION_SCALE
+WRONG_INPUTS = EVALUATION_WRONG_INPUTS
+FAIL_AFTER_RECEIPT = EVALUATION_FAIL_AFTER_RECEIPT
+
 
 def main():
     """Compute actual input identities and publish the standard result envelope."""
     request_path, output_directory = map(Path, sys.argv[-2:])
     assert request_path.is_absolute() and output_directory.is_absolute()
     request = json.loads(request_path.read_text(encoding="utf-8"))
-    config_path = Path(request["config_path"])
+    evaluation_path = Path(request["evaluation_path"])
     candidate = Path(request["inputs"]["candidate"])
-    config = json.loads(config_path.read_text(encoding="utf-8"))
     numbers = [float(value) for value in candidate.read_text().split()]
-    score = SCORE_EXPRESSION * config["scale"]
+    score = SCORE_EXPRESSION * SCALE
+    files = {candidate, *evaluation_path.rglob("*")}
     hashes = {
         path.as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in (config_path, candidate)
+        for path in files if path.is_file() and "__pycache__" not in path.parts
     }
     output_directory.mkdir(parents=True, exist_ok=False)
     (output_directory / "summary.txt").write_text(str(score), encoding="utf-8")
@@ -51,14 +55,14 @@ def main():
         "schema_version": 1,
         "request_id": request["request_id"],
         "status": "complete",
-        "input_hashes": {} if config.get("wrong_inputs") else hashes,
+        "input_hashes": {} if WRONG_INPUTS else hashes,
         "metrics": {"score": score},
         "artifacts": {"summary": "summary.txt"},
         "metadata": {"evaluator": Path(__file__).name},
     }
     (output_directory / "evaluation.json").write_text(json.dumps(receipt), encoding="utf-8")
     print("Project evaluator completed.", flush=True)
-    if config.get("fail_after_receipt"):
+    if FAIL_AFTER_RECEIPT:
         raise SystemExit(9)
 
 
@@ -74,11 +78,26 @@ def _metric_catalog() -> MetricCatalog:
     )])
 
 
-def _write_runner(root: Path, name: str, expression: str) -> list[str]:
+def _write_runner(
+    root: Path,
+    name: str,
+    expression: str,
+    *,
+    scale: int = 1,
+    failure: str | None = None,
+) -> list[str]:
     """Install an independent evaluator without an Arena or Inventory Lab import."""
-    path = root / name
-    path.write_text(_RUNNER_SOURCE.replace("SCORE_EXPRESSION", expression), encoding="utf-8")
-    return [sys.executable, name]
+    evaluation = root / "evaluation"
+    evaluation.mkdir(exist_ok=True)
+    path = evaluation / name
+    source = (
+        _RUNNER_SOURCE.replace("SCORE_EXPRESSION", expression)
+        .replace("EVALUATION_SCALE", str(scale))
+        .replace("EVALUATION_WRONG_INPUTS", str(failure == "wrong_inputs"))
+        .replace("EVALUATION_FAIL_AFTER_RECEIPT", str(failure == "fail_after_receipt"))
+    )
+    path.write_text(source, encoding="utf-8")
+    return [sys.executable, path.relative_to(root).as_posix()]
 
 
 async def _wait_for_completion(subagents: SubagentService, run_id: str) -> SubagentJob:
@@ -93,11 +112,9 @@ async def _wait_for_completion(subagents: SubagentService, run_id: str) -> Subag
 
 @pytest.mark.parametrize("failure", [None, "fail_after_receipt", "wrong_inputs"])
 def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: str | None) -> None:
-    """Custom tools use generic config, inputs, results, metrics, and job ownership."""
-    runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)")
+    """Custom tools use project constants, named inputs, and managed results."""
+    runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)", scale=2, failure=failure)
     (tmp_path / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
-    settings = {"scale": 2, **({failure: True} if failure is not None else {})}
-    (tmp_path / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
 
     async def run_test() -> None:
         """Drive evaluation and finalization through the owning services."""
@@ -121,7 +138,7 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
         original_report = report.read_bytes()
         try:
             job = await experiments.dispatch_evaluation(
-                experiment.id, config_path="settings.json", inputs={"candidate": "candidate.txt"},
+                experiment.id, inputs={"candidate": "candidate.txt"},
             )
             finished = await _wait_for_completion(subagents, job.run_id)
             spec = experiments.get(experiment.id).evaluation
@@ -132,6 +149,8 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
             request = json.loads(experiments.artifact_path(spec.request_path).read_text(encoding="utf-8"))
             assert request["runner"] == runner
             assert request["inputs"] == {"candidate": "candidate.txt"}
+            assert request["evaluation_path"] == "evaluation"
+            assert "config_path" not in request
             assert "argv" not in request
             assert "Project evaluator completed." in experiments.artifact_path(spec.log_path).read_text()
             assert report.read_bytes() == original_report
@@ -152,7 +171,6 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
 def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
     """Changing only the configured runner selects another implementation."""
     (tmp_path / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
-    (tmp_path / "settings.json").write_text('{"scale": 1}', encoding="utf-8")
     runners = [
         _write_runner(tmp_path, "sum_evaluator.py", "sum(numbers)"),
         _write_runner(tmp_path, "max_evaluator.py", "max(numbers)"),
@@ -180,7 +198,7 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
                 assert experiment.report_md_path is not None
                 experiments.artifact_path(experiment.report_md_path).write_text("# Candidate\n", encoding="utf-8")
                 job = await experiments.dispatch_evaluation(
-                    experiment.id, config_path="settings.json", inputs={"candidate": "candidate.txt"},
+                    experiment.id, inputs={"candidate": "candidate.txt"},
                 )
                 finished = await _wait_for_completion(subagents, job.run_id)
                 assert finished.status is SubagentJobStatus.DONE, finished.response

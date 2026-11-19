@@ -1328,10 +1328,10 @@ def test_subagent_service_passes_evaluation_request_without_agent_instructions(t
         )
         task = EvaluationRequest(
             request_id="evaluation-1",
-            config_path=Path("settings.json"),
+            evaluation_path=Path("evaluation"),
             inputs={"candidate": Path("candidate.bin")},
-            input_hashes={"settings.json": "1" * 64, "candidate.bin": "2" * 64},
-            runner=["bash", "scripts/custom-evaluator.sh"],
+            input_hashes={"evaluation/run.sh": "1" * 64, "candidate.bin": "2" * 64},
+            runner=["bash", "evaluation/run.sh"],
             result_path=Path("runs/evaluation-1/evaluation.json"),
             log_path=Path("runs/evaluation-1.log"),
         ).model_dump_json()

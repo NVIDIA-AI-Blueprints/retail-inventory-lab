@@ -31,12 +31,16 @@ and throughput or memory regressions.
 ## Fair Comparison
 
 For Arena work, an explicit EVALUATE stage follows development. Export a frozen
-policy bundle, write an adapter config, record its named evaluation inputs, and
-let Arena dispatch evaluation using `config_path` and `inputs`.
+policy bundle, record its `policy_bundle` input and optional `catalog`, and let
+Arena dispatch evaluation using the experiment ID and named `inputs`.
 Arena invokes the configured project runner as a managed process with a
 persisted JSON request and output directory. The default
-`scripts/run-evaluation.sh` delegates to `scripts/evaluate_inventory_lab.py`,
-which owns the Lab config schema and constructs the native CLI command.
+`evaluation/run.sh` delegates to `evaluation/evaluate_inventory_lab.py`,
+which constructs the native CLI command from the script's constant settings.
+The shared `evaluation/protocol.yaml` defines 90 warmup days and 365 measurement
+days, for a 455-day horizon. Do not choose separate scenario, protocol, or
+runtime settings per experiment. Arena hashes the whole evaluation directory,
+including its scripts and protocol, along with the named inputs for each attempt.
 No evaluator agent is involved. The adapter keeps native results under
 `native/` and writes Arena's generic receipt with independently computed hashes;
 policy or protocol changes, further training, and report edits belong to

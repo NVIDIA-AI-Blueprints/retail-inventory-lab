@@ -132,6 +132,8 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             "prompt",
             "thread_id",
         }
+        evaluate = next(item for item in tools if item.name == "dispatch_experiment_evaluation")
+        assert set(evaluate.input_schema["properties"]) == {"experiment_id", "inputs"}
         finish = next(item for item in tools if item.name == "finish_experiment")
         assert set(finish.input_schema["properties"]) == {
             "experiment_id",
@@ -161,7 +163,7 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
 
 def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
-    """The public tool forwards evaluator-owned configuration and named inputs."""
+    """The public tool forwards experiment inputs to the shared project evaluator."""
     experiments, subagents, judge_inbox = _services()
     experiment = MagicMock()
     experiment.model_dump.return_value = {"id": "experiment-1", "status": "EVALUATE"}
@@ -177,7 +179,6 @@ def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
                 "dispatch_experiment_evaluation",
                 {
                     "experiment_id": "experiment-1",
-                    "config_path": "configs/custom-evaluator.json",
                     "inputs": {"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
                 },
             )
@@ -187,7 +188,6 @@ def test_mcp_dispatches_explicit_evaluation_inputs() -> None:
     asyncio.run(call_tool())
     experiments.dispatch_evaluation.assert_awaited_once_with(
         "experiment-1",
-        config_path="configs/custom-evaluator.json",
         inputs={"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"},
         action_id=None,
     )

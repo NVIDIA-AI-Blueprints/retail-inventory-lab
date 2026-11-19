@@ -46,7 +46,7 @@ _CASES = [
     ),
     (
         "dispatch_experiment_evaluation",
-        {"experiment_id": "missing", "config_path": "configs/evaluation.yaml", "inputs": {"candidate": "model"}},
+        {"experiment_id": "missing", "inputs": {"candidate": "model"}},
         "experiments",
         "dispatch_evaluation",
         True,

@@ -160,7 +160,7 @@ Arena leaves them untouched. Legacy DiskCache databases are not read or migrated
 Rerun the [installer](getting-started.md#install) to update the CLI from `main`.
 Then run `inventory-arena project update` in existing projects. It replaces
 bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
-installs `scripts/run-evaluation.sh` when missing, and verifies detected manager
+installs `evaluation/run.sh` when missing, and verifies detected manager
 MCP configurations. Existing evaluation scripts and their customizations are
 preserved. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.

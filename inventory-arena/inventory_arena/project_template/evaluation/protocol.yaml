@@ -1,0 +1,27 @@
+# Fixed final evaluation episodes. Keep development and training seeds separate.
+num_episodes: 16
+episode_seeds:
+  - 11003
+  - 22003
+  - 33013
+  - 44017
+  - 55021
+  - 66029
+  - 77023
+  - 88037
+  - 99041
+  - 110017
+  - 121021
+  - 132049
+  - 143053
+  - 154061
+  - 165067
+  - 176081
+warmup_steps: 90
+measurement_steps: 365
+metrics:
+  - total_cost
+  - fill_rate
+  - service_level
+  - var_95
+  - cvar_95

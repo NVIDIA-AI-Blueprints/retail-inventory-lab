@@ -45,12 +45,17 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "without training, tuning, or modifying them" in normalized_prompt
     assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
     assert "configured project runner" in normalized_prompt
-    assert "configuration file in `config_path`" in normalized_prompt
+    assert "`experiment_id` and optional `inputs`" in normalized_prompt
+    assert "project's root `evaluation/` directory" in normalized_prompt
+    assert "`evaluation/run.sh`" in normalized_prompt
+    assert "do not supply scenario, horizon, runtime, or protocol settings per experiment" in normalized_prompt
+    assert "No separate evaluator configuration file is required" in normalized_prompt
     assert "names to project-relative files or directories" in normalized_prompt
-    assert "independently hashes the files it evaluates" in normalized_prompt
+    assert "independently hashes the evaluation directory and inputs it uses" in normalized_prompt
     assert "interpreting their tool-specific schemas" in normalized_prompt
     assert "inventory_lab.evaluation" not in prompt
     assert "policy_bundle" not in prompt
+    assert "config_path" not in prompt
     assert "does not need to copy the receipt's final numbers" in normalized_prompt
     assert "cancel_experiment" in prompt
     assert "block_experiment" in prompt

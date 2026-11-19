@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+import yaml
 
 from inventory_arena.cli.project_setup import create_project_files
 from inventory_arena.services.evaluation import (
@@ -20,6 +22,43 @@ from inventory_arena.services.evaluation import (
     evaluation_input_hashes,
     validate_evaluation_result,
 )
+
+
+def test_default_runner_owns_all_native_settings_and_protocol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The installed runner supplies fixed settings without reading a separate config file."""
+    create_project_files(tmp_path, ())
+    binary_directory = tmp_path / "bin"
+    binary_directory.mkdir()
+    executable = binary_directory / "uv"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "Path('runner-arguments.json').write_text(json.dumps(sys.argv[1:]))\n",
+        encoding="utf-8",
+    )
+    executable.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{binary_directory}{os.pathsep}{os.environ['PATH']}")
+
+    subprocess.run(["bash", "evaluation/run.sh", "request.json", "output"], cwd=tmp_path, check=True)
+
+    command = json.loads((tmp_path / "runner-arguments.json").read_text())
+    assert command[:3] == ["run", "python", "evaluation/evaluate_inventory_lab.py"]
+    assert command[-2:] == ["request.json", "output"]
+    assert dict(zip(command[3:-2:2], command[4:-2:2], strict=True)) == {
+        "--scenario": "constrained_economic_sku_classes",
+        "--horizon": "455",
+        "--device": "cpu",
+        "--num-envs": "1",
+        "--policy-seed": "0",
+        "--protocol": "evaluation/protocol.yaml",
+    }
+    assert not (tmp_path / "configs" / "evaluation.yaml").exists()
+    protocol = yaml.safe_load((tmp_path / "evaluation" / "protocol.yaml").read_text())
+    assert protocol["warmup_steps"] == 90
+    assert protocol["measurement_steps"] == 365
+    assert protocol["num_episodes"] == len(set(protocol["episode_seeds"])) == 16
+    assert protocol["metrics"] == ["total_cost", "fill_rate", "service_level", "var_95", "cvar_95"]
 
 
 def _load_script(path: Path, name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -40,23 +79,22 @@ def adapter_project(
     """Install the real scripts and declare small, frozen evaluator inputs."""
     create_project_files(tmp_path, ())
     monkeypatch.chdir(tmp_path)
-    contract = _load_script(tmp_path / "scripts" / "evaluation_contract.py", "evaluation_contract", monkeypatch)
-    adapter = _load_script(tmp_path / "scripts" / "evaluate_inventory_lab.py", "evaluate_inventory_lab", monkeypatch)
+    contract = _load_script(tmp_path / "evaluation" / "evaluation_contract.py", "evaluation_contract", monkeypatch)
+    adapter = _load_script(tmp_path / "evaluation" / "evaluate_inventory_lab.py", "evaluate_inventory_lab", monkeypatch)
     bundle = tmp_path / "policy"
     bundle.mkdir()
     (bundle / "bundle.json").write_text(
         json.dumps({"format": "staged-policy-v1", "adapter": "child", "files": {}, "entrypoint": "policy.py"}),
         encoding="utf-8",
     )
-    (tmp_path / "protocol.yaml").write_text("episode_seeds: [11]\n", encoding="utf-8")
-    (tmp_path / "configs" / "evaluation.yaml").write_text("scenario: example\nhorizon: 3\n", encoding="utf-8")
-    inputs = {"policy_bundle": Path("policy"), "protocol": Path("protocol.yaml")}
+    (tmp_path / "evaluation" / "protocol.yaml").write_text("episode_seeds: [11]\n", encoding="utf-8")
+    inputs = {"policy_bundle": Path("policy")}
     request = EvaluationRequest(
         request_id="adapter-test",
-        config_path=Path("configs/evaluation.yaml"),
+        evaluation_path=Path("evaluation"),
         inputs=inputs,
-        input_hashes=evaluation_input_hashes(tmp_path, Path("configs/evaluation.yaml"), inputs),
-        runner=["bash", "scripts/run-evaluation.sh"],
+        input_hashes=evaluation_input_hashes(tmp_path, Path("evaluation"), inputs),
+        runner=["bash", "evaluation/run.sh"],
         result_path=Path("runs/attempt/evaluation.json"),
         log_path=Path("runs/attempt.log"),
     )
@@ -107,13 +145,23 @@ def _install_native_evaluator(
         elif mutation == "missing-artifact":
             (output / "summary.json").unlink()
         elif mutation == "changed-input":
-            (root / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
+            (root / "evaluation" / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
         (output / "evaluation.json").write_text(json.dumps(receipt), encoding="utf-8")
         if mutation == "nonzero":
             raise subprocess.CalledProcessError(7, command)
 
     monkeypatch.setattr(adapter.subprocess, "run", run)
     return commands
+
+
+def _run_adapter(adapter: ModuleType, root: Path, request: EvaluationRequest) -> None:
+    """Invoke the adapter with the same explicit settings boundary as run.sh."""
+    adapter.evaluate(
+        root / "request.json",
+        root / request.result_path.parent,
+        protocol_path=root / "evaluation" / "protocol.yaml",
+        settings={"scenario": "example", "horizon": 3, "device": "cpu", "num_envs": 1, "policy_seed": 0},
+    )
 
 
 def test_inventory_lab_adapter_publishes_generic_result(
@@ -125,7 +173,7 @@ def test_inventory_lab_adapter_publishes_generic_result(
     adapter, _contract, request = adapter_project
     commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
 
-    adapter.evaluate(tmp_path / "request.json", tmp_path / request.result_path.parent)
+    _run_adapter(adapter, tmp_path, request)
 
     assert len(commands) == 1
     result = validate_evaluation_result(tmp_path, request)
@@ -163,7 +211,7 @@ def test_inventory_lab_adapter_rejects_incomplete_or_mismatched_native_results(
     _install_native_evaluator(adapter, tmp_path, monkeypatch, mutation=mutation)
 
     with pytest.raises((ValueError, subprocess.CalledProcessError)):
-        adapter.evaluate(tmp_path / "request.json", tmp_path / request.result_path.parent)
+        _run_adapter(adapter, tmp_path, request)
 
     assert not (tmp_path / request.result_path).exists()
 
@@ -176,10 +224,33 @@ def test_adapter_rejects_changed_inputs_before_launch(
     """The runner verifies actual files before allowing native computation to begin."""
     adapter, _contract, request = adapter_project
     commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
-    (tmp_path / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
+    (tmp_path / "evaluation" / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
 
     with pytest.raises(ValueError, match="dispatched input hashes"):
-        adapter.evaluate(tmp_path / "request.json", tmp_path / request.result_path.parent)
+        _run_adapter(adapter, tmp_path, request)
+
+    assert commands == []
+    assert not (tmp_path / request.result_path.parent).exists()
+
+
+def test_adapter_requires_protocol_within_frozen_evaluator_folder(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
+) -> None:
+    """The native protocol cannot be replaced by an unfrozen experiment-specific file."""
+    adapter, _contract, request = adapter_project
+    commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
+    outside_protocol = tmp_path / "experiment-protocol.yaml"
+    outside_protocol.write_text("episode_seeds: [99]\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="within the evaluator directory"):
+        adapter.evaluate(
+            tmp_path / "request.json",
+            tmp_path / request.result_path.parent,
+            protocol_path=outside_protocol,
+            settings={"scenario": "example", "horizon": 3, "device": "cpu", "num_envs": 1, "policy_seed": 0},
+        )
 
     assert commands == []
     assert not (tmp_path / request.result_path.parent).exists()
@@ -207,7 +278,7 @@ def test_custom_evaluator_starter_fails_with_an_actionable_message(tmp_path: Pat
     create_project_files(tmp_path, (), evaluator="custom")
 
     completed = subprocess.run(
-        [sys.executable, "scripts/evaluate_custom.py", "request.json", "output"],
+        [sys.executable, "evaluation/evaluate_custom.py", "request.json", "output"],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -215,5 +286,5 @@ def test_custom_evaluator_starter_fails_with_an_actionable_message(tmp_path: Pat
     )
 
     assert completed.returncode != 0
-    assert "Implement scripts/evaluate_custom.py" in completed.stderr
+    assert "Implement evaluation/evaluate_custom.py" in completed.stderr
     assert not (tmp_path / "output").exists()

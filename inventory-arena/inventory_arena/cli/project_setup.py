@@ -129,9 +129,8 @@ def reinstall_project_guidance(project_root: Path) -> None:
     # Execution scripts belong to the project once installed. In particular,
     # retain site-specific SSH, staging, and scheduler commands during updates.
     excluded = _custom_template_exclusions() if selected == "custom" else frozenset()
-    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("scripts"), project_root / "scripts", excluded_names=excluded)
-    _copy_template_tree(template.joinpath("scripts"), project_root / "scripts")
-    _copy_template_tree(template.joinpath("configs"), project_root / "configs")
+    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("evaluation"), project_root / "evaluation", excluded_names=excluded)
+    _copy_template_tree(template.joinpath("evaluation"), project_root / "evaluation")
 
     skills_source = _PROJECT_TEMPLATE.joinpath(".agents", "skills")
     skills_target = project_root / ".agents" / "skills"
@@ -162,9 +161,9 @@ def _custom_template_exclusions() -> frozenset[str]:
     return frozenset(
         {
             "AGENTS.md",
-            "run-evaluation.sh",
+            "run.sh",
             "evaluate_inventory_lab.py",
-            "evaluation.yaml",
+            "protocol.yaml",
             "inventory-policy-development",
         }
     )

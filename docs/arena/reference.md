@@ -55,7 +55,7 @@ experiments:
         display_order: 1
         leaderboard_priority: 2
 evaluation:
-  runner: [bash, scripts/run-evaluation.sh]
+  runner: [bash, evaluation/run.sh]
 api:
   host: 127.0.0.1
   port: 57341
@@ -91,9 +91,11 @@ subagents:
   metric. Percentage metrics require bounds within `0` through `100`, cannot
   specify a unit, and store percentage points rather than fractions.
 - `evaluation` (optional): `runner` is a nonempty command argument list that
-  defaults to `[bash, scripts/run-evaluation.sh]`. Arena appends the request JSON
+  defaults to `[bash, evaluation/run.sh]`. Arena appends the request JSON
   path and local output directory. Project initialization installs the default
-  script. See the [runner contract](#evaluation-runner).
+  script in the root `evaluation/` directory. Shared evaluation settings are
+  constants in that script, passed to its adapter as CLI flags; no separate
+  evaluator config file is needed. See the [runner contract](#evaluation-runner).
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `57341`. The service hosts the Dashboard, experiment API, health and readiness
   checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
@@ -262,18 +264,21 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
-Initialization installs `scripts/run-evaluation.sh`, the selected evaluator
-adapter, and `scripts/evaluation_contract.py`. The default adapter is
-`scripts/evaluate_inventory_lab.py`. Use `--evaluator custom` for neutral
+Initialization installs `evaluation/run.sh`, the selected evaluator
+adapter, and `evaluation/evaluation_contract.py`. The default adapter is
+`evaluation/evaluate_inventory_lab.py`, with a shared `evaluation/protocol.yaml`.
+Its default protocol has 90 warmup days and 365 measurement days, for a 455-day
+horizon. Use `--evaluator custom` for neutral
 guidance and an `evaluate_custom.py` stub; it skips Inventory Lab dependencies,
 the inventory policy skill, and cuOpt skill installation. Implement the stub
 and configure a metric catalog appropriate to your tool before evaluating.
 See [evaluation runners](evaluation-runners.md) for a complete example.
 Customize the runner for your execution environment, or configure
 `evaluation.runner` to invoke another command. Init
-preserves an existing script. `project update` adds it when missing and also
-preserves existing contents, so updating bundled guidance does not discard
-local execution settings.
+preserves existing evaluation files. `project update` adds missing files under
+`evaluation/` and preserves existing scripts and settings, including files from
+the older layout. It does not delete those files or migrate custom commands or
+`evaluation.runner` overrides; update them explicitly when adopting this layout.
 
 Inventory Lab initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
@@ -341,11 +346,11 @@ launches a linked job through Arena's built-in evaluation process. Supply:
 | Argument | Meaning |
 | --- | --- |
 | `experiment_id` | Existing experiment identifier. |
-| `config_path` | Project-relative YAML or JSON configuration file owned by the runner. |
 | `inputs` | Mapping from runner-defined names to project-relative input files or directories; defaults to `{}`. |
 
 Arena persists a typed evaluation request and launches the configured
-[runner](#evaluation-runner). Arena hashes the config and declared inputs but
+[runner](#evaluation-runner). Arena hashes the entire root `evaluation/` directory
+and declared inputs, excluding `__pycache__` directories, but
 does not interpret tool-specific settings or construct an evaluator command.
 Evaluation uses explicit code execution, without an agent, model, or configured
 developer backend. Evaluation consumes frozen inputs and writes artifacts
@@ -360,19 +365,25 @@ not allow finalization.
 Read `list_experiment_metrics` first so finalization uses the configured keys and
 units. The judge reads the developer's report independently; it must exist, but
 may leave final evaluation pending without copying the receipt's final numbers.
-A config or input revision requires development and a fresh evaluation.
+An evaluation script, shared setting, protocol, or input revision requires
+development and a fresh evaluation. Dispatch does not accept per-experiment
+scenario, horizon, runtime, or protocol settings.
 
 ### Evaluation runner
 
-Project initialization installs `scripts/run-evaluation.sh`, which delegates to
-the selected project adapter. The adapter owns tool-specific settings, commands,
-and conversion of results into Arena's generic receipt. Edit the script to add
-SSH, file transfers, or Slurm submission as needed. To select a different command, edit
+Project initialization installs `evaluation/run.sh`, which delegates to
+the selected project adapter. The root `evaluation/` directory owns the shared
+tool settings, protocol, commands, and conversion of results into Arena's generic
+receipt. Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and
+`PROTOCOL` as constants in `run.sh` for the Lab adapter, passed as CLI flags.
+Each experiment uses the same project settings; there is no separate evaluator
+config file. Edit the script to add SSH, file transfers, or Slurm submission as
+needed. To select a different command, edit
 the active Arena configuration (`~/.inventory-agent/config.yaml` by default):
 
 ```yaml
 evaluation:
-  runner: [bash, scripts/run-evaluation.sh]
+  runner: [bash, evaluation/run.sh]
 ```
 
 Restart Arena after changing its configuration. The runner command is recorded
@@ -383,7 +394,7 @@ project code, so avoid editing it while an evaluation is queued or running.
 Arena starts the runner from the project root with two appended arguments:
 
 ```text
-bash scripts/run-evaluation.sh ABSOLUTE_REQUEST_JSON ABSOLUTE_OUTPUT_DIRECTORY
+bash evaluation/run.sh ABSOLUTE_REQUEST_JSON ABSOLUTE_OUTPUT_DIRECTORY
 ```
 
 The JSON request is stored beside the output directory at
@@ -393,9 +404,9 @@ The JSON request is stored beside the output directory at
 | --- | --- |
 | `schema_version` | Request contract version, currently `1`. |
 | `request_id` | Unique attempt ID. |
-| `config_path` | Project-owned YAML or JSON config file. |
+| `evaluation_path` | Project-owned evaluation directory, fixed to `evaluation`. |
 | `inputs` | Runner-defined names mapped to input file or directory paths. |
-| `input_hashes` | Expected SHA-256 hashes of config and declared input files. |
+| `input_hashes` | Expected SHA-256 hashes of the entire evaluation directory and declared input files. |
 | `result_path` | Project-relative local path to the expected `evaluation.json` receipt. |
 | `log_path` | Project-relative local stdout/stderr log path. |
 | `runner` | Runner command recorded for this attempt. |
@@ -403,7 +414,9 @@ The JSON request is stored beside the output directory at
 Resolve paths within the JSON from the project root. Only the two appended
 runner arguments are absolute paths.
 
-Declare every data file, model, protocol, or other input consumed by evaluation.
+Declare every candidate data file, model, or other input consumed by evaluation.
+Shared protocols and scripts belong in `evaluation/`, which is always included
+in the snapshot. Python `__pycache__` directories are excluded.
 A runner must wait for evaluation to finish and return zero only after the generic
 receipt and all its referenced artifacts are available in the supplied local
 output directory. It must compute hashes from the files actually evaluated,
@@ -424,11 +437,11 @@ The generic receipt at `evaluation.json` contains:
 | `artifacts` | Names mapped to existing paths relative to the local output directory. |
 | `metadata` | Optional tool-specific JSON metadata. |
 
-The installed `scripts/evaluation_contract.py` provides request loading, input
+The installed `evaluation/evaluation_contract.py` provides request loading, input
 verification, and receipt publishing without importing Arena or Inventory Lab.
 The default Lab adapter writes native output under `native/`, then publishes
 the generic receipt. See [evaluation runners](evaluation-runners.md) for its
-config and a complete example using another tool.
+settings and a complete example using another tool.
 
 Arena captures runner stdout and stderr in
 `runs/<slug>/evaluation-<request-id>.log` and manages the local process group.
