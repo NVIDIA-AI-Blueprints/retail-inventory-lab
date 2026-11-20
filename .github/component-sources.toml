@@ -100,9 +100,19 @@ version = "4.1.6"
 files = ["https://raw.githubusercontent.com/jlowin/fastmcp/v4.1.6/LICENSE"]
 
 [[python-notice]]
+name = "torch"
+version = "2.15.0"
+files = ["https://raw.githubusercontent.com/pytorch/pytorch/v2.15.0/LICENSE"]
+
+[[python-notice]]
 name = "triton"
 version = "3.8.0"
 files = ["https://raw.githubusercontent.com/triton-lang/triton/v3.8.0/LICENSE"]
+
+[[python-notice]]
+name = "triton"
+version = "3.9.0"
+files = ["https://raw.githubusercontent.com/triton-lang/triton/v3.9.0/LICENSE"]
 
 # CUDA meta-package; toolkit license terms.
 [[python-license]]

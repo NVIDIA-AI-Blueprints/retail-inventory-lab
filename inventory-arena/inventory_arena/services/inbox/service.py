@@ -8,10 +8,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar, cast
+from typing import ClassVar, Literal, cast
 
 from langchain_core.messages import AIMessage
 from langsmith import tracing_context
@@ -52,6 +53,7 @@ class JudgeInboxService(ApplicationService):
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping: bool = False
+        self._judge_actions: dict[str, Literal["pending", "applying", "applied"]] = {}
 
     @classmethod
     @override
@@ -145,6 +147,26 @@ class JudgeInboxService(ApplicationService):
     def is_judging(self, experiment_id: str) -> bool:
         """Return whether the experiment has an active inbox consumer."""
         return experiment_id in self._experiment_tasks
+
+    @contextmanager
+    def apply_judge_action(self, experiment_id: str) -> Iterator[None]:
+        """Reserve one lifecycle action for an active review and record its success."""
+        action_state = self._judge_actions.get(experiment_id)
+        if action_state is None:
+            raise ValueError("Experiment is not under review.")
+        if action_state == "applying":
+            raise ValueError("A lifecycle action is already in progress.")
+        if action_state == "applied":
+            raise ValueError("This review already applied a lifecycle action.")
+
+        self._judge_actions[experiment_id] = "applying"
+        try:
+            yield
+        except BaseException:
+            self._judge_actions[experiment_id] = "pending"
+            raise
+        else:
+            self._judge_actions[experiment_id] = "applied"
 
     def list_blocked(self, experiment_id: str | None = None) -> list[JudgeInboxItem]:
         """Return blocked inbox items in FIFO order."""
@@ -280,13 +302,19 @@ class JudgeInboxService(ApplicationService):
                 "completion_run_id": item.event_id,
             },
         ):
-            result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
-                {"messages": [{"role": "user", "content": prompt}]},
-                config={
-                    "configurable": {"thread_id": thread_id},
-                    "run_name": "judge_agent",
-                },
-            )
+            self._judge_actions[item.experiment_id] = "pending"
+            try:
+                result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
+                    {"messages": [{"role": "user", "content": prompt}]},
+                    config={
+                        "configurable": {"thread_id": thread_id},
+                        "run_name": "judge_agent",
+                    },
+                )
+                if self._judge_actions[item.experiment_id] != "applied":
+                    raise RuntimeError("Judge review ended without a successful lifecycle tool call.")
+            finally:
+                del self._judge_actions[item.experiment_id]
         messages = cast(Sequence[object], result["messages"])
         last_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
         return str(last_message.text) if last_message is not None else None

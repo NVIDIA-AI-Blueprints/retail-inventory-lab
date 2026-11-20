@@ -23,19 +23,11 @@ from langgraph.graph.state import CompiledStateGraph  # pyright: ignore[reportMi
 from openai import DefaultAsyncHttpxClient, DefaultHttpxClient
 
 from .. import config
-from .middleware import DateTimeMiddleware, MutationLimitsMiddleware, ToolFilterMiddleware
+from .middleware import DateTimeMiddleware, ToolFilterMiddleware
 from .prompts import build_judge_system_prompt
 
 JudgeGraph: TypeAlias = CompiledStateGraph[AgentState[None], None, InputAgentState, OutputAgentState[None]]
-JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
-    {
-        "dispatch_experiment_development",
-        "finish_experiment",
-        "cancel_experiment",
-        "block_experiment",
-    }
-)
-JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"list_experiment_metrics", "ls", "read_file", "glob", "grep"})
+JUDGE_READ_ONLY_TOOL_NAMES = frozenset({"ls", "read_file", "glob", "grep"})
 
 
 def _normalize_error_response(response: Any) -> None:
@@ -78,7 +70,7 @@ async def build_judge_graph(
     # load configuration
     runtime_config = config.get_config()
 
-    # Discover all Arena tools and constrain model visibility separately.
+    # Discover the tools exposed by Arena's restricted judge endpoint.
     tools = await MCPAdapter(mcp_server_url).list_tools()
 
     # Load the model.
@@ -102,8 +94,7 @@ async def build_judge_graph(
     middleware = (
         DateTimeMiddleware(),
         ToolCallLimitMiddleware(run_limit=runtime_config.judge.tool_call_limit),
-        MutationLimitsMiddleware(tools, min_calls=1, max_calls=1),
-        ToolFilterMiddleware(JUDGE_LIFECYCLE_TOOL_NAMES | JUDGE_READ_ONLY_TOOL_NAMES),
+        ToolFilterMiddleware({tool.name for tool in tools} | JUDGE_READ_ONLY_TOOL_NAMES),
     )
 
     # DeepAgents cannot infer one state type for heterogeneous middleware schemas.
