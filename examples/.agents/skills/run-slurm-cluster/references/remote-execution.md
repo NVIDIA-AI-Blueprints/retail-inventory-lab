@@ -2,8 +2,9 @@
 
 ## Preserve Paths During Sync
 
-Use a full-tree sync from the repository root for the normal loop. For partial
-syncs, preserve relative paths:
+If the source and compute nodes already share storage, skip rsync and use a
+dedicated run directory with stable inputs. Otherwise use a full-tree sync from
+the repository root for the normal loop. For partial syncs, preserve relative paths:
 
 ```bash
 rsync -aR configs/foo.yaml src/example/train.py host:/remote/project/
@@ -56,8 +57,10 @@ normal jobs, and longer for full-scale jobs. Prefer bounded reads such as
 `tail -n 200`; avoid `watch`, tight loops, and persistent `tail -f`. Stop after
 terminal state and one final log read.
 
-Ask again before canceling jobs, deleting remote data, increasing the approved
-resource class, or launching a materially larger or costlier run.
+Honor existing authorization for job cancellation, remote deletion, and run
+budgets. Ask before actions outside that scope, including a larger resource
+ceiling or a materially costlier run. Authorization does not guarantee scheduler
+availability or permit disrupting other workloads.
 
 The queue guard in the helper is a conservative pre-submit check, not an atomic
 site quota. Concurrent submitters can race. Use site reservations, workflow

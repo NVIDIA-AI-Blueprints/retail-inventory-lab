@@ -34,43 +34,55 @@ strict validation rejects them. Refresh installed guidance with
 
 ## Evaluation Runner
 
-The shared official evaluator lives in the root `evaluation/` directory:
-`run.sh`, `evaluate_inventory_lab.py`, `evaluation_contract.py`, and
-`protocol.yaml`. Read the actual `run.sh` constants and protocol for this
-project's scenario, horizon, runtime, and reserved seeds. Keep those settings
-shared across experiments; do not create an evaluator config or pass them per
-experiment. Developers run their own native development evaluation on separate
-seeds before handing off frozen bundles and reports. Official evaluation runs
-outside the developer job and alone supplies final Arena metrics.
-
-The default Arena runner configuration is:
+The optional Arena configuration selects one explicit execution command:
 
 ```yaml
 evaluation:
   runner: [bash, evaluation/run.sh]
 ```
 
-After development completes, the judge calls `dispatch_experiment` with
-`subagent="evaluator"`, the experiment ID, and `inputs` containing `policy_bundle`
-and optional `catalog`. Omit `prompt` and `thread_id` for this role. Arena starts
-the runner from the project root with an absolute request JSON path and local
-output directory as its final two arguments. The request records
-`schema_version: 1`, `request_id`, `evaluation_path: evaluation`, named `inputs`,
-`input_hashes`, `runner`, `result_path`, and `log_path`. Arena hashes the entire
-evaluation directory and named inputs, excluding `__pycache__` directories.
+This is the default. `project init` installs the root `evaluation/` directory;
+`project update` adds missing files and preserves existing customizations.
+Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
+to its adapter. No separate evaluator configuration file is required. Dispatch
+uses `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
+optional named `inputs`; omit `prompt` and `thread_id` for this role. Each
+experiment uses the same project settings and protocol, read from the actual
+`evaluation/run.sh` and protocol files. Developers must run their own native
+development evaluation on separate seeds before handoff. Official evaluation
+runs outside the developer job and alone supplies final Arena metrics.
+The runner starts from the project root with an absolute JSON request path and
+an absolute local output directory as its two final arguments. The request
+contains `schema_version: 1`, `request_id`, `evaluation_path: evaluation`, named `inputs`,
+`input_hashes`, `result_path`, `log_path`, and the recorded `runner` command.
+Arena hashes the entire evaluation directory and declared input files, excluding
+Python `__pycache__` directories, without interpreting their tool-specific schemas.
+Paths within the JSON are project-relative; only the two appended arguments are
+absolute. Configuration
+changes apply to new dispatches after restarting Arena; avoid changing the
+script during active or queued evaluation.
 
-The runner must evaluate frozen inputs, independently compute their actual
-hashes, and collect its generic receipt and artifacts locally before returning
-zero. Use `evaluation/evaluation_contract.py` to load requests, verify inputs,
-and publish receipts. Finalization requires both the matching official receipt
-and a successful runner job. Arena captures stdout/stderr beside the output
-directory and manages its local process group. A custom remote runner owns
-remote cancellation and cleanup on `SIGTERM`, within Arena's two-second grace
-period. Interrupted evaluations require a fresh dispatch and are not reconnected.
+Customize the script for another tool, SSH, file transfers, or Slurm. It must
+evaluate the frozen inputs, independently compute their actual hashes, and
+collect `evaluation.json` and referenced artifacts locally before returning
+zero. The generic receipt contains `schema_version: 1`, `status: complete`,
+`request_id`, `input_hashes`, finite numeric `metrics`, and output-relative
+`artifacts`; `metadata` is optional. The installed
+`evaluation/evaluation_contract.py` loads requests, verifies actual input files,
+and publishes receipts. A receipt and a matching successful job are both
+required for finalization. Arena captures stdout/stderr beside the output
+directory. It manages the local process group; the runner owns remote cancellation and cleanup on
+`SIGTERM`, with two seconds before Arena forcibly kills the local group.
+Remote cancellation must fit within that grace period. Interrupted remote work
+is not reconnected or replayed automatically.
 
-Existing scripts and settings are preserved during project updates. Migrate
-custom commands and any `evaluation.runner` override explicitly. Upgrade and
-restart an older running Arena before using this dispatch contract.
+`project init` always installs the Inventory Lab adapter and dependencies.
+To use another tool, edit the installed `evaluation/` scripts and configure the
+project's metric catalog afterward. Preserve the generic request/result contract.
+
+Existing scripts and evaluator settings, including files from the older layout,
+are preserved during project update. Migrate custom commands and any
+`evaluation.runner` override explicitly; update does not delete or rewrite them.
 
 ## Project Scope
 
@@ -90,7 +102,7 @@ projects. Nested Arena projects within one Git repository are independent.
 - `.arena/subagents/`: subagent registry.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
-- Repository `evaluation/`: shared official evaluator code, settings, and protocol.
+- Repository `evaluation/run.sh`: customizable evaluation execution.
 
 Do not edit registry files directly. Use Arena MCP tools, the Dashboard, or
 supported CLI commands.

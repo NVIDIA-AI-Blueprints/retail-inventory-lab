@@ -1,4 +1,4 @@
 interface:
   display_name: "Inventory Policy Development"
-  short_description: "Develop and validate Inventory Lab policy candidates"
-  default_prompt: "Use $inventory-policy-development to implement and fairly evaluate an Inventory Lab policy candidate."
+  short_description: "Develop policies, evaluate results, and write experiment reports"
+  default_prompt: "Use $inventory-policy-development to develop and fairly evaluate an Inventory Lab policy candidate, then write its final experiment report."
