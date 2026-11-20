@@ -55,6 +55,7 @@ inventory_arena = [
     "project_template/AGENTS.md",
     "project_template/.agents/skills/**/*",
     "project_template/.gitignore",
+    "project_template/.gitattributes",
     "project_template/.arena/.gitkeep",
     "project_template/*/.gitkeep",
     "project_template/evaluation/*",

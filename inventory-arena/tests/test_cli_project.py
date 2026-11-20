@@ -338,6 +338,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("src/.gitkeep"),
         Path("AGENTS.md"),
         Path(".gitignore"),
+        Path(".gitattributes"),
         Path("pyproject.toml"),
         Path("uv.lock"),
         Path(".venv"),
@@ -398,6 +399,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert _git(project, "ls-files", ".venv") == ""
     assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
     assert _git(project, "ls-files", "evaluation/run.sh") == "evaluation/run.sh"
+    assert _git(project, "ls-files", ".gitattributes") == ".gitattributes"
     assert not (project / "configs" / "evaluation.yaml").exists()
     assert not (project / ".arena" / "project.json").exists()
     project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
@@ -410,6 +412,65 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "inventory-arena start" in result.output
     assert "codex  # Launch the selected manager" in result.output
     assert "uv run python" not in result.output
+
+
+@pytest.mark.parametrize("source", ["project_template", "examples"])
+def test_project_git_defaults_track_only_final_policy_bundles(tmp_path: Path, source: str) -> None:
+    """Policy bundles survive inherited artifact exclusions and use LFS for weights."""
+    repository = tmp_path / "repository"
+    project = repository / "project"
+    project.mkdir(parents=True)
+    subprocess.run(["git", "init", str(repository)], check=True, capture_output=True)
+    (repository / ".gitignore").write_text("runs/\n*.pt\n*.ckpt\n*.log\n", encoding="utf-8")
+    if source == "project_template":
+        source_root = project_setup._PROJECT_TEMPLATE
+    else:
+        source_root = Path(__file__).resolve().parents[2] / "examples"
+    for name in (".gitignore", ".gitattributes"):
+        (project / name).write_bytes(source_root.joinpath(name).read_bytes())
+
+    tracked_paths = [
+        "runs/.gitkeep",
+        "runs/policy/policy-bundle/policy.py",
+        "runs/policy/policy-bundle/model.pt",
+        "runs/policy/policy-bundle/assets/embedding.pt",
+        "runs/policy/policy-bundle/checkpoints/model.ckpt",
+        "runs/policy/policy-bundle/eval/attempt/evaluation.json",
+        "runs/policy/policy-bundle/load.log",
+    ]
+    ignored_paths = [
+        "runs/training.log",
+        "runs/policy/progress.json",
+        "runs/policy/train-42/model.pt",
+        "runs/policy/other/policy-bundle/policy.py",
+        "runs/other/checkpoints/latest.pt",
+    ]
+    for relative_path in [*tracked_paths, *ignored_paths]:
+        path = project / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    # A handoff may itself be a symlink; Git records the link, not its target tree.
+    symlink = project / "runs" / "linked" / "policy-bundle"
+    symlink.parent.mkdir()
+    symlink.symlink_to("../policy/policy-bundle", target_is_directory=True)
+    tracked_paths.append("runs/linked/policy-bundle")
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=project,
+        input="\n".join([*tracked_paths, *ignored_paths]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ignored.returncode == 0, ignored.stderr
+    assert set(ignored.stdout.splitlines()) == set(ignored_paths)
+    assert _git(project, "check-attr", "filter", "diff", "merge", "text", "--", tracked_paths[2]).splitlines() == [
+        f"{tracked_paths[2]}: filter: lfs",
+        f"{tracked_paths[2]}: diff: lfs",
+        f"{tracked_paths[2]}: merge: lfs",
+        f"{tracked_paths[2]}: text: unset",
+    ]
 
 
 @pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
