@@ -53,7 +53,7 @@ _QUERY_ANNOTATIONS = ToolAnnotations(read_only_hint=True)
 _MUTATION_ANNOTATIONS = ToolAnnotations(read_only_hint=False)
 JUDGE_LIFECYCLE_TOOL_NAMES = frozenset(
     {
-        "dispatch_experiment_development",
+        "dispatch_experiment",
         "finish_experiment",
         "cancel_experiment",
         "block_experiment",

@@ -139,7 +139,8 @@ def _process_running(pid: int) -> bool:
         try:
             fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", maxsplit=1)[1].split()
             return fields[0] != "Z"
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # The child may exit after opening its proc entry but before reading it.
             return False
     try:
         os.kill(pid, 0)

@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from fastmcp import Client
@@ -675,3 +675,56 @@ def test_judge_mcp_prevents_overlapping_actions_without_serializing_experiments(
         assert experiments.cancel.await_count == 2
 
     asyncio.run(scenario())
+
+
+
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_judge_mcp_limits_unified_dispatch_for_each_worker_role(
+    tmp_path: Path, subagent: ExperimentSubagent,
+) -> None:
+    """Both development and official code evaluation spend one judge action allowance."""
+    expected_lifecycle_tools = {
+        "dispatch_experiment", "finish_experiment", "cancel_experiment", "block_experiment",
+    }
+    assert expected_lifecycle_tools == JUDGE_LIFECYCLE_TOOL_NAMES
+    experiments, subagents, _ = _services()
+    job = SubagentJob(subagent=subagent, prompt="Managed worker.")
+    experiments.dispatch = AsyncMock(side_effect=[ValueError("Worker handoff is not ready."), job])
+    arguments = {"experiment_id": "experiment-1", "subagent": subagent}
+    prompt = "Implement the approved plan." if subagent == "developer" else None
+    if prompt is not None:
+        arguments["prompt"] = prompt
+
+    async def review(inputs: object, config: object) -> dict[str, object]:
+        """Dispatch through the restricted MCP endpoint and reject a second action."""
+        del inputs, config
+        async with Client(judge) as client:
+            tools = await client.list_tools()
+            assert {tool.name for tool in tools} == JUDGE_LIFECYCLE_TOOL_NAMES | {"list_experiment_metrics"}
+            dispatch = next(tool for tool in tools if tool.name == "dispatch_experiment")
+            assert dispatch.input_schema["properties"]["subagent"]["enum"] == ["developer", "evaluator"]
+            assert "inputs" not in dispatch.input_schema["properties"]
+            inactive = await client.call_tool(
+                "dispatch_experiment", {**arguments, "experiment_id": "other-experiment"}, raise_on_error=False,
+            )
+            assert inactive.is_error and "not under review" in inactive.content[0].text
+            rejected = await client.call_tool("dispatch_experiment", arguments, raise_on_error=False)
+            assert rejected.is_error and "Worker handoff is not ready" in rejected.content[0].text
+            scheduled = await client.call_tool("dispatch_experiment", arguments)
+            assert not scheduled.is_error
+            # The allowance belongs to the review, across both worker roles.
+            other_role = "evaluator" if subagent == "developer" else "developer"
+            duplicate_arguments = {"experiment_id": "experiment-1", "subagent": other_role}
+            if other_role == "developer":
+                duplicate_arguments["prompt"] = "Unexpected additional development."
+            duplicate = await client.call_tool("dispatch_experiment", duplicate_arguments, raise_on_error=False)
+            assert duplicate.is_error
+            assert "already applied" in duplicate.content[0].text
+        return {"messages": [AIMessage(content="Worker dispatched.")]}
+
+    inbox = _judge_inbox(tmp_path, experiments, review)
+    judge = build_judge_mcp_server(build_mcp_server(experiments, subagents, inbox), inbox)
+
+    assert asyncio.run(inbox._run_judge(_judge_item())) == "Worker dispatched."
+    expected_call = call("experiment-1", subagent, prompt=prompt, thread_id=None, action_id=None)
+    assert experiments.dispatch.await_args_list == [expected_call, expected_call]

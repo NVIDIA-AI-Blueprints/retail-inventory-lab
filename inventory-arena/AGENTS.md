@@ -35,8 +35,10 @@ attempt. Other tools own their candidate contents and artifact schemas. Do not a
 per-experiment candidate paths, scenario, protocol, or runtime settings.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
-reads experiment artifacts, and calls one lifecycle tool discovered through
-Arena's in-process MCP client. The judge inbox queues work and persists recovery
+reads experiment artifacts, and calls one lifecycle tool through Arena's
+restricted `/mcp-judge/` endpoint. MCP middleware enforces the judge inbox's
+allowance of one successful lifecycle action per active review, including
+developer and evaluator dispatch. The inbox queues work and persists recovery
 boundaries.
 
 Services backed by registries must keep those registries private. Other

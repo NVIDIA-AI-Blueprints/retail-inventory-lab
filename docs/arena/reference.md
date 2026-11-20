@@ -334,6 +334,12 @@ subagent activity and permissions, and blocked-judge recovery. Call
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
 
+The embedded judge uses a separate `/mcp-judge/` catalog containing metric
+definitions and its lifecycle tools. That endpoint requires an active review
+for the experiment and allows one successful lifecycle action per review,
+including dispatch to either a developer or evaluator. Failed actions can be
+corrected and retried. External managers continue to use `/mcp`.
+
 ### Dispatch experiment work
 
 `dispatch_experiment` selects the worker role for a linked experiment job:

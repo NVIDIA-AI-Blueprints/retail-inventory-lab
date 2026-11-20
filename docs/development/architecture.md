@@ -89,9 +89,10 @@ state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
 The judge inbox consumes completed experiment-job events, persists work FIFO by
 experiment, and invokes the judge. The judge discovers and calls lifecycle tools
-through an in-process MCP client, so manager and judge mutations use the same
-transport contract. Durable blocks wait for explicit manager recovery through
-Arena.
+through Arena's restricted `/mcp-judge/` endpoint. Manager and judge tools share
+the same owning services; the judge endpoint permits one successful lifecycle
+action per active review. Durable blocks wait for explicit manager recovery
+through Arena.
 
 ### Manager and Worker Boundary
 
@@ -132,8 +133,11 @@ call at a time, has no checkpointer or subagents, and does not share manager
 history. Its filesystem backend supplies repository access, while tool-boundary
 middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
 `glob`, and `grep`), metric definitions, and lifecycle tools discovered from
-Arena MCP. The MCP client and judge graph are created when the application
-starts so their sessions remain on Arena's serving event loop.
+the restricted Arena MCP catalog. The judge inbox owns the per-review action
+allowance, enforced by MCP middleware for both developer and evaluator dispatch.
+Failed actions remain retryable; a second successful action is rejected. The
+MCP client and judge graph are created when the application starts so their
+sessions remain on Arena's serving event loop.
 
 ### Persistence
 
