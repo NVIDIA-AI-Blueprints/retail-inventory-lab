@@ -268,7 +268,7 @@ and `evaluation/evaluation_contract.py`. The adapter is
 Its default protocol has 90 warmup days and 365 measurement days, for a 455-day
 horizon. To use another tool, edit the installed `evaluation/` files and
 configure an appropriate metric catalog afterward.
-See [evaluation runners](evaluation-runners.md) for a complete example.
+See [evaluation runners](evaluation-runners.md) for the installed files and customization guidance.
 Customize the runner for your execution environment, or configure
 `evaluation.runner` to invoke another command. Init
 preserves existing evaluation files. `project update` adds missing files under
@@ -476,7 +476,7 @@ The default adapter writes `native/` results, effective settings in
 `settings.json` and `metadata.settings`, and an `evaluator/` snapshot containing
 the exact evaluator sources, raw `run.sh` constants, and protocol. This records
 both the values executed and the source that supplied them. See
-[evaluation runners](evaluation-runners.md) for adapter examples.
+[evaluation runners](evaluation-runners.md) for adapter customization.
 
 Arena captures stdout and stderr in
 `runs/<slug>/evaluation-<request-id>.log` and manages the local process group.
