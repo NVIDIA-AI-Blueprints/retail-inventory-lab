@@ -75,27 +75,6 @@ opens a detail dialog with its prompt, execution identifiers, timestamps,
 response, and judge outcome. A **WAITING** job may need your permission decision;
 see [permissions and recovery](operations.md#permissions-and-recovery).
 
-Move a card to a Board column to choose the corresponding action:
-
-| Destination | Action |
-| --- | --- |
-| **Draft** | Restart from any state: stop active jobs and clear the current evaluation request and metrics. Policy code, reports, run artifacts, and job history remain. |
-| **Develop** | Enter a developer prompt and dispatch development, including its own validation. |
-| **Evaluation** | Dispatch the shared evaluator against the experiment's fixed `policy-bundle/` handoff. |
-| **Fail** | Cancel active jobs and mark the experiment failed. |
-
-Drag with the pointer, or focus a card and press **Space** to pick it up.
-Use **Left/Right** to choose a destination, then **Enter** or **Space** to drop;
-**Escape** cancels. Collapsed columns also accept drops. Clicking a card or
-pressing **Enter** without picking it up opens its details.
-
-Dropping a card opens the corresponding action. Develop asks for a prompt;
-Evaluation uses the fixed policy handoff without asking for paths. Canceling
-leaves the experiment unchanged. **Success** has no manual drop action: successful official
-evaluation and review determine completion. **Delete** remains a separate
-control in the experiment drawer for idle experiments and removes the record while retaining
-its project artifacts and job history.
-
 ## Review Results
 
 Shared scenarios, deterministic seeds, and consistent KPI definitions support
