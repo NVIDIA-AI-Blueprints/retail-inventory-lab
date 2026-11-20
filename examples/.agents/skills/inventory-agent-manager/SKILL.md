@@ -44,7 +44,8 @@ the project's native evaluator: smoke checks plus a matched parent or baseline
 comparison when applicable under project guidance, at an appropriate budget.
 Use development seeds separate from the official protocol and label bounded
 checks clearly. The developer must complete this evidence before handing off
-frozen candidate inputs and a report; official evaluation does not replace it.
+the final candidate in the experiment’s `policy-bundle` folder and a report;
+official evaluation does not replace it.
 After development finishes, the judge dispatches official evaluation through
 Arena's managed code runner, without an evaluator agent. Only that official
 receipt may supply final Arena metrics.
@@ -123,8 +124,9 @@ does not authorize unrelated experiment lifecycle changes.
 - For Inventory Lab work, route policy implementation and development evaluation
   to the installed `inventory-policy-development` skill through Arena's linked worker
   jobs. Other projects use their own domain guidance. Development provides
-  its own validation evidence, frozen candidate inputs, a report, and named
-  inputs under shared project evaluation settings. After that job completes,
+  its own validation evidence, a report, and a final candidate at
+  `<experiment.run_dir_path>/policy-bundle` under shared project evaluation
+  settings. After that job completes,
   the judge uses `dispatch_experiment` with `subagent="evaluator"` to invoke the
   project runner through Arena's built-in process backend, without an evaluator agent. The installed
   runner owns the tool-specific command and can be customized for remote

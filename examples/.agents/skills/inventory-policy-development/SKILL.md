@@ -70,9 +70,10 @@ with its experiment and only genuinely useful shared code in
 For Arena work, read the actual `evaluation/run.sh` and its protocol to identify
 the shared official settings and reserved seeds. Do not choose per-experiment
 official settings or change that shared protocol to accommodate a candidate.
-Record the project-relative `policy_bundle` input and optional `catalog` input
-in the handoff. The judge uses
-`dispatch_experiment(experiment_id=..., subagent="evaluator", inputs=...)`;
+Publish the final candidate at `<experiment.run_dir_path>/policy-bundle`,
+including `policy.py` with `load_policy(bundle_dir)` and all inference assets.
+Record that fixed handoff and reload evidence in the report. The judge dispatches
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`;
 managed developer work uses the same tool with `subagent="developer"`, a
 `prompt`, and optional `thread_id`. These lifecycle calls belong to the manager
 and judge, not the developer's policy code.

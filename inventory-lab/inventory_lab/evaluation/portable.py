@@ -92,10 +92,14 @@ def evaluate_policy_bundle(
     num_envs: int = 1,
     policy_seed: int = 0,
     request_id: str | None = None,
+    project_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Evaluate a verified local bundle and publish ``evaluation.json``.
 
-    The output directory must not exist. Once it is claimed, failures publish
+    The output directory must not exist. ``bundle_directory/eval`` is the
+    reserved official output location and is excluded from policy hashes.
+    Other outputs must stay outside the policy source tree. Once claimed,
+    failures publish
     a failed receipt and are re-raised. Successful receipts point to the native
     timestamped result artifacts. Evaluation uses one fresh bundle policy per
     rollout group, retaining its history across the warm-up measurement boundary.
@@ -108,13 +112,15 @@ def evaluate_policy_bundle(
     if output.exists():
         raise FileExistsError(f"evaluation output already exists: {output}")
     scenario_root = resolve_scenario_bundle(ScenarioReference(id=scenario), catalog_root=catalog_root)
-    source_roots = (
-        Path(bundle_directory).resolve(),
-        scenario_root.resolve(),
-        Path(__file__).resolve().parents[1],
-    )
-    if any(output.resolve().is_relative_to(root) for root in source_roots):
-        raise ValueError("evaluation output must be outside bundle, scenario, and package sources")
+    bundle_root = Path(bundle_directory).resolve()
+    resolved_output = output.resolve()
+    nested_policy_output = resolved_output.is_relative_to(bundle_root)
+    official_output = resolved_output.is_relative_to(bundle_root / "eval")
+    protected_roots = (scenario_root.resolve(), Path(__file__).resolve().parents[1])
+    if (nested_policy_output and not official_output) or any(
+        resolved_output.is_relative_to(root) for root in protected_roots
+    ):
+        raise ValueError("evaluation output must be outside bundle, scenario, and package sources, except bundle/eval")
     output.mkdir(parents=True, exist_ok=False)
     receipt_path = output / "evaluation.json"
     receipt: dict[str, Any] = {
@@ -138,7 +144,7 @@ def evaluate_policy_bundle(
             "num_envs": num_envs,
             "policy_seed": policy_seed,
         }
-        bundle = verify_policy_bundle(bundle_directory)
+        bundle = verify_policy_bundle(bundle_directory, project_root=project_root)
         protocol_file = Path(protocol_path).absolute()
         protocol_bytes = protocol_file.read_bytes()
         protocol_sha256 = hashlib.sha256(protocol_bytes).hexdigest()
@@ -182,7 +188,7 @@ def evaluate_policy_bundle(
             retain_rollout_results=False,
             include_node_sku_records=False,
         )
-        if verify_policy_bundle(bundle.directory).bundle_hash != bundle.bundle_hash:
+        if verify_policy_bundle(bundle.directory, project_root=bundle.project_root).bundle_hash != bundle.bundle_hash:
             raise ValueError("policy bundle changed during evaluation")
         if hashlib.sha256(protocol_file.read_bytes()).hexdigest() != protocol_sha256:
             raise ValueError("evaluation protocol changed during evaluation")

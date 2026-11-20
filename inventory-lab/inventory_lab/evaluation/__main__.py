@@ -25,6 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--num-envs", type=int, default=1)
     parser.add_argument("--policy-seed", type=int, default=0)
     parser.add_argument("--request-id")
+    parser.add_argument(
+        "--project-root",
+        type=Path,
+        default=Path.cwd(),
+        help="Containment root for linked policy code/assets (default: current directory)",
+    )
     arguments = parser.parse_args(argv)
     try:
         evaluate_policy_bundle(
@@ -38,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             num_envs=arguments.num_envs,
             policy_seed=arguments.policy_seed,
             request_id=arguments.request_id,
+            project_root=arguments.project_root,
         )
     except Exception as error:
         print(f"Evaluation failed: {error}", file=sys.stderr)

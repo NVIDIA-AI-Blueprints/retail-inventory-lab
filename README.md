@@ -107,8 +107,11 @@ Developer agents implement policy code, validate it, and train models when
 needed. Arena runs the project's root `evaluation/run.sh` to execute the frozen
 candidate and record metrics and input provenance before finalization. Shared
 settings live as constants in that script, with the protocol in the same
-directory; experiments supply their named candidate inputs. Project
-initialization installs the Inventory Lab adapter. Edit `evaluation/` afterward
+directory. Developers publish the final candidate at
+`<experiment.run_dir_path>/policy-bundle`; evaluation dispatch needs only the
+experiment ID and evaluator role. The Inventory Lab adapter retains effective
+settings, native results, and a snapshot of evaluator scripts and protocol for
+each attempt. Project initialization installs this adapter. Edit `evaluation/` afterward
 to use another tool or customize execution for SSH or Slurm.
 Evaluation uses explicit code execution without an evaluator agent.
 Arena manages experiment state, worker execution,
@@ -140,7 +143,7 @@ value at risk (CVaR). Use the **Leaderboard** to compare results and the
 Open an experiment to inspect its plan, linked jobs, and reports.
 
 Drag a card to **Draft** to reset it, **Develop** to dispatch a developer with
-your prompt, **Evaluation** to run the shared evaluator with named inputs, or
+your prompt, **Evaluation** to run the shared evaluator on its fixed policy folder, or
 **Fail** to cancel it. With a card focused, press **Space** to pick it up, choose
 a destination with **Left/Right**, then press **Enter** or **Space** to drop it;
 **Escape** cancels. **Delete** remains in the drawer for idle experiments.

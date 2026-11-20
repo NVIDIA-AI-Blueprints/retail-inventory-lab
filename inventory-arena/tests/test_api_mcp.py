@@ -132,7 +132,6 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             "experiment_id",
             "subagent",
             "prompt",
-            "inputs",
             "thread_id",
         }
         assert set(dispatch.input_schema["required"]) == {"experiment_id", "subagent"}
@@ -169,9 +168,8 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
 @pytest.mark.parametrize("subagent", ["developer", "evaluator"])
 def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> None:
-    """One public tool routes developer instructions and frozen evaluator inputs."""
+    """One public tool routes development or the fixed policy handoff without paths."""
     experiments, subagents, judge_inbox = _services()
-    inputs = {"checkpoint": "src/model/weights.bin", "dataset": "data/holdout"} if subagent == "evaluator" else None
     prompt = "Implement the approved plan." if subagent == "developer" else None
     thread_id = "developer-thread" if subagent == "developer" else None
     experiment = MagicMock()
@@ -191,7 +189,6 @@ def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> No
                     "experiment_id": "experiment-1",
                     "subagent": subagent,
                     "prompt": prompt,
-                    "inputs": inputs,
                     "thread_id": thread_id,
                 },
             )
@@ -205,7 +202,6 @@ def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> No
         "experiment-1",
         subagent,
         prompt=prompt,
-        inputs=inputs,
         thread_id=thread_id,
         action_id=None,
     )
@@ -224,9 +220,11 @@ def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> No
         {"experiment_id": "experiment-1"},
         {"subagent": "developer", "prompt": "Implement the plan."},
         {"experiment_id": "experiment-1", "subagent": "judge", "prompt": "Implement the plan."},
+        {"experiment_id": "experiment-1", "subagent": "evaluator", "inputs": {}},
+        {"experiment_id": "experiment-1", "subagent": "developer", "prompt": "Implement.", "inputs": {}},
     ],
 )
-def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dict[str, str]) -> None:
+def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dict[str, object]) -> None:
     """Missing fields and unsupported worker names fail before reaching the service."""
     experiments, subagents, judge_inbox = _services()
     experiments.dispatch = AsyncMock()
@@ -248,7 +246,6 @@ def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dic
     [
         {"subagent": "developer"},
         {"subagent": "developer", "prompt": "   "},
-        {"subagent": "developer", "prompt": "Implement the plan.", "inputs": {}},
         {"subagent": "evaluator", "prompt": ""},
         {"subagent": "evaluator", "thread_id": "developer-thread"},
     ],

@@ -6,13 +6,16 @@
 Each thread owns one process group and a small durable launch record. Submitted
 work is never replayed automatically after restart. A matching successful
 receipt is accepted only when the record also contains exit code zero. Configured
-runners receive a JSON request path and an initially absent output directory;
-Arena passes their arguments directly to subprocess execution without an agent.
+runners receive the fixed experiment run directory, with attempt provenance in
+their environment. Arena passes arguments directly without an agent. Persisted
+legacy requests retain their original request/output argument contract.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import os
 import re
 import signal
@@ -29,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ....helpers import resolve_project_path
 from ...evaluation import EvaluationRequest as EvaluationProcessRequest
-from ...evaluation import evaluation_input_hashes, validate_evaluation_result
+from ...evaluation import evaluation_input_hashes, validate_evaluation_paths, validate_evaluation_result
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
 from .protocol import (
     SubagentActivitySink,
@@ -117,7 +120,9 @@ class EvaluationProcessBackend:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationProcessRequest.model_validate_json(message)
         self._validate_request(request)
-        actual_hashes = evaluation_input_hashes(self._workspace_root, request.evaluation_path, request.inputs)
+        actual_hashes = evaluation_input_hashes(
+            self._workspace_root, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path,
+        )
         if actual_hashes != request.input_hashes:
             raise ValueError("Evaluation inputs changed before the runner was launched.")
         state_path = self._state_path(thread_id)
@@ -308,23 +313,30 @@ class EvaluationProcessBackend:
         self._activity_sink = sink
 
     def _validate_request(self, request: EvaluationProcessRequest) -> None:
-        """Keep inputs and output artifacts within separate project-owned paths."""
+        """Validate fixed handoff ownership or the persisted legacy boundary."""
+        validate_evaluation_paths(self._workspace_root, request)
         output = resolve_project_path(self._workspace_root, request.result_path.parent)
         result_path = resolve_project_path(self._workspace_root, request.result_path)
         log_path = resolve_project_path(self._workspace_root, request.log_path)
-        request_path = resolve_project_path(self._workspace_root, request.request_path)
         if result_path.name != "evaluation.json":
             raise ValueError("Evaluation result_path must name evaluation.json.")
         if not result_path.is_relative_to(output):
             raise ValueError("Evaluation result must remain inside its output directory.")
-        artifacts = (output, log_path, request_path)
+        artifacts = [output, log_path]
+        if request.run_dir_path is None:
+            artifacts.append(resolve_project_path(self._workspace_root, request.request_path))
+        elif not resolve_project_path(self._workspace_root, request.run_dir_path).is_dir():
+            raise ValueError("Evaluation run directory must already exist.")
         for index, artifact in enumerate(artifacts):
             for other in artifacts[index + 1 :]:
                 if artifact.is_relative_to(other) or other.is_relative_to(artifact):
-                    raise ValueError("Evaluation output directory, log, and request file must have separate paths.")
-        for path in (request.evaluation_path, *request.inputs.values()):
+                    raise ValueError("Evaluation output, log, and legacy request artifacts must have separate paths.")
+        for name, path in [("evaluation", request.evaluation_path), *request.inputs.items()]:
             source = resolve_project_path(self._workspace_root, path)
-            if any(source.is_relative_to(artifact) or artifact.is_relative_to(source) for artifact in artifacts):
+            # New receipts intentionally live below policy-bundle/eval. Its
+            # exact ownership is checked above and that subtree is not hashed.
+            checked = [log_path] if request.run_dir_path is not None and name == "policy_bundle" else artifacts
+            if any(source.is_relative_to(artifact) or artifact.is_relative_to(source) for artifact in checked):
                 raise ValueError("Evaluation inputs must be separate from output, log, and request artifacts.")
 
     async def _launch(self, thread_id: str, record: _ProcessRecord) -> None:
@@ -333,13 +345,25 @@ class EvaluationProcessBackend:
         output = resolve_project_path(self._workspace_root, request.result_path.parent)
         if output.exists():
             raise FileExistsError(f"Evaluation output directory already exists: {output}")
-        request_path = resolve_project_path(self._workspace_root, request.request_path)
-        request_path.parent.mkdir(parents=True, exist_ok=True)
-        # Publish the complete request before the runner starts. Exclusive
-        # creation prevents an older request from being silently reused.
-        with request_path.open("x", encoding="utf-8") as request_file:
-            request_file.write(request.model_dump_json(indent=2) + "\n")
-        argv = [*request.runner, str(request_path), str(output)]
+        environment = None
+        if request.run_dir_path is None:
+            # Requests persisted before the fixed handoff keep their launch
+            # contract so recovery never silently changes an old attempt.
+            request_path = resolve_project_path(self._workspace_root, request.request_path)
+            request_path.parent.mkdir(parents=True, exist_ok=True)
+            with request_path.open("x", encoding="utf-8") as request_file:
+                request_file.write(request.model_dump_json(indent=2) + "\n")
+            argv = [*request.runner, str(request_path), str(output)]
+        else:
+            run_directory = resolve_project_path(self._workspace_root, request.run_dir_path)
+            argv = [*request.runner, str(run_directory)]
+            canonical_hashes = json.dumps(request.input_hashes, sort_keys=True, separators=(",", ":"))
+            environment = {
+                **os.environ,
+                "ARENA_EVALUATION_REQUEST_ID": request.request_id,
+                "ARENA_EVALUATION_INPUT_DIGEST": hashlib.sha256(canonical_hashes.encode("utf-8")).hexdigest(),
+                "ARENA_EVALUATION_OUTPUT_DIR": str(output),
+            }
         log_path = resolve_project_path(self._workspace_root, request.log_path)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("xb") as log_file:
@@ -347,6 +371,7 @@ class EvaluationProcessBackend:
                 asyncio.create_subprocess_exec(
                     *argv,
                     cwd=self._workspace_root,
+                    env=environment,
                     stdin=asyncio.subprocess.DEVNULL,
                     stdout=log_file,
                     stderr=asyncio.subprocess.STDOUT,

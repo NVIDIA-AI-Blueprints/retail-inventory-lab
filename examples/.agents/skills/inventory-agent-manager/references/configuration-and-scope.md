@@ -45,44 +45,62 @@ This is the default. `project init` installs the root `evaluation/` directory;
 `project update` adds missing files and preserves existing customizations.
 Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
 to its adapter. No separate evaluator configuration file is required. Dispatch
-uses `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
-optional named `inputs`; omit `prompt` and `thread_id` for this role. Each
-experiment uses the same project settings and protocol, read from the actual
-`evaluation/run.sh` and protocol files. Developers must run their own native
-development evaluation on separate seeds before handoff. Official evaluation
-runs outside the developer job and alone supplies final Arena metrics.
-The runner starts from the project root with an absolute JSON request path and
-an absolute local output directory as its two final arguments. The request
-contains `schema_version: 1`, `request_id`, `evaluation_path: evaluation`, named `inputs`,
-`input_hashes`, `result_path`, `log_path`, and the recorded `runner` command.
-Arena hashes the entire evaluation directory and declared input files, excluding
-Python `__pycache__` directories, without interpreting their tool-specific schemas.
-Paths within the JSON are project-relative; only the two appended arguments are
-absolute. Configuration
-changes apply to new dispatches after restarting Arena; avoid changing the
-script during active or queued evaluation.
+uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`; do not pass
+input paths, `prompt`, or `thread_id`. The final candidate is always
+`<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+Each experiment uses the same project settings and protocol, read from the
+actual `evaluation/run.sh` and protocol files. Developers must run their own
+native development evaluation on separate seeds before handoff. Official
+evaluation runs outside the developer job and alone supplies final Arena metrics.
 
-Customize the script for another tool, SSH, file transfers, or Slurm. It must
-evaluate the frozen inputs, independently compute their actual hashes, and
-collect `evaluation.json` and referenced artifacts locally before returning
-zero. The generic receipt contains `schema_version: 1`, `status: complete`,
-`request_id`, `input_hashes`, finite numeric `metrics`, and output-relative
-`artifacts`; `metadata` is optional. The installed
-`evaluation/evaluation_contract.py` loads requests, verifies actual input files,
-and publishes receipts. A receipt and a matching successful job are both
-required for finalization. Arena captures stdout/stderr beside the output
-directory. It manages the local process group; the runner owns remote cancellation and cleanup on
-`SIGTERM`, with two seconds before Arena forcibly kills the local group.
+Arena starts the runner from the project root with one final argument: the
+absolute experiment run directory. It supplies these internal environment values:
+
+- `ARENA_EVALUATION_REQUEST_ID`: the unique attempt ID;
+- `ARENA_EVALUATION_INPUT_DIGEST`: SHA-256 of the sorted, compact JSON mapping
+  from logical project-relative input file paths to their SHA-256 hashes;
+- `ARENA_EVALUATION_OUTPUT_DIR`: the absolute local attempt output directory,
+  `<run-dir>/policy-bundle/eval/<request-id>`.
+
+There is no external request JSON file. Arena persists its typed specification
+internally. It hashes the entire evaluation directory and fixed policy folder,
+excluding prior top-level `policy-bundle/eval/` outputs, cache directories, and
+Python bytecode. Folder links must stay inside the project; escaping links,
+cycles, and input aliases to evaluation output are rejected. Do not change
+candidate or evaluator files while an evaluation is queued or running.
+Configuration changes apply to new dispatches after restarting Arena.
+
+Customize the script for another tool, SSH, file transfers, or Slurm. Preserve
+the one-argument interface and internal environment when mapping paths to another
+machine. The runner must evaluate frozen files, independently compute their
+actual hashes, and collect `evaluation.json` and all referenced artifacts locally
+before returning zero. The generic receipt contains `schema_version: 1`,
+`status: complete`, `request_id`, `input_hashes`, finite numeric `metrics`, and
+output-relative `artifacts`; `metadata` carries tool-specific JSON provenance.
+The installed `evaluation/evaluation_contract.py` provides `load_run`,
+`verify_inputs`, and `publish_result` without importing Arena or Inventory Lab.
+
+The Lab adapter retains `native/`, `settings.json`, and an `evaluator/` snapshot
+beside each receipt. Effective scenario, horizon, device, environment count,
+policy seed, protocol path, and protocol SHA-256 appear in `metadata.settings`
+and `settings.json`; the snapshot preserves all script constants and protocol
+bytes. Repeated attempts retain previous results. A valid receipt and a matching
+successful job are both required for finalization.
+
+Arena captures stdout/stderr at `<run-dir>/evaluation-<request-id>.log` and
+manages the local process group. The runner owns remote cancellation and cleanup
+on `SIGTERM`, with two seconds before Arena forcibly kills the local group.
 Remote cancellation must fit within that grace period. Interrupted remote work
 is not reconnected or replayed automatically.
 
-`project init` always installs the Inventory Lab adapter and dependencies.
-To use another tool, edit the installed `evaluation/` scripts and configure the
-project's metric catalog afterward. Preserve the generic request/result contract.
-
-Existing scripts and evaluator settings, including files from the older layout,
-are preserved during project update. Migrate custom commands and any
-`evaluation.runner` override explicitly; update does not delete or rewrite them.
+`project init` always installs the Inventory Lab adapter and dependencies. To use
+another tool, edit the installed `evaluation/` scripts and configure the project's
+metric catalog afterward. Preserve the fixed handoff and result contract.
+Existing project-owned scripts are preserved by init and update, including older
+layouts. Adapt older two-argument launchers to the single run-directory argument
+and internal environment explicitly; these commands do not migrate existing
+custom scripts. Legacy policy manifests remain supported, but public dispatch
+no longer accepts input paths.
 
 ## Project Scope
 

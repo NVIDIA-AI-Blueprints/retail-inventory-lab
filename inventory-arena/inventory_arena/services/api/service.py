@@ -264,7 +264,6 @@ class APIService(ApplicationService):
                     experiment_id,
                     arguments.subagent,
                     prompt=arguments.prompt,
-                    inputs=arguments.inputs,
                     thread_id=arguments.thread_id,
                 )
             except OperationError as exc:

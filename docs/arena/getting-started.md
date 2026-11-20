@@ -91,11 +91,16 @@ Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
 creates the root `evaluation/` directory with `run.sh`, the Inventory Lab adapter,
-a reusable request/result helper, and `protocol.yaml`. Shared settings are
+a reusable handoff/result helper, and `protocol.yaml`. Shared settings are
 constants in `run.sh`, passed to the adapter as CLI flags. The default protocol
 has 90 warmup days and 365 measurement days, for a 455-day horizon. Each
-experiment supplies only its named candidate inputs, such as `policy_bundle`;
-scenario, protocol, and runtime settings stay shared across the project.
+developer publishes its final candidate at
+`<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+A plain `policy.py` with `load_policy(bundle_dir)` and all inference assets is
+sufficient; no manifest is required. The judge dispatches evaluation with only
+the experiment ID and evaluator role. Scenario, protocol, and runtime settings
+stay shared across the project. Every attempt retains effective settings and
+an evaluator script/protocol snapshot beside its receipt.
 Customize the runner for SSH, file transfers, or Slurm. See the
 [runner contract](reference.md#evaluation-runner).
 

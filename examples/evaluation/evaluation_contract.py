@@ -1,12 +1,11 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Load Arena evaluation requests and publish results without importing Arena.
+"""Resolve an experiment's fixed policy handoff and publish verified results.
 
-These helpers use only Python's standard library. An evaluator verifies the
-declared input files before execution, then publish_result verifies them again
-before writing a complete receipt. Remote evaluators must also verify staged
-copies before using them; copying expected hashes into a receipt is insufficient.
+This module uses only the standard library. Arena supplies attempt identity and
+an input digest through the process environment; a manual invocation generates
+its own identity. The runner receives only the experiment run directory.
 """
 
 from __future__ import annotations
@@ -14,122 +13,163 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
+
+_CACHE_DIRECTORIES = {
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".cache",
+}
 
 
 @dataclass(frozen=True)
 class EvaluationRequest:
-    """Resolved local inputs and output ownership for one evaluation attempt."""
+    """Resolved handoff, frozen input bytes, and one attempt's output directory."""
 
     project_root: Path
     request_id: str
     evaluation_path: Path
-    inputs: dict[str, Path]
+    run_directory: Path
+    policy_bundle: Path
     input_hashes: dict[str, str]
     output_directory: Path
 
 
-def _project_path(root: Path, value: str) -> Path:
-    """Resolve an existing or future path without allowing project escapes."""
-    path = Path(value)
-    if path.is_absolute():
-        raise ValueError(f"Expected a project-relative path: {value}")
-    resolved = (root / path).resolve()
-    if not resolved.is_relative_to(root):
-        raise ValueError(f"Path escapes the project: {value}")
-    return resolved
+def _contained_path(root: Path, path: Path) -> Path:
+    """Check symlink containment while preserving the logical input path."""
+    absolute = Path(os.path.abspath(path))
+    if not absolute.is_relative_to(root) or not absolute.resolve().is_relative_to(root):
+        raise ValueError(f"Path escapes the project: {path}")
+    return absolute
+
+
+def _input_files(
+    path: Path, root: Path, ancestors: frozenset[Path], output: Path
+) -> set[Path]:
+    """Collect logical file paths, rejecting escaping links and directory cycles."""
+    logical = _contained_path(root, path)
+    resolved = logical.resolve()
+    if resolved.is_relative_to(output):
+        raise ValueError("Evaluation inputs must not alias generated evaluation output")
+    if resolved.is_file():
+        return set() if logical.suffix in {".pyc", ".pyo"} else {logical}
+    if not resolved.is_dir():
+        raise ValueError(f"Input must be an existing regular file or directory: {path}")
+    if resolved in ancestors:
+        raise ValueError(f"Input directory contains a symlink cycle: {path}")
+    files: set[Path] = set()
+    for child in sorted(logical.iterdir()):
+        resolved_child = _contained_path(root, child).resolve()
+        if resolved_child.is_relative_to(output):
+            raise ValueError(
+                "Evaluation inputs must not alias generated evaluation output"
+            )
+        if child.name not in _CACHE_DIRECTORIES or not resolved_child.is_dir():
+            files.update(_input_files(child, root, ancestors | {resolved}, output))
+    return files
+
+
+def input_hashes(
+    root: Path, evaluation_path: Path, policy_bundle: Path
+) -> dict[str, str]:
+    """Hash evaluator code and policy assets, excluding generated evaluation output."""
+    bundle = _contained_path(root, policy_bundle)
+    if not bundle.is_dir():
+        raise ValueError(f"Publish the final policy folder before evaluation: {bundle}")
+    output = bundle / "eval"
+    # Output must be a real child directory. A link could hide policy inputs
+    # from hashing or redirect new results into an unrelated directory.
+    if output.is_symlink():
+        raise ValueError("policy-bundle/eval must not be a symlink")
+    canonical_output = bundle.resolve() / "eval"
+    paths = _input_files(evaluation_path, root, frozenset(), canonical_output)
+    for child in sorted(bundle.iterdir()):
+        if child.name == "eval":
+            continue
+        resolved_child = _contained_path(root, child).resolve()
+        if resolved_child.is_relative_to(canonical_output):
+            raise ValueError(
+                "Evaluation inputs must not alias generated evaluation output"
+            )
+        if child.name not in _CACHE_DIRECTORIES or not resolved_child.is_dir():
+            paths.update(
+                _input_files(
+                    child, root, frozenset({bundle.resolve()}), canonical_output
+                )
+            )
+    actual: dict[str, str] = {}
+    for path in sorted(paths):
+        with path.open("rb") as stream:
+            actual[path.relative_to(root).as_posix()] = hashlib.file_digest(
+                stream, "sha256"
+            ).hexdigest()
+    return actual
+
+
+def _input_digest(hashes: dict[str, str]) -> str:
+    """Represent arbitrarily large input inventories with a small environment value."""
+    canonical = json.dumps(hashes, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def load_run(run_directory: Path) -> EvaluationRequest:
+    """Infer the policy folder and verify Arena's digest before doing any work."""
+    root = Path.cwd().resolve()
+    run = _contained_path(root, run_directory)
+    bundle = _contained_path(root, run / "policy-bundle")
+    evaluation = root / "evaluation"
+    if not run.is_dir() or not evaluation.is_dir():
+        raise ValueError("Experiment run directory and project evaluation/ must exist")
+    environment = [
+        os.environ.get(name)
+        for name in (
+            "ARENA_EVALUATION_REQUEST_ID",
+            "ARENA_EVALUATION_INPUT_DIGEST",
+            "ARENA_EVALUATION_OUTPUT_DIR",
+        )
+    ]
+    if any(value is not None for value in environment) and not all(environment):
+        raise ValueError("Arena evaluation environment is incomplete")
+    request_id = environment[0] or str(uuid.uuid4())
+    if Path(request_id).name != request_id or request_id in {".", ".."}:
+        raise ValueError("Evaluation request ID must be one path component")
+    output = _contained_path(root, bundle / "eval" / request_id)
+    if (
+        environment[2] is not None
+        and Path(environment[2]).resolve() != output.resolve()
+    ):
+        raise ValueError("Arena output must be policy-bundle/eval/<request_id>")
+    if output.exists():
+        raise FileExistsError(f"Evaluation output directory already exists: {output}")
+    hashes = input_hashes(root, evaluation, bundle)
+    if environment[1] is not None and _input_digest(hashes) != environment[1]:
+        raise ValueError("Evaluation inputs differ from the dispatched input hashes")
+    return EvaluationRequest(root, request_id, evaluation, run, bundle, hashes, output)
+
+
+def verify_inputs(request: EvaluationRequest) -> dict[str, str]:
+    """Recheck the actual files to reject changes during execution or staging."""
+    actual = input_hashes(
+        request.project_root, request.evaluation_path, request.policy_bundle
+    )
+    if actual != request.input_hashes:
+        raise ValueError("Evaluation inputs differ from the dispatched input hashes")
+    return actual
 
 
 def _string_mapping(value: object, field: str) -> dict[str, str]:
-    """Narrow a JSON object to nonempty string keys and values."""
+    """Narrow an artifact mapping to nonempty string keys and values."""
     if not isinstance(value, dict) or any(
         not isinstance(key, str) or not key or not isinstance(item, str) or not item
         for key, item in value.items()
     ):
         raise ValueError(f"{field} must map nonempty strings to nonempty strings")
     return {key: item for key, item in value.items()}
-
-
-def load_request(request_path: Path, output_directory: Path) -> EvaluationRequest:
-    """Load the versioned request, resolve paths, and require an unclaimed output."""
-    root = Path.cwd().resolve()
-    payload = json.loads(request_path.read_text(encoding="utf-8"))
-    if (
-        not isinstance(payload, dict)
-        or type(payload.get("schema_version")) is not int
-        or payload["schema_version"] != 1
-    ):
-        raise ValueError("Expected an Arena evaluation request with schema_version 1")
-    request_id = payload.get("request_id")
-    evaluation_path = payload.get("evaluation_path")
-    result_path = payload.get("result_path")
-    if not isinstance(request_id, str) or not request_id.strip():
-        raise ValueError("Request must contain a nonempty request_id")
-    if not isinstance(evaluation_path, str) or not isinstance(result_path, str):
-        raise ValueError("Request must contain evaluation_path and result_path strings")
-    output = output_directory.resolve()
-    if (
-        not output.is_relative_to(root)
-        or _project_path(root, result_path) != output / "evaluation.json"
-    ):
-        raise ValueError(
-            "Output directory does not match the request's project-owned result path"
-        )
-    if output.exists():
-        raise FileExistsError(f"Evaluation output directory already exists: {output}")
-
-    request = EvaluationRequest(
-        project_root=root,
-        request_id=request_id,
-        evaluation_path=_project_path(root, evaluation_path),
-        inputs={
-            key: _project_path(root, value)
-            for key, value in _string_mapping(payload.get("inputs"), "inputs").items()
-        },
-        input_hashes=_string_mapping(payload.get("input_hashes"), "input_hashes"),
-        output_directory=output,
-    )
-    if not request.evaluation_path.is_dir():
-        raise ValueError("Evaluator path must be an existing directory")
-    sources = [request.evaluation_path, *request.inputs.values()]
-    if any(output.is_relative_to(path) for path in sources):
-        raise ValueError("Evaluation output must be outside declared inputs")
-    verify_inputs(request)
-    return request
-
-
-def _input_files(path: Path, root: Path, ancestors: frozenset[Path]) -> set[Path]:
-    """Collect canonical files, checking linked directories and recursion cycles."""
-    resolved = path.resolve()
-    if not resolved.is_relative_to(root):
-        raise ValueError(f"Input path escapes the project: {path}")
-    if resolved.is_file():
-        return {resolved}
-    if not resolved.is_dir():
-        raise ValueError(f"Input must be an existing regular file or directory: {path}")
-    if resolved in ancestors:
-        raise ValueError(f"Input directory contains a symlink cycle: {path}")
-    files: set[Path] = set()
-    for child in sorted(resolved.iterdir()):
-        if child.name != "__pycache__":
-            files.update(_input_files(child, root, ancestors | {resolved}))
-    return files
-
-
-def verify_inputs(request: EvaluationRequest) -> dict[str, str]:
-    """Hash the actual declared local files and reject changes or missing inputs."""
-    paths: set[Path] = set()
-    for path in (request.evaluation_path, *request.inputs.values()):
-        paths.update(_input_files(path, request.project_root, frozenset()))
-    actual: dict[str, str] = {}
-    for path in sorted(paths):
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        actual[path.relative_to(request.project_root).as_posix()] = digest
-    if actual != request.input_hashes:
-        raise ValueError("Evaluation inputs differ from the dispatched input hashes")
-    return actual
 
 
 def _finite_number(value: object) -> bool:
@@ -163,7 +203,7 @@ def publish_result(
         if (
             relative.is_absolute()
             or ".." in relative.parts
-            or not path.is_relative_to(output)
+            or not path.is_relative_to(output.resolve())
             or not path.exists()
         ):
             raise ValueError(

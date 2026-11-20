@@ -30,7 +30,8 @@ smoke checks and, where applicable under project guidance, a comparison with a
 matched parent or baseline at a budget appropriate to the plan. Development
 seeds must be separate from the reserved official protocol; bounded checks must
 be labeled with their limits.
-Require this evidence and frozen candidate inputs before official evaluation.
+Require this evidence and the final candidate at
+`<experiment.run_dir_path>/policy-bundle` before official evaluation.
 The official shared runner executes outside the developer job after it finishes.
 Only its official receipt may supply final Arena metrics.
 
@@ -53,10 +54,10 @@ During every review, call exactly one lifecycle tool:
 
 - `dispatch_experiment` with `subagent="developer"` and a required `prompt` for
   missing development, development evaluation evidence, input preparation, or
-  report work. Pass `thread_id` only when continuing a developer; omit `inputs`.
-  Use `subagent="evaluator"` with optional named `inputs` after development
-  completes and provides the frozen inputs required by the project's root
-  `evaluation/` runner. Omit `prompt` and `thread_id` for evaluation. Use this
+  report work. Pass `thread_id` only when continuing a developer.
+  Use `subagent="evaluator"` after development completes and publishes the final
+  candidate in the experiment's fixed `policy-bundle` folder.
+  Omit `prompt` and `thread_id` for evaluation. Use this
   role for the required official evaluation stage and for evaluation-only retries.
 - `finish_experiment` only after the explicit evaluation job has completed with
   a valid persisted receipt and the requested report is complete. Supply exactly
@@ -78,33 +79,45 @@ the existing thread cannot be resumed.
 
 ## Explicit Evaluation
 
-Call `dispatch_experiment` with `experiment_id`, `subagent="evaluator"`, and
-optional `inputs`, a mapping from runner-defined names to project-relative files
-or directories. Read project guidance and the developer's report to identify the runner's required input
-names. The project's root `evaluation/` directory owns the shared execution
-settings and protocol. Read the actual `evaluation/run.sh` and protocol; do not
-supply scenario, horizon, runtime, or protocol settings per experiment. Declare
-every candidate input consumed by evaluation
-so it is included in the snapshot. Arena hashes the whole evaluation directory
-and declared inputs without interpreting their tool-specific schemas.
+Call `dispatch_experiment` with only `experiment_id` and `subagent="evaluator"`.
+Arena infers the final candidate from `<experiment.run_dir_path>/policy-bundle`,
+for example `runs/<slug>/policy-bundle`. Do not select an input path or supply
+scenario, horizon, runtime, or protocol settings per experiment. Read the actual
+`evaluation/run.sh` and protocol in the project's root `evaluation/` directory
+for its shared settings. No separate evaluator configuration file is required.
+
+The developer must publish all candidate assets in that fixed folder. For the
+installed Inventory Lab adapter, a plain `policy.py` defining
+`load_policy(bundle_dir)` is sufficient; a legacy `bundle.json` manifest remains
+supported. Its loaded policy implements `reset(context)` and `act(observation)`.
+Other tools define their own folder contents and artifact shapes. The folder
+may link to another location inside the project. Arena rejects links escaping
+the project, directory cycles, and input aliases to evaluation output. Arena hashes the whole evaluation
+directory and candidate files without interpreting their tool-specific schemas;
+prior `policy-bundle/eval/` outputs and caches are excluded.
 
 Arena's built-in evaluation process executes the configured project runner with
-a JSON request and local output directory. Project initialization installs
-`evaluation/run.sh`; its project adapter owns the evaluation command. Shared
-project settings live as constants in that script and are passed to its adapter
-as command-line flags. No separate evaluator configuration file is required.
-The script may implement SSH, file staging, or Slurm and must wait for completion
-and collect its receipt and artifacts locally before exiting zero.
-Evaluation uses explicit code execution without an agent or model. Developer
-execution settings are not inherited. Evaluation consumes the frozen inputs
-without training, tuning, or modifying them. If inputs need to change, dispatch
-development before evaluating the revised candidate. The runner independently
-hashes the evaluation directory and inputs it uses and writes a generic receipt
-containing
-`schema_version`, `status`, `request_id`, `input_hashes`, `metrics`, and `artifacts`;
-it does not author the developer's report. Do not infer evaluation success from
-job status alone: read the receipt and check the request ID, input hashes,
-configured metrics, and referenced evidence. A valid receipt and a matching
+one absolute argument: the experiment run directory. Project initialization
+installs `evaluation/run.sh`; its project adapter owns the evaluation command.
+Shared project settings live as constants in that script and are passed to its
+adapter as command-line flags. The script may implement SSH, file staging, or
+Slurm and must wait for completion and collect its receipt and artifacts locally
+before exiting zero. Evaluation uses explicit code execution without an agent or
+model. Developer execution settings are not inherited. Evaluation consumes the
+frozen candidate without training, tuning, or modifying it. If the candidate
+needs to change, dispatch development before evaluating it again.
+
+The runner independently hashes the evaluation directory and candidate files.
+Each attempt writes `policy-bundle/eval/<request-id>/evaluation.json`. The
+installed Inventory Lab adapter also retains native results, `settings.json`,
+and an `evaluator/` snapshot of the evaluation scripts and protocol. Its
+receipt's `metadata.settings` records the effective scenario, horizon, device,
+environment count, policy seed, protocol path, and protocol SHA-256. The snapshot
+preserves additional launcher constants. Repeated attempts preserve previous
+results. The process does not author the developer's
+report. Do not infer evaluation success from job status alone: read the receipt
+at `evaluation.result_path` and check its request ID, input hashes, configured
+metrics, settings, and referenced evidence. A valid receipt and a matching
 successful evaluation job are both required for finalization.
 
 ## Blocking and Recovery

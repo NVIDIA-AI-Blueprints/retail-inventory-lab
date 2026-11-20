@@ -132,28 +132,38 @@ write generated job scripts, logs, and staging state outside hashed input trees.
 
 The launcher must preserve Arena's execution contract:
 
-- Arena starts it from the project root with two final positional arguments:
-  an absolute local request JSON path and an absolute local output-directory
-  path. Map these to the staged remote paths and run the adapter from the remote
-  project root. Preserve the request's IDs, hashes, and project-relative input
-  and result paths; do not pass local absolute paths to a different filesystem.
+- Arena starts it from the project root with one final positional argument:
+  the absolute experiment run directory. The final candidate is always its
+  `policy-bundle/` child. Map the run directory to the staged remote project;
+  do not pass a local absolute path to a different filesystem. There is no
+  external request JSON file.
+- Preserve `ARENA_EVALUATION_REQUEST_ID` and
+  `ARENA_EVALUATION_INPUT_DIGEST`. The latter is SHA-256 of sorted, compact JSON
+  mapping logical project-relative input paths to their SHA-256 file hashes.
+  Map `ARENA_EVALUATION_OUTPUT_DIR` to the remote attempt directory under
+  `policy-bundle/eval/<request-id>/`. Run the adapter from the remote project
+  root so logical input paths and hashes remain identical.
 - Use shared storage only after verifying its mapping on compute nodes.
-  Otherwise stage the unchanged request, complete `evaluation/` directory,
-  every named input, and required runtime/dependency files with their relative
-  paths intact. Explicitly stage bundles under `runs/`: the general sync helper
-  excludes run outputs. Verify the actual staged input hashes through the
-  contract helper before and after evaluation.
-- Run the tool-specific adapter inside the allocation with the launcher's
-  fixed settings. Do not recursively invoke the SSH/Slurm launcher remotely.
-  Leave the attempt's output directory absent until the adapter creates it;
-  use the parent of the request's relative `result_path` under the staged
-  project root as the remote output directory.
+  Otherwise stage the complete `evaluation/` directory, the fixed policy
+  folder, and required runtime/dependency files with logical paths intact.
+  Explicitly stage bundles under `runs/`: the general sync helper excludes
+  run outputs. Exclude prior top-level `policy-bundle/eval/` outputs and caches.
+  Keep linked assets inside the staged project; reject escaping links, directory
+  cycles, and aliases to output. Use `evaluation_contract.load_run` and
+  `verify_inputs` to verify actual staged hashes before and after evaluation.
+- Run the tool-specific adapter inside the allocation with the launcher's fixed
+  settings. Do not recursively invoke the SSH/Slurm launcher remotely. Leave
+  the attempt directory absent until the adapter creates it. Preserve effective
+  `settings.json`, receipt `metadata.settings`, native output, and the verified
+  `evaluator/` script/protocol snapshot, including launcher constants.
 - Submit once and capture the Slurm job ID before waiting. Do not capture it
   through command substitution around `sbatch --wait`, which delays assignment
   until completion. Wait for that job's terminal state and successful exit;
   submission acceptance or an empty queue alone does not establish success.
 - Retrieve the complete result tree, including `evaluation.json` and every
-  referenced artifact, into the exact local output path supplied by Arena.
+  referenced artifact, into the exact local `ARENA_EVALUATION_OUTPUT_DIR` path.
+  Preserve previous attempts. The persisted receipt path pins the canonical
+  target when the policy folder is a symlink.
   Return zero only after successful execution and collection; preserve failures
   as nonzero exits. Keep the real receipt and its output-relative artifact paths.
 - Keep the local launcher alive with `TERM`/`INT` cleanup that cancels only its

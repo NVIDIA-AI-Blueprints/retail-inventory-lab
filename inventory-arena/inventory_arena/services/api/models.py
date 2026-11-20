@@ -44,7 +44,6 @@ class ExperimentDispatch(BaseModel):
 
     subagent: ExperimentSubagent
     prompt: str | None = None
-    inputs: dict[str, str] | None = None
     thread_id: str | None = None
 
 

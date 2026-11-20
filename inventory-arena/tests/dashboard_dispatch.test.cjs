@@ -82,15 +82,12 @@ function harness() {
   const prompt = field("textarea");
   prompt.name = "prompt";
   promptSection.append(prompt);
-  const inputSection = field("div", "evaluationInputs");
-  const rows = field("div", "inputRows");
-  const add = field("button", "addInput");
+  const policySection = field("p", "evaluationPolicy");
   const cancel = field("button", "cancelDispatch");
   const submit = field("button");
   submit.type = "submit";
   const feedback = field("p", "dispatchFeedback");
-  inputSection.append(rows, add);
-  form.append(promptSection, inputSection, feedback, cancel, submit);
+  form.append(promptSection, policySection, feedback, cancel, submit);
   dialog.append(field("h2"), field("p", "dispatchExperiment"), form);
   const context = vm.createContext({
     AbortController,
@@ -98,50 +95,15 @@ function harness() {
   });
   vm.runInContext(source, context);
   return {
-    context, dialog, form, prompt, promptSection, inputSection, rows, feedback, add, cancel,
+    context, dialog, form, prompt, promptSection, policySection, feedback, cancel,
     submit: () => form.dispatchEvent(new Event("submit", { cancelable: true })),
     clickSubmit: () => submit.dispatchEvent(new Event("click", { cancelable: true })),
     escape: () => dialog.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })),
   };
 }
 
-function readRows(rows) {
-  return rows.children.map((row) => ({
-    name: row.querySelector("[data-input-name]").value,
-    path: row.querySelector("[data-input-path]").value,
-  }));
-}
-
 function nextTask() {
   return new Promise((resolve) => setImmediate(resolve));
-}
-
-test("evaluation input rows preserve generic names and literal paths", () => {
-  const { context } = harness();
-  const inputs = context.readEvaluationInputs([
-    { name: "   ", path: " " },
-    { name: " predictions ", path: " data/predictions.csv " },
-    { name: "arbitrary name[1]", path: "runs/frozen policy" },
-    { name: "__proto__", path: "data/prototype.json" },
-  ]);
-
-  assert.deepEqual({ ...inputs }, {
-    predictions: "data/predictions.csv",
-    "arbitrary name[1]": "runs/frozen policy",
-    ["__proto__"]: "data/prototype.json",
-  });
-  assert.equal(Object.getPrototypeOf(inputs), null);
-});
-
-for (const rows of [
-  [{ name: "candidate", path: "" }],
-  [{ name: "", path: "data/checkpoint.bin" }],
-  [{ name: "candidate", path: "one" }, { name: " candidate ", path: "two" }],
-]) {
-  test(`incomplete or duplicate evaluation rows are rejected: ${JSON.stringify(rows)}`, () => {
-    const { context } = harness();
-    assert.throws(() => context.readEvaluationInputs(rows), /needs a name|repeated/);
-  });
 }
 
 test("developer dispatch requires instructions and submits a trimmed prompt", async () => {
@@ -152,7 +114,7 @@ test("developer dispatch requires instructions and submits a trimmed prompt", as
   });
   assert.equal(view.dialog.open, true);
   assert.equal(view.promptSection.hidden, false);
-  assert.equal(view.inputSection.hidden, true);
+  assert.equal(view.policySection.hidden, true);
   view.prompt.value = "   ";
   view.submit();
   await nextTask();
@@ -167,33 +129,29 @@ test("developer dispatch requires instructions and submits a trimmed prompt", as
   assert.deepEqual(payloads, [{ subagent: "developer", prompt: "Train and validate the candidate." }]);
 });
 
-test("evaluation dispatch prefills prior inputs and preserves edited rows after scheduling errors", async () => {
+test("evaluation uses the experiment policy folder and retains scheduling errors", async () => {
   const view = harness();
   const payloads = [];
   const pending = view.context.requestDispatch({
-    name: "Candidate", evaluation: { inputs: { predictions: "data/previous.csv" } },
+    name: "Candidate", run_dir_path: "runs/candidate",
+    evaluation: { inputs: { policy_bundle: "runs/old-policy" } },
   }, "evaluator", async (payload) => {
-    payloads.push({ subagent: payload.subagent, inputs: { ...payload.inputs } });
+    payloads.push({ ...payload });
     if (payloads.length === 1) throw new Error("Active development must finish first.");
   });
   assert.equal(view.promptSection.hidden, true);
-  assert.equal(view.inputSection.hidden, false);
-  assert.deepEqual(readRows(view.rows), [{ name: "predictions", path: "data/previous.csv" }]);
-  view.rows.children[0].querySelector("[data-input-path]").value = "data/frozen.csv";
+  assert.equal(view.policySection.hidden, false);
+  assert.equal(view.policySection.textContent, "Evaluate runs/candidate/policy-bundle");
   view.submit();
   await nextTask();
 
   assert.equal(view.dialog.open, true);
-  assert.deepEqual(readRows(view.rows), [{ name: "predictions", path: "data/frozen.csv" }]);
   assert.match(view.feedback.textContent, /Active development must finish first/);
   assert.equal(view.form.elements.every((control) => !control.disabled), true);
 
   view.submit();
   assert.equal(await pending, true);
-  assert.deepEqual(payloads, [
-    { subagent: "evaluator", inputs: { predictions: "data/frozen.csv" } },
-    { subagent: "evaluator", inputs: { predictions: "data/frozen.csv" } },
-  ]);
+  assert.deepEqual(payloads, [{ subagent: "evaluator" }, { subagent: "evaluator" }]);
 });
 
 for (const operation of ["cancel", "escape"]) {
@@ -241,8 +199,7 @@ for (const subagent of ["developer", "evaluator"]) {
     const pending = view.context.requestDispatch({
       name: "Candidate", evaluation: { inputs: { predictions: "data/frozen.csv" } },
     }, subagent, async (payload) => {
-      payloads.push(subagent === "developer"
-        ? { ...payload } : { subagent: payload.subagent, inputs: { ...payload.inputs } });
+      payloads.push({ ...payload });
       await response;
     });
     view.prompt.value = "Train the candidate.";
@@ -256,7 +213,7 @@ for (const subagent of ["developer", "evaluator"]) {
     assert.equal(view.dialog.open, true);
     assert.deepEqual(payloads[0], subagent === "developer"
       ? { subagent, prompt: "Train the candidate." }
-      : { subagent, inputs: { predictions: "data/frozen.csv" } });
+      : { subagent });
     release();
     assert.equal(await pending, true);
   });

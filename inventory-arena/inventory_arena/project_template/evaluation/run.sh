@@ -2,9 +2,10 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Arena appends absolute request JSON and output-directory paths. Customize this
-# entry point for SSH, input transfers, or Slurm; wait and collect every artifact
-# before returning zero. A remote runner also owns remote cancellation cleanup.
+# Arena appends the absolute experiment run directory. The final policy lives
+# in its policy-bundle/ folder; results go under policy-bundle/eval/<attempt-id>/.
+# Customize this entry point for SSH, transfers, or Slurm; wait and collect all
+# artifacts before returning zero. Remote runners also own cancellation cleanup.
 set -euo pipefail
 
 # Keep the project's final evaluation settings here. These values and the

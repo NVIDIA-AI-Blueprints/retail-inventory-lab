@@ -28,10 +28,18 @@ compare inventory policies. Run example commands from `examples/`.
   `constrained_economic_sku_classes`, a 545-day horizon, CUDA, 32 environments,
   and policy seed 42. The protocol copies the
   1,000 reserved confirmation seeds with 180 warmup and 365 measurement days.
-  Use `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
-  `inputs` containing `policy_bundle` and optional `catalog`; omit `prompt` and
-  `thread_id`. Do not pass scenario, protocol, or runtime settings per experiment.
-  Preserve existing historical results and use fresh output paths for new runs.
+  Publish each final candidate at `<experiment.run_dir_path>/policy-bundle`,
+  normally `runs/<slug>/policy-bundle`, with `policy.py` defining
+  `load_policy(bundle_dir)` and all inference assets. The loaded policy implements
+  `reset(context)` and `act(observation)`; `bundle.json` is optional and legacy
+  manifests remain supported. A folder symlink may point inside this project.
+  The judge uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`
+  without choosing paths or passing `prompt`, `thread_id`, or per-experiment
+  settings. Each attempt keeps `evaluation.json`, `native/`, `settings.json`,
+  and an `evaluator/` snapshot in `policy-bundle/eval/<request-id>/`. Receipt
+  `metadata.settings` records effective values; the snapshot preserves launcher
+  constants and protocol bytes. Prior attempts and caches are excluded from
+  candidate hashing. Preserve historical results and previous attempts.
 
 Use the existing `uv` environment: run Python with `uv run` and add shared
 dependencies with `uv add`. Keep implementations in `src/`, configurations in

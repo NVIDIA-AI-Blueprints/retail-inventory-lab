@@ -49,16 +49,24 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Development seeds must be separate from the reserved official protocol" in normalized_prompt
     assert "executes outside the developer job after it finishes" in normalized_prompt
     assert "Only its official receipt may supply final Arena metrics" in normalized_prompt
-    assert "without training, tuning, or modifying them" in normalized_prompt
+    assert "without training, tuning, or modifying it" in normalized_prompt
     assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
     assert "configured project runner" in normalized_prompt
-    assert '`experiment_id`, `subagent="evaluator"`, and optional `inputs`' in normalized_prompt
+    assert 'only `experiment_id` and `subagent="evaluator"`' in normalized_prompt
+    assert "`<experiment.run_dir_path>/policy-bundle`" in normalized_prompt
+    assert "`policy.py` defining `load_policy(bundle_dir)`" in normalized_prompt
+    assert "For the installed Inventory Lab adapter" in normalized_prompt
+    assert "Other tools define their own folder contents and artifact shapes" in normalized_prompt
+    assert "one absolute argument: the experiment run directory" in normalized_prompt
+    assert "`metadata.settings`" in normalized_prompt
+    assert "`evaluator/` snapshot" in normalized_prompt
+    assert "`inputs`" not in prompt
     assert "project's root `evaluation/` directory" in normalized_prompt
     assert "`evaluation/run.sh`" in normalized_prompt
-    assert "do not supply scenario, horizon, runtime, or protocol settings per experiment" in normalized_prompt
+    assert "supply scenario, horizon, runtime, or protocol settings per experiment" in normalized_prompt
     assert "No separate evaluator configuration file is required" in normalized_prompt
-    assert "names to project-relative files or directories" in normalized_prompt
-    assert "independently hashes the evaluation directory and inputs it uses" in normalized_prompt
+    assert "Do not select an input path" in normalized_prompt
+    assert "independently hashes the evaluation directory and candidate files" in normalized_prompt
     assert "interpreting their tool-specific schemas" in normalized_prompt
     assert "inventory_lab.evaluation" not in prompt
     assert "policy_bundle" not in prompt

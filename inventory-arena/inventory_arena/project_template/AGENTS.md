@@ -46,19 +46,32 @@ evaluation, follow the manager skill's delegation boundary for that work.
   bounded checks. Hand off a frozen bundle and report; the judge then dispatches
   official evaluation as managed code outside the developer job. Only the
   official receipt supplies final Arena metrics.
-- For Arena experiments, export a frozen policy bundle and provide it as the
-  `policy_bundle` input for the explicit **Evaluation** stage. Add `catalog`
-  only for a project-owned scenario catalog. The project's root `evaluation/`
-  directory owns shared settings and the protocol. Keep `SCENARIO`, `HORIZON`,
-  `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as constants in
-  `evaluation/run.sh`; it passes them to `evaluation/evaluate_inventory_lab.py`
-  as CLI flags. Read that script and its protocol for the actual project settings.
-  Use `dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and
-  named `inputs`; omit `prompt` and `thread_id` for that role. Do not provide separate scenario,
-  protocol, or runtime settings per experiment or create an evaluator config file.
-  Arena hashes the whole evaluation directory and declared inputs for each attempt.
-  The runner can be customized for SSH, file transfers, or Slurm. Development
-  smoke results do not replace its generic receipt and successful runner job.
+- For Arena experiments, publish the final candidate at
+  `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+  Include `policy.py` defining `load_policy(bundle_dir)` and all inference assets;
+  the loaded policy implements `reset(context)` and `act(observation)`.
+  `bundle.json` is optional; legacy manifests remain supported. A folder symlink
+  is allowed when its target and all linked assets stay inside the project.
+  Arena rejects escaping links, directory cycles, and aliases to evaluation output.
+- The project's root `evaluation/` directory owns shared settings and protocol.
+  Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL`
+  as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
+  Read the actual script and protocol for project settings. The judge uses
+  `dispatch_experiment(experiment_id=..., subagent="evaluator")` after development
+  finishes. Do not select input paths or pass `prompt`, `thread_id`, scenario,
+  protocol, or runtime settings for evaluation.
+- Arena hashes the whole evaluation directory and fixed candidate folder,
+  excluding prior `policy-bundle/eval/` outputs and caches. The runner receives
+  the absolute experiment run directory as its only argument, with internal
+  attempt identity, digest, and output-directory environment values. Each
+  attempt retains `evaluation.json`, `native/`, `settings.json`, and an
+  `evaluator/` snapshot under `policy-bundle/eval/<request-id>/`. Effective
+  settings are recorded in receipt `metadata.settings`; the snapshot includes
+  all launcher constants and protocol bytes. Repeated evaluations preserve older
+  attempts. Use the persisted `evaluation.result_path`; it pins the canonical
+  target even if the handoff symlink later changes. The runner may use SSH,
+  transfers, or Slurm. Development checks do not replace its receipt and
+  successful job.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or
   non-substantive output is not evidence.
@@ -74,7 +87,7 @@ boundaries.
 - `evaluation/run.sh`: execution entry point and shared evaluation constants.
 - `evaluation/protocol.yaml`: shared warmup, measurement, and episode settings.
 - `evaluation/evaluate_inventory_lab.py`: default tool adapter and native results.
-- `evaluation/evaluation_contract.py`: request loading, input hashing, and result publishing.
+- `evaluation/evaluation_contract.py`: fixed handoff resolution, input hashing, and result publishing.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
@@ -86,6 +99,9 @@ empty projects. Run project commands within that directory or its descendants.
 `project update` adds missing evaluation files and preserves existing scripts
 and settings, including older files outside `evaluation/`. Migrate custom
 commands and any `evaluation.runner` override explicitly when adopting this layout.
+Existing project-owned scripts are preserved by init and update. Adapt an older
+two-argument launcher to the single run-directory argument and internal
+environment explicitly; refreshing guidance does not migrate custom scripts.
 
 For an Arena experiment with slug `<slug>`:
 

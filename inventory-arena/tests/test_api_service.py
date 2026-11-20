@@ -596,8 +596,11 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
     if subagent == "developer":
         arguments = {"subagent": "developer", "prompt": "Continue the approved plan.", "thread_id": "developer-thread"}
     else:
-        (tmp_path / "candidate.bin").write_bytes(b"Frozen candidate")
-        arguments = {"subagent": "evaluator", "inputs": {"candidate": "candidate.bin"}}
+        assert experiment.run_dir_path is not None
+        bundle = service._experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
+        bundle.mkdir()
+        (bundle / "model.bin").write_bytes(b"Frozen candidate")
+        arguments = {"subagent": "evaluator"}
 
     with TestClient(service.app) as client:
         response = client.post(f"/api/experiments/{experiment.id}/dispatch", json=arguments)
@@ -617,7 +620,9 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
         assert judge_inbox.cleared_thread_ids == ["developer-thread"]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
     else:
-        assert payload["experiment"]["evaluation"]["inputs"] == {"candidate": "candidate.bin"}
+        assert payload["experiment"]["evaluation"]["inputs"] == {
+            "policy_bundle": f"{experiment.run_dir_path}/policy-bundle",
+        }
         assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
 
@@ -630,7 +635,8 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
         ({"subagent": "developer", "prompt": "Implement.", "status": "SUCCESS"}, 422),
         ({"subagent": "developer"}, 409),
         ({"subagent": "developer", "prompt": "   "}, 409),
-        ({"subagent": "developer", "prompt": "Implement.", "inputs": {}}, 409),
+        ({"subagent": "developer", "prompt": "Implement.", "inputs": {}}, 422),
+        ({"subagent": "evaluator", "inputs": {"policy_bundle": "old-candidate"}}, 422),
         ({"subagent": "evaluator", "prompt": "Evaluate."}, 409),
         ({"subagent": "evaluator", "thread_id": "developer-thread"}, 409),
     ],

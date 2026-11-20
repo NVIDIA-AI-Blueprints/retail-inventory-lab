@@ -53,17 +53,14 @@ loading it without the trainer object or in-memory training environment.
 
 ### Arena Evaluator Bundles
 
-The installed Inventory Lab evaluation adapter accepts a directory with a `bundle.json` manifest,
-an entrypoint Python module, and all files needed for inference. Keep training
-checkpoints separate from this deployable artifact. The manifest uses
-`format: staged-policy-v1`, `adapter: child`, a relative `entrypoint` path, and
-a `files` mapping from relative paths to lowercase SHA-256 digests. Include the
-entrypoint, local support modules, weights, and configuration in `files`; do not
-include `bundle.json` itself. Extra files and symlinks are rejected. Use the
-installed `PolicyBundleManifest` and `verify_policy_bundle` APIs to validate
-the exported directory before declaring it as the `policy_bundle` evaluation input.
+Publish the final candidate at `<experiment.run_dir_path>/policy-bundle`, normally
+`runs/<slug>/policy-bundle`. Include a `policy.py` entry point and all weights,
+configuration, and local modules needed for inference. Keep training recovery
+checkpoints separate. A `bundle.json` manifest is optional; existing
+`staged-policy-v1` manifests remain supported. Inspect the installed public
+bundle API when retaining a legacy manifest rather than inventing its fields.
 
-The entrypoint defines `load_policy(directory)` and returns an object with
+`policy.py` defines `load_policy(bundle_dir)` and returns an object with
 `reset(context)` and `act(observation)` methods; `close()` is optional. Loading
 must reconstruct inference state without the training process. Each rollout
 group loads a fresh instance, so policies may own noncopyable solver resources.
@@ -71,7 +68,16 @@ Read the installed public bundle API for the current observation and context
 contracts. Context includes a copied graph, action count, environment batch,
 device, and observation contract identifier. Actions must be finite,
 nonnegative `torch.float32` requests of shape `(batch, num_actions)` on the
-simulator device.
+simulator device. Test export and reload before completing development.
 
-Bundle hashes identify evaluated contents; loading a bundle executes local
-Python code. Verification does not provide an operating-system sandbox.
+The handoff folder may be a symlink to a directory inside the project. Keep all
+linked assets inside the project; escaping links, directory cycles, and aliases
+to evaluation output are rejected. Arena hashes the evaluator directory and
+candidate files, excluding `policy-bundle/eval/`, cache directories, and Python
+bytecode. Do not modify the candidate while evaluation is queued or running.
+Each official attempt retains its receipt and evidence under
+`policy-bundle/eval/<request-id>/`; preserve older attempts when updating policy
+assets. Arena pins each receipt path to its canonical target at dispatch so an
+older receipt remains locatable if the handoff symlink later changes.
+Loading a policy executes local Python code; hash verification does not provide
+an operating-system sandbox.
