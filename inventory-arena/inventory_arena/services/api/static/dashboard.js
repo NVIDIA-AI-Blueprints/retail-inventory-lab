@@ -273,7 +273,6 @@ function renderExperimentCard(experiment, status) {
       type="button"
       data-experiment-id="${escapeHtml(experiment.id)}"
       draggable="${!state.movingExperimentId}"
-      aria-describedby="board-help"
       class="group w-full rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-nvidia/70 hover:shadow-md dark:border-white/10 dark:bg-[#1e1e1e] dark:hover:border-nvidia/70"
     >
       <span class="mb-3 flex items-center justify-between gap-3">
