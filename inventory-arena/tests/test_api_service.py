@@ -398,7 +398,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "async function moveExperiment" in dashboard_script.text
         assert "api/experiments/${encodeURIComponent(experimentId)}/dispatch" in dashboard_script.text
         assert "api/experiments/${encodeURIComponent(experimentId)}/${action}" in dashboard_script.text
-        assert 'id="board-help"' in dashboard.text
+        assert 'id="board-help"' not in dashboard.text
         assert 'id="experiment-dispatch"' in dashboard.text
         assert "data-delete-experiment-id" in dashboard_script.text
         assert "Delete experiment" in dashboard_script.text

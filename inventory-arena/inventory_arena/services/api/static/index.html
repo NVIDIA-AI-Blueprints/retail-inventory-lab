@@ -179,9 +179,8 @@ SPDX-License-Identifier: Apache-2.0
       #kanban-board button[draggable="true"] { cursor: grab; }
       #kanban-board button[draggable="true"]:active { cursor: grabbing; }
       #kanban-board button[data-experiment-id]:focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
-      #board-help { flex: 0 0 auto; margin-bottom: 0.5rem; color: #64748b; font-size: 0.75rem; }
       #board-feedback { flex: 0 0 auto; min-height: 1.5rem; color: #475569; font-size: 0.75rem; }
-      .dark #board-help, .dark #board-feedback { color: #94a3b8; }
+      .dark #board-feedback { color: #94a3b8; }
       #experiment-dispatch [hidden] { display: none; }
       #experiment-dispatch form { width: 100%; }
       #experiment-dispatch textarea, .evaluation-input-row input {
@@ -609,8 +608,6 @@ SPDX-License-Identifier: Apache-2.0
       <div id="error" class="mb-5 hidden" role="alert"></div>
 
       <section id="kanban-view" data-dashboard-view="kanban">
-        <p id="board-help">Drag to Draft to restart, Develop to dispatch, Evaluation to evaluate, or Fail to cancel. Success is automatic.
-          Keyboard: focus a card, press Space, choose a column with Left/Right, then Enter to move or Escape to cancel.</p>
         <p id="board-feedback" role="status" aria-live="polite" aria-atomic="true"></p>
         <div
           id="kanban-board"
