@@ -100,7 +100,7 @@
 
 ### Python
 
-- [agent-client-protocol](https://pypi.org/project/agent-client-protocol/0.12.1/) ([Apache-2.0](https://files.pythonhosted.org/packages/21/61/0a2186c8ca53cf464767d4c4fb7fd9e23f48ce4547c2fa0d1c83a4d52410/agent_client_protocol-0.12.1-py3-none-any.whl))
+- [agent-client-protocol](https://pypi.org/project/agent-client-protocol/1.0.0/) ([Apache-2.0](https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl))
 - [aiofile](https://pypi.org/project/aiofile/3.12.3/) ([Apache-2.0](https://pypi.org/pypi/aiofile/3.12.3/json))
 - [aiohappyeyeballs](https://pypi.org/project/aiohappyeyeballs/2.7.1/) ([PSF-2.0](https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json))
 - [aiohttp](https://pypi.org/project/aiohttp/3.14.5/) ([Apache-2.0 AND MIT](https://pypi.org/pypi/aiohttp/3.14.5/json))
@@ -175,7 +175,7 @@
 - [langchain-google-genai](https://pypi.org/project/langchain-google-genai/4.4.2/) ([MIT](https://pypi.org/pypi/langchain-google-genai/4.4.2/json))
 - [langchain-openai](https://pypi.org/project/langchain-openai/1.7.3/) ([MIT](https://pypi.org/pypi/langchain-openai/1.7.3/json))
 - [langchain-protocol](https://pypi.org/project/langchain-protocol/0.0.20/) ([MIT](https://pypi.org/pypi/langchain-protocol/0.0.20/json))
-- [langgraph](https://pypi.org/project/langgraph/1.2.19/) ([MIT](https://pypi.org/pypi/langgraph/1.2.19/json))
+- [langgraph](https://pypi.org/project/langgraph/1.2.22/) ([MIT](https://pypi.org/pypi/langgraph/1.2.22/json))
 - [langgraph-checkpoint](https://pypi.org/project/langgraph-checkpoint/4.3.0/) ([MIT](https://pypi.org/pypi/langgraph-checkpoint/4.3.0/json))
 - [langgraph-prebuilt](https://pypi.org/project/langgraph-prebuilt/1.1.1/) ([MIT](https://pypi.org/pypi/langgraph-prebuilt/1.1.1/json))
 - [langgraph-sdk](https://pypi.org/project/langgraph-sdk/0.4.8/) ([MIT](https://pypi.org/pypi/langgraph-sdk/0.4.8/json))

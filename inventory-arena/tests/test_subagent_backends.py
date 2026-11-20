@@ -9,11 +9,11 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from acp import text_block
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
     PermissionOption,
+    TextContentBlock,
     ToolCallLocation,
     ToolCallProgress,
     ToolCallStart,
@@ -155,7 +155,7 @@ def test_acp_backend_separates_distinct_assistant_messages() -> None:
                 AgentMessageChunk(
                     session_update="agent_message_chunk",
                     message_id=message_id,
-                    content=text_block(text),
+                    content=TextContentBlock(text=text),
                 ),
             )
 
@@ -178,7 +178,7 @@ def test_acp_backend_preserves_chunk_joining_without_message_ids() -> None:
                 "session-1",
                 AgentMessageChunk(
                     session_update="agent_message_chunk",
-                    content=text_block(text),
+                    content=TextContentBlock(text=text),
                 ),
             )
 
@@ -480,6 +480,14 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
 
         initialized = False
 
+        def __init__(self) -> None:
+            self.prompts: list[tuple[str, list[TextContentBlock]]] = []
+
+        async def prompt(self, *, session_id: str, prompt: list[TextContentBlock]) -> object:
+            """Capture the generated ACP 1.0 prompt models."""
+            self.prompts.append((session_id, prompt))
+            return SimpleNamespace(stop_reason="end_turn")
+
         async def initialize(self, **kwargs: object) -> None:
             """Record ACP initialization."""
             self.initialized = True
@@ -512,6 +520,13 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
     async def run_backend() -> None:
         assert await backend.new() == "session-1"
         assert process_context.connection.initialized
+        result = await backend.prompt("session-1", "Implement the plan.")
+        assert result.state == "completed"
+        assert process_context.connection.prompts == [("session-1", [TextContentBlock(text="Implement the plan.")])]
+        assert process_context.connection.prompts[0][1][0].model_dump(exclude_none=True) == {
+            "type": "text",
+            "text": "Implement the plan.",
+        }
         await backend.close()
 
     asyncio.run(run_backend())
@@ -667,3 +682,23 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
         ("load", "session-2"),
         ("session-2", "auto"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("method", "arguments", "wire_method"),
+    [
+        ("connect_mcp", {"server_id": "server-1"}, "mcp/connect"),
+        ("disconnect_mcp", {"connection_id": "connection-1"}, "mcp/disconnect"),
+        ("mcp_message", {"connection_id": "connection-1", "method": "tools/list"}, "mcp/message"),
+        ("notify_mcp", {"connection_id": "connection-1", "method": "notifications/initialized"}, "mcp/message"),
+    ],
+)
+def test_acp_client_rejects_unsupported_mcp_proxy_calls(
+    method: str, arguments: dict[str, str], wire_method: str
+) -> None:
+    """SDK-required MCP proxy callbacks cannot silently accept unsupported operations."""
+    client = acp_backend_module._ACPBackendClient("deny")
+    with pytest.raises(RequestError) as caught:
+        asyncio.run(getattr(client, method)(**arguments))
+    assert caught.value.code == -32601
+    assert caught.value.data == {"method": wire_method}

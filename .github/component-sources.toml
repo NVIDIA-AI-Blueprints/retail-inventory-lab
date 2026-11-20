@@ -155,6 +155,13 @@ version = "0.12.1"
 license = "Apache-2.0"
 evidence = "https://files.pythonhosted.org/packages/21/61/0a2186c8ca53cf464767d4c4fb7fd9e23f48ce4547c2fa0d1c83a4d52410/agent_client_protocol-0.12.1-py3-none-any.whl"
 
+# Evidence: dist-info/licenses/LICENSE inside the exact versioned wheel.
+[[python-license]]
+name = "agent-client-protocol"
+version = "1.0.0"
+license = "Apache-2.0"
+evidence = "https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl"
+
 [[python-license]]
 name = "huey"
 version = "3.4.0"
