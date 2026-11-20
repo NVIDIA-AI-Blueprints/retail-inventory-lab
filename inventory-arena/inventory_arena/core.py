@@ -69,7 +69,7 @@ class Application:
             experiment_service=experiment_service,
             api_service=api_service,
             judge_inbox_service=judge_inbox_service,
-            mcp_server_url=f"http://{mcp_host}:{runtime_config.api.port}/mcp",
+            mcp_server_url=f"http://{mcp_host}:{runtime_config.api.port}/mcp-judge/",
         )
         _LOGGER.info("Application bootstrapped.")
         return application

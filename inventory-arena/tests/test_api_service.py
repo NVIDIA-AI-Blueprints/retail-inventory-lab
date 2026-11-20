@@ -273,6 +273,23 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
                 },
             },
         )
+        judge_initialize = client.post(
+            "/mcp-judge",
+            headers={
+                "Accept": "application/json, text/event-stream",
+                "Content-Type": "application/json",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test-judge", "version": "1"},
+                },
+            },
+        )
 
         assert dashboard.status_code == 200
         assert "Inventory Lab Experiments" in dashboard.text
@@ -441,8 +458,11 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert client.get("/health").json() == {"status": "healthy"}
         assert client.get("/ready").status_code == 503
         assert "/mcp" in mounts
+        assert "/mcp-judge" in mounts
         assert mcp_initialize.status_code == 200
         assert '"name":"Inventory Agent Tools"' in mcp_initialize.text
+        assert judge_initialize.status_code == 200
+        assert '"name":"Inventory Agent Judge Tools"' in judge_initialize.text
 
 
 def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkeypatch) -> None:

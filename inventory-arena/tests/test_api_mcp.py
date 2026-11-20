@@ -7,14 +7,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastmcp import Client
+from langchain_core.messages import AIMessage
 
 from inventory_arena.cli import project_setup
-from inventory_arena.services.api.mcp import build_mcp_server
+from inventory_arena.services.api.mcp import JUDGE_LIFECYCLE_TOOL_NAMES, build_judge_mcp_server, build_mcp_server
+from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
+from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.subagents import SubagentNotConnectedError
 
 _EXPECTED_TOOLS = {
@@ -390,3 +397,122 @@ def test_lifecycle_actions_clear_judge_blocks_only_after_success(tool_name: str,
         clear.assert_not_called()
     else:
         clear.assert_called_once_with(identifier)
+
+
+def _judge_inbox(tmp_path: Path, experiments: MagicMock, review: object) -> JudgeInboxService:
+    """Run MCP review callbacks against the real inbox's action lifecycle."""
+    experiments.get.side_effect = lambda experiment_id: Experiment(id=experiment_id, name="Test experiment")
+    return JudgeInboxService.from_config(
+        graph=SimpleNamespace(ainvoke=review),  # type: ignore[arg-type]
+        experiments=experiments,
+        event_bus=EventBus(),
+        max_concurrent=2,
+        registry_path=tmp_path / "judge-inbox",
+    )
+
+
+def _judge_item(experiment_id: str = "experiment-1") -> JudgeInboxItem:
+    """Build one completion for the real inbox review boundary."""
+    return JudgeInboxItem(event_id=f"run:{experiment_id}", experiment_id=experiment_id, sequence=1, payload={})
+
+
+def test_judge_mcp_counts_only_successful_actions_and_leaves_manager_unrestricted(tmp_path: Path) -> None:
+    """Validation and domain failures permit correction; only successful judge actions spend the allowance."""
+    experiments, subagents, _ = _services()
+    experiments.finalize.side_effect = [ValueError("Report is missing."), None]
+    experiments.cancel = AsyncMock()
+
+    async def review(inputs: object, config: object) -> dict[str, object]:
+        del inputs, config
+        async with Client(judge) as client:
+            assert {tool.name for tool in await client.list_tools()} == JUDGE_LIFECYCLE_TOOL_NAMES | {
+                "list_experiment_metrics"
+            }
+            hidden = await client.call_tool("list_experiments", {}, raise_on_error=False)
+            assert hidden.is_error
+            assert not (await client.call_tool("list_experiment_metrics", {})).is_error
+            inactive = await client.call_tool(
+                "cancel_experiment", {"experiment_id": "other-experiment"}, raise_on_error=False
+            )
+            assert inactive.is_error and "not under review" in inactive.content[0].text
+            invalid = await client.call_tool(
+                "finish_experiment",
+                {"experiment_id": "experiment-1", "metrics": {"mean_total_cost": True}},
+                raise_on_error=False,
+            )
+            assert invalid.is_error and "finite JSON numbers" in invalid.content[0].text
+            rejected = await client.call_tool(
+                "finish_experiment", {"experiment_id": "experiment-1", "metrics": {}}, raise_on_error=False
+            )
+            assert rejected.is_error and "Report is missing" in rejected.content[0].text
+            finished = await client.call_tool("finish_experiment", {"experiment_id": "experiment-1", "metrics": {}})
+            assert not finished.is_error
+            duplicate = await client.call_tool(
+                "cancel_experiment", {"experiment_id": "experiment-1"}, raise_on_error=False
+            )
+            assert duplicate.is_error and "already applied" in duplicate.content[0].text
+        return {"messages": [AIMessage(content="Finished.")]}
+
+    inbox = _judge_inbox(tmp_path, experiments, review)
+    manager = build_mcp_server(experiments, subagents, inbox)
+    judge = build_judge_mcp_server(manager, inbox)
+
+    async def scenario() -> None:
+        assert await inbox._run_judge(_judge_item()) == "Finished."
+        assert experiments.finalize.call_count == 2
+        experiments.cancel.assert_not_awaited()
+        async with Client(judge) as client:
+            inactive = await client.call_tool(
+                "cancel_experiment", {"experiment_id": "experiment-1"}, raise_on_error=False
+            )
+            assert inactive.is_error and "not under review" in inactive.content[0].text
+        async with Client(manager) as client:
+            for _ in range(2):
+                assert not (await client.call_tool("cancel_experiment", {"experiment_id": "experiment-1"})).is_error
+        assert experiments.cancel.await_count == 2
+
+    asyncio.run(scenario())
+
+
+def test_judge_mcp_prevents_overlapping_actions_without_serializing_experiments(tmp_path: Path) -> None:
+    """A reserved action blocks another for that experiment while independent reviews can act."""
+    experiments, subagents, _ = _services()
+
+    async def scenario() -> None:
+        applying = asyncio.Event()
+        release = asyncio.Event()
+
+        async def cancel(experiment_id: str) -> None:
+            if experiment_id == "experiment-1":
+                applying.set()
+                await release.wait()
+
+        experiments.cancel = AsyncMock(side_effect=cancel)
+
+        async def review(inputs: object, config: dict[str, object]) -> dict[str, object]:
+            del inputs
+            experiment_id = cast(dict[str, str], config["configurable"])["thread_id"].split(":")[1]
+            async with Client(judge) as client:
+                if experiment_id == "experiment-2":
+                    await applying.wait()
+                    overlap = await client.call_tool(
+                        "cancel_experiment", {"experiment_id": "experiment-1"}, raise_on_error=False
+                    )
+                    assert overlap.is_error and "already in progress" in overlap.content[0].text
+                result = await client.call_tool("cancel_experiment", {"experiment_id": experiment_id})
+                assert not result.is_error
+                if experiment_id == "experiment-2":
+                    release.set()
+            return {"messages": [AIMessage(content="Cancelled.")]}
+
+        inbox = _judge_inbox(tmp_path, experiments, review)
+        judge = build_judge_mcp_server(build_mcp_server(experiments, subagents, inbox), inbox)
+        async with asyncio.timeout(5):
+            results = await asyncio.gather(
+                inbox._run_judge(_judge_item("experiment-1")),
+                inbox._run_judge(_judge_item("experiment-2")),
+            )
+        assert results == ["Cancelled.", "Cancelled."]
+        assert experiments.cancel.await_count == 2
+
+    asyncio.run(scenario())

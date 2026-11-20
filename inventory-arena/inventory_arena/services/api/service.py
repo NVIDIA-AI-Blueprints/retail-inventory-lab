@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncIterator, Generator
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import ClassVar
 
@@ -26,7 +26,7 @@ from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
-from .mcp import build_mcp_server
+from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
     ExperimentSummary,
@@ -40,6 +40,7 @@ _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
+_JUDGE_MCP_PATH = "/mcp-judge"
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):
@@ -75,6 +76,7 @@ class APIService(ApplicationService):
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
         self._mcp_server: FastMCP = build_mcp_server(experiments, subagents, judge_inbox)
+        self._judge_mcp_server: FastMCP = build_judge_mcp_server(self._mcp_server, judge_inbox)
         self.app: FastAPI = self._build_app()
 
     @classmethod
@@ -161,9 +163,17 @@ class APIService(ApplicationService):
 
     def _build_app(self) -> FastAPI:
         mcp_app = self._mcp_server.http_app(path="/")
+        judge_mcp_app = self._judge_mcp_server.http_app(path="/")
+
+        @asynccontextmanager
+        async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+            """Start and stop both MCP transports with the API."""
+            async with mcp_app.lifespan(app), judge_mcp_app.lifespan(app):
+                yield
+
         app = FastAPI(
             title="Inventory Agent API",
-            lifespan=mcp_app.lifespan,
+            lifespan=lifespan,
         )
 
         @app.exception_handler(SubagentNotConnectedError)
@@ -357,15 +367,21 @@ class APIService(ApplicationService):
             return FileResponse(_STATIC_DIR / "index.html")
 
         @app.api_route(
+            _JUDGE_MCP_PATH,
+            methods=["GET", "POST", "DELETE"],
+            include_in_schema=False,
+        )
+        @app.api_route(
             _MCP_PATH,
             methods=["GET", "POST", "DELETE"],
             include_in_schema=False,
         )
-        async def redirect_mcp_root() -> RedirectResponse:
-            """Preserve the canonical non-trailing-slash MCP URL."""
-            return RedirectResponse(f"{_MCP_PATH}/", status_code=307)
+        async def redirect_mcp_root(request: Request) -> RedirectResponse:
+            """Redirect each MCP root to its mounted transport."""
+            return RedirectResponse(f"{request.url.path}/", status_code=307)
 
         app.mount(_MCP_PATH, mcp_app, name="mcp")
+        app.mount(_JUDGE_MCP_PATH, judge_mcp_app, name="mcp-judge")
         app.mount("/", StaticFiles(directory=_STATIC_DIR, html=True), name="dashboard")
         return app
 

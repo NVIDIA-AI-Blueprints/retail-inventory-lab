@@ -16,10 +16,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 
 from inventory_arena.agent import judge
-from inventory_arena.services.api.mcp import build_mcp_server
+from inventory_arena.services.api.mcp import build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.errors import OperationError
+from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.experiments.service import ExperimentNotFoundError
+from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 
 _CASES = [
     ("list_experiments", {}, "experiments", "list_all", False),
@@ -89,9 +92,18 @@ def test_every_arena_tool_reports_failures(tool_name, args, owner, method, is_as
 
 
 def test_judge_receives_mcp_error_and_corrects_call(monkeypatch, tmp_path) -> None:
-    """Real MCP tools deliver errors to the model without aborting the judge graph."""
-    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
+    """The real judge retries failed MCP actions and cannot apply a second one."""
+    experiments, subagents = MagicMock(), MagicMock()
+    experiments.get.return_value = Experiment(
+        id="test", name="Test experiment", plan_md_path=tmp_path / "plan.md", report_md_path=tmp_path / "report.md"
+    )
     experiments.finalize.side_effect = [ValueError("Missing required metrics."), None]
+    inbox = JudgeInboxService.from_config(
+        experiments=experiments,
+        event_bus=EventBus(),
+        max_concurrent=1,
+        registry_path=tmp_path / "inbox",
+    )
     responses = iter(
         [
             AIMessage(
@@ -107,6 +119,16 @@ def test_judge_receives_mcp_error_and_corrects_call(monkeypatch, tmp_path) -> No
                         "name": "finish_experiment",
                         "args": {"experiment_id": "test", "metrics": {"cost": 1}},
                         "id": "good",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "finish_experiment",
+                        "args": {"experiment_id": "test", "metrics": {"cost": 2}},
+                        "id": "duplicate",
                     }
                 ],
             ),
@@ -126,21 +148,27 @@ def test_judge_receives_mcp_error_and_corrects_call(monkeypatch, tmp_path) -> No
     monkeypatch.setattr(judge.config, "REPO_ROOT", tmp_path)
 
     async def run():
-        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
+        server = build_judge_mcp_server(build_mcp_server(experiments, subagents, inbox), inbox)
+        async with Client(server) as client:
             monkeypatch.setattr(
                 judge,
                 "MCPAdapter",
                 lambda server_url: MCPAdapter(client),
             )
-            graph = await judge.build_judge_graph("http://unused/mcp")
-            return await graph.ainvoke({"messages": [{"role": "user", "content": "Evaluate."}]})
+            graph = await judge.build_judge_graph("http://unused/mcp-judge/")
+            inbox.set_graph(graph)
+            item = JudgeInboxItem(event_id="run-1", experiment_id="test", sequence=1, payload={})
+            return await inbox._run_judge(item)
 
     result = asyncio.run(run())
     errors = [message for message in seen[1] if isinstance(message, ToolMessage)]
     assert errors[-1].status == "error"
     assert "Missing required metrics" in str(errors[-1].content)
+    duplicate = next(message for message in seen[-1] if getattr(message, "tool_call_id", None) == "duplicate")
+    assert duplicate.status == "error"
+    assert "already applied a lifecycle action" in str(duplicate.content)
     assert experiments.finalize.call_count == 2
-    assert result["messages"][-1].content == "done"
+    assert result == "done"
 
 
 def test_query_error_field_is_data_not_a_tool_failure() -> None:
