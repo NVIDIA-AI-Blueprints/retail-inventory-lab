@@ -34,40 +34,25 @@ fixed handoff; Arena does not search training directories for the latest model.
 
 The project's root `evaluation/` directory owns settings shared across its
 experiments. For the Inventory Lab adapter, `evaluation/run.sh` defines
-`SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
-constants passed to the adapter as CLI flags. Read that project's script and
-protocol for its actual settings; newly initialized Lab projects default to 90
-warmup days and 365 measurement days, for a 455-day horizon. Historical projects
-keep their existing settings; read their actual script and protocol.
+the scenario, horizon, device, environment count, policy seed, and protocol.
+Read that project's script and protocol for its actual settings.
 
 For the Inventory Lab adapter, the final policy folder contains `policy.py`
 exposing `load_policy(bundle_dir)` and all code, weights, and data needed to load
-the candidate. A hand-authored
-manifest is unnecessary; existing staged bundles remain supported. The handoff
+the candidate. An authored `bundle.json` manifest is optional. The handoff
 and directories in its project-relative path must be real directories, with
 regular files throughout its contents. Symlinks are rejected, including links
 inside the project. Export or copy the final inference files into this portable
 folder and use the project's Git LFS rules when staging binary assets.
 
 Once the handoff is ready, the judge dispatches evaluation as a managed process.
-Arena passes the experiment's absolute run directory to the configured runner,
-without an evaluator agent, model, or external request JSON file. The adapter
-infers `policy-bundle/` from that directory. Arena hashes the evaluation program
-and policy files, retaining logical project-relative names and the actual file
-bytes. Generated top-level `policy-bundle/eval/` output, cache directories, and
-Python bytecode are excluded.
 Evaluation consumes the final candidate without training, tuning, or changing
 it. It writes results and a receipt without editing the developer's report.
 Candidate changes return to development before another evaluation. Customize
 the runner to use SSH, transfers, or Slurm; developer execution settings are not
-inherited. See the [runner contract](reference.md#evaluation-runner).
-To use another tool, edit the project's `evaluation/` files after initialization;
-[evaluation runners](evaluation-runners.md) shows a complete example.
-
-Both stages use `dispatch_experiment`: `subagent="developer"` requires a `prompt`
-and may reuse `thread_id`; evaluation needs only the experiment ID and
-`subagent="evaluator"`. Evaluation does not accept input paths, a prompt, or a
-thread ID. Only the official evaluator receipt can populate final Arena metrics.
+inherited. The [evaluation runners guide](evaluation-runners.md) covers these
+options and replacing Inventory Lab with another tool. For programmatic
+dispatch, see the [MCP reference](reference.md#dispatch-experiment-work).
 
 ## Follow Activity in the Dashboard
 
@@ -163,16 +148,10 @@ Slugs must be unique; creation rejects existing artifact paths. The first
 experiment may omit its parent; subsequent experiments reference an existing
 parent so lineage remains traceable. Finalization preserves the plan.
 
-The experiment record's `evaluation` field preserves the attempt specification;
-`evaluation.result_path` is resolved to its canonical project-relative location
-at dispatch. Historical receipts from older linked handoffs remain readable at
-their stored canonical paths; new exports must be real folders. Each new attempt
-gets a fresh ID and output directory. The receipt records metrics and
-independently computed hashes for the evaluation program and policy assets.
-The default adapter also records
-effective settings in `settings.json` and receipt metadata, plus the exact
-`run.sh`, protocol, and evaluator code in `evaluator/`. Use these artifacts to
-check which candidate and shared settings produced a result.
+Each attempt gets a fresh output directory, preserving earlier results. The
+receipt records metrics and hashes identifying the policy and evaluation code.
+Compare `settings.json` and the `evaluator/` snapshot to check which shared
+settings and scripts produced each result.
 
 Development simulation and training jobs can run locally, remotely, or on Slurm.
 The installed policy-development and Slurm skills guide agents through those

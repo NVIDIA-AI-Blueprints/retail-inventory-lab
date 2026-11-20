@@ -65,8 +65,7 @@ and manager do not choose a checkpoint path. Their evaluation tool input is simp
 Arena hashes the evaluation program and policy files. It excludes the bundle's
 top-level `eval/`, cache directories, and Python bytecode. Candidate links and
 aliases into generated output fail validation. Each attempt has a fresh ID and
-a stored canonical receipt path. Receipts from historical linked handoffs
-remain accessible at those persisted paths; new exports must be real folders.
+a stored receipt path.
 
 The default adapter verifies actual input hashes, runs the native evaluator,
 and writes these files inside the attempt directory:

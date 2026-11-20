@@ -103,25 +103,17 @@ advance subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. Evaluation jobs use a built-in process backend that launches the configured
-runner from a persisted, typed request. It uses `asyncio.create_subprocess_exec`
-with explicit arguments; the project adapter owns its evaluator CLI and shared
-settings. Arena hashes the entire root `evaluation/` directory and the fixed
-`<experiment.run_dir_path>/policy-bundle` folder, excluding prior `eval/`
-outputs and caches, then validates a generic result receipt. Inventory Lab is the
-default project adapter.
-The default runner is `bash evaluation/run.sh`. Shared settings are constants
-in that script, passed to its adapter as CLI flags. Evaluation dispatch selects
-`subagent="evaluator"` and supplies only the experiment ID. The runner receives
-one absolute run-directory argument and internal attempt ID, input digest, and
-output-directory environment values. It infers the fixed policy folder; no
-external request JSON file is passed. There are no per-experiment input paths,
-scenario, protocol, or runtime settings and no separate evaluator config file.
-Evaluation does not invoke a model,
-agent, or ACP session. The subagent service owns execution, logs, cancellation,
-and recovery for both kinds of jobs.
-The runner starts locally on the Arena host and may implement SSH, file
-transfers, or Slurm execution. It owns remote cleanup and result collection;
+Code. Evaluation jobs use a built-in process backend to launch the configured
+runner with explicit arguments from a persisted, typed request. The default is
+`bash evaluation/run.sh` with the experiment's absolute run directory. Arena
+hashes the root `evaluation/` directory and fixed `policy-bundle/` handoff,
+excluding prior results and caches, then validates a generic receipt. Inventory
+Lab is the default adapter; project scripts own tool-specific settings and
+commands. See the [runner contract](../arena/reference.md#evaluation-runner).
+
+Evaluation uses no model or ACP session. The subagent service owns execution,
+logs, cancellation, and recovery for both kinds of jobs. The runner starts
+locally and owns any SSH/Slurm execution, remote cleanup, and result collection;
 developer ACP execution settings do not apply to it.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
@@ -163,27 +155,19 @@ The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
 dispatches one initial developer after approval with `dispatch_experiment` and
 `subagent="developer"`, moving to `DEVELOP`. That job must run its own native
 development evaluation, including smoke checks and, where applicable, a matched
-baseline comparison at an appropriate budget, on seeds separate from the official protocol. It
-labels bounded checks and hands off the final candidate at
-`<experiment.run_dir_path>/policy-bundle` and a report. For the Inventory Lab
-adapter, a plain `policy.py` with `load_policy(bundle_dir)` is sufficient; legacy
-manifests remain supported. Other tools define their candidate folder contents.
-The handoff and directories along its project-relative path must be real
-directories with regular files and real subdirectories, without symlinks even
-inside the project. Export or copy the final inference assets into that portable
-folder so Git and Git LFS can track their contents. After
-the developer completes, the judge calls `dispatch_experiment` with
-`subagent="evaluator"`, moving to
-`EVALUATE`. Arena persists the typed request and invokes the configured runner
-with the experiment's absolute run directory. The runner executes the project's
-evaluation tool and collects its results and generic receipt at
-`evaluation.result_path` without editing the developer's report. Each Lab attempt
-retains `evaluation.json`, `native/`, `settings.json`, and an `evaluator/`
-snapshot under `policy-bundle/eval/<request-id>/`. The Lab receipt's
-`metadata.settings` records effective settings and the protocol hash; the
-snapshot retains all launcher constants and protocol bytes. Repeated attempts
-preserve previous results. Receipts from historical linked handoffs remain
-accessible at their persisted canonical paths; new handoffs must be real folders.
+baseline comparison at an appropriate budget, on seeds separate from the
+official protocol. It labels bounded checks, publishes a portable final
+candidate at `<experiment.run_dir_path>/policy-bundle`, and writes a report.
+Arena requires real directories and regular files throughout the handoff's
+project-relative path and contents. Project adapters define candidate contents;
+the [Inventory Lab contract](../lab/evaluation.md#bundle-contract) uses `policy.py`.
+
+After development completes, the judge dispatches `subagent="evaluator"`,
+moving to `EVALUATE`. Arena persists the request and collects a generic receipt
+without editing the developer's report. Each Inventory Lab attempt has a
+separate directory under `policy-bundle/eval/<request-id>/`, retaining metrics,
+input hashes, effective settings, native results, and an evaluator snapshot.
+Previous attempt artifacts remain available.
 
 Each completed job enters the judge inbox. The judge may request development or
 evaluation work, finish the experiment successfully once the evaluation receipt

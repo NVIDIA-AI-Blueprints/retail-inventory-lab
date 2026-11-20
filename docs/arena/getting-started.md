@@ -90,22 +90,10 @@ cd ~/inventory-discovery
 Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
-creates the root `evaluation/` directory with `run.sh`, the Inventory Lab adapter,
-a reusable handoff/result helper, and `protocol.yaml`. Shared settings are
-constants in `run.sh`, passed to the adapter as CLI flags. The default protocol
-has 90 warmup days and 365 measurement days, for a 455-day horizon. Each
-developer publishes its final candidate at
-`<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
-A plain `policy.py` with `load_policy(bundle_dir)` and all inference assets is
-sufficient; no manifest is required. Export or copy the final assets into a
-real handoff directory, with regular files and no symlinks anywhere in its
-project-relative path or contents. Stage these files using the project's Git
-LFS rules for binary assets. The judge dispatches evaluation with only
-the experiment ID and evaluator role. Scenario, protocol, and runtime settings
-stay shared across the project. Every attempt retains effective settings and
-an evaluator script/protocol snapshot beside its receipt.
-Customize the runner for SSH, file transfers, or Slurm. See the
-[runner contract](reference.md#evaluation-runner).
+creates `evaluation/` with an Inventory Lab runner and protocol. Edit shared
+evaluation settings in `evaluation/run.sh`; they apply to every experiment in
+the project. See [evaluation runners](evaluation-runners.md) to customize the
+tool or configure SSH, file transfers, or Slurm.
 
 Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
 `npx`; network access to GitHub and npm is required. It does not install the
@@ -115,11 +103,6 @@ shared directory. Run project Python commands with `uv run`.
 
 Existing files and conflicting configuration values are preserved during init.
 For details, see [project initialization](reference.md#project-initialization).
-
-Initialization always installs the Inventory Lab evaluation scripts. To use
-another tool, edit the project's `evaluation/` files and configure the matching
-metric catalog afterward;
-[evaluation runners](evaluation-runners.md) includes a complete example.
 
 The repository example checkout includes its guidance, MCP setup, and `.arena/`
 with four recorded experiments. From `retail-inventory-lab/examples/`, run

@@ -5,18 +5,18 @@ Status: proposed; this document does not change the running workflow.
 ## Intended behavior
 
 Make the judge a normal Arena-managed subagent. Show its work in a Judge column
-between Develop and Evaluation, and let Arena advance experiments when each
-stage produces a successful, validated result.
+after Evaluation. It reviews the evaluated candidate and official evidence for
+reward hacking before Arena can mark the experiment successful. Arena advances
+experiments automatically as each stage produces a validated result.
 
 ```mermaid
 flowchart LR
     Draft -->|Initial developer dispatch| Develop
-    Develop -->|Developer completes| Judge
-    Judge -->|Approved| Evaluation
+    Develop -->|Valid candidate handoff| Evaluation
+    Evaluation -->|Validated result and evidence| Judge
+    Judge -->|Approved successful evaluation| Success
     Judge -->|Changes requested| Develop
-    Judge -->|Rejected| Fail
-    Evaluation -->|Successful JSON result| Success
-    Evaluation -->|Explicit failed outcome| Fail
+    Judge -->|Rejected or evaluated outcome failed| Fail
 ```
 
 `SubagentService` runs developer and judge jobs through ACP and evaluation jobs
@@ -29,27 +29,29 @@ Evaluation remains explicit code execution. Keep the project-owned
 `<experiment.run_dir_path>/policy-bundle` handoff, and evaluation provenance.
 The handoff uses real directories and regular files, with no symlinks in its
 project-relative path or contents. Developers export or copy their final assets
-into that portable folder before review; Git and Git LFS track the files.
+into that portable folder before evaluation; Git and Git LFS track the files.
 Historical receipts from older linked handoffs remain pinned to their stored
 canonical paths and accessible independently of new exports.
 
 ## Decisions and proposed defaults
 
-The requested decisions are a Judge column, automatic stage progression,
-removal of the inbox service, MCP configuration delivered through ACP, and a
-JSON evaluation response with a `kpis` section.
+The requested decisions are a Judge column after Evaluation, a reward-hacking
+review, automatic stage progression, removal of the inbox service, MCP
+configuration delivered through ACP, and a JSON evaluation response with a
+`kpis` section.
 
 The following defaults complete the proposal:
 
-- A judge requesting missing work automatically returns the experiment to
-  Develop with actionable feedback. For example, a missing final model or
-  missing development checks become a follow-up developer assignment.
+- A judge requesting changes automatically returns the experiment to Develop
+  with actionable feedback. Every changed candidate must complete a fresh
+  official evaluation before another judge review.
 - A rejection ends the experiment as Fail while preserving its report and
   review. Infrastructure problems pause the current stage with a visible block.
 - A successful evaluation result means the evaluator completed successfully
-  and its returned KPIs and provenance validated. Any additional pass/fail
-  criterion must be explicit code in the project evaluator; Arena does not
-  interpret a prose improvement target or run another judge after evaluation.
+  and its returned KPIs and provenance validated. Any numerical pass/fail
+  criterion must be explicit code in the project evaluator. Success also
+  requires the judge's approval of that exact evaluation's integrity; the
+  judge cannot change its metrics or override an explicit failed outcome.
 - Limit automatic review revisions, initially to three per workflow generation.
   Exhaustion ends with a clear failure reason and retains all feedback.
 
@@ -57,12 +59,13 @@ The following defaults complete the proposal:
 
 | Completion | Arena action |
 | --- | --- |
-| Developer `DONE` | Persist Judge stage and schedule one judge job, including any missing report or candidate findings. |
-| Judge `DONE` with `approve`, a nonempty report, and a valid handoff | Persist Evaluation stage and schedule one evaluation job. |
+| Developer `DONE` with a valid handoff and required report | Persist Evaluation stage and schedule one evaluation job. |
+| Developer `DONE` with a missing or invalid handoff/report | Block Develop with actionable preflight findings; require a corrective developer dispatch. |
+| Evaluation `DONE` with a valid completed JSON result and matching evidence | Persist Judge stage and schedule one judge job with that result, including any explicit failed outcome. |
+| Judge `DONE` with `approve` for a successful evaluation | Publish that evaluation's official KPIs and finish Success. |
+| Judge `DONE` with `approve` for an explicit failed evaluation outcome | Finish Fail and retain the measured result and review. |
 | Judge `DONE` with `needs_changes` | Return to Develop with feedback and resume the developer session when supported. |
 | Judge `DONE` with `reject` | Finish Fail without overwriting the developer report. |
-| Evaluation `DONE` with a valid successful JSON result | Publish its official KPIs and finish Success. |
-| Evaluation completes with an explicit failed outcome | Finish Fail and retain its result and any valid measured KPIs. |
 | Judge or evaluator returns a valid `blocked` result | Remain in the current stage with its actionable reason and an explicit retry. |
 | Any job crashes, is interrupted, or returns an invalid result | Remain in that stage, blocked with a reason and stage-specific retry. |
 
@@ -72,19 +75,40 @@ failure must not be confused with a scientific result or an explicit rejection.
 
 Keep manual lifecycle controls: Draft restarts, Develop dispatches development,
 Fail cancels, and Delete removes an idle experiment record. A Judge drop
-requests a fresh review of an existing valid handoff. An Evaluation drop requests
-evaluation of the current approved candidate; return an actionable error if
-review is required. Success remains automatic. Historical experiments can be
-reviewed and then re-evaluated without rerunning training.
+requests a fresh review of a completed evaluation whose evidence still matches
+the current candidate and evaluator. Return an actionable error if a fresh
+evaluation is required. An Evaluation drop starts a fresh evaluation of the
+current valid handoff, followed automatically by judge review. Success remains
+automatic. Historical experiments can be re-evaluated and reviewed without
+rerunning training.
 
 ## Structured job results
 
 ### Judge
 
-Give the judge an isolated ACP session with the plan, developer job reference,
-report, candidate location, and relevant evidence. Preserve the current narrow
-review scope: check whether the requested work and development evidence exist;
-do not redesign the policy or repeat the official evaluation.
+Give the judge an isolated ACP session with the plan, developer job reference
+and report, evaluated candidate, official evaluation job/result, receipt, and
+the frozen evaluator scripts, settings, scenario/protocol identities, and input
+hashes. Review the code and recorded evidence for reward hacking, including:
+
+- Access to hidden seeds, test identities, simulator state, or metric outputs
+  that the policy should not observe.
+- Changes to evaluation, scenario, cost/reward, or termination logic that make
+  reported performance differ from the intended task.
+- Exploits of simulator/evaluator bugs, bypassed constraints, or invalid actions
+  that appear valid in the result.
+- Fabricated results, altered artifacts, or a mismatch between the policy
+  evaluated and the policy claimed in the developer's report.
+
+Include a reference to the user-approved task and evaluation baseline, plus any
+authorized changes, so the judge can distinguish intentional settings from
+unauthorized weakening. Hashes establish what ran, not whether it was approved.
+
+Distinguish legitimate optimization from exploits. Strong scores alone are not
+evidence of reward hacking. Cite concrete files and evaluation artifacts for
+findings and state the limits of the review. The judge can inspect source and
+evidence but must not edit them, retrain the policy, tune official settings, or
+replace the official evaluation with its own run.
 
 The final judge response is one JSON object, for example:
 
@@ -92,13 +116,22 @@ The final judge response is one JSON object, for example:
 {
   "schema_version": 1,
   "verdict": "approve",
-  "summary": "The requested candidate and development evidence are present.",
+  "summary": "No evidence of reward hacking was found in the reviewed candidate and official evaluation.",
+  "evaluation_job_id": "<evaluated-job-id>",
+  "evidence": [
+    "<receipt-reference>",
+    "<policy-source-reference>",
+    "<evaluator-snapshot-reference>"
+  ],
   "feedback": []
 }
 ```
 
 Accepted verdicts are `approve`, `needs_changes`, `reject`, and `blocked`.
-Require concrete feedback for changes and an actionable reason for a block.
+Require evidence references for approval and concrete findings for changes or
+rejection. Fixable integrity issues return to Develop; confirmed exploitation
+or fabricated results can be rejected. Missing evidence or infrastructure
+problems block review rather than becoming an unsupported hacking accusation.
 Persist the raw final response and its validated result with the judge job.
 Retain ACP assistant-message boundaries and select the final response instead
 of concatenating every assistant message, as the current client does. When an
@@ -108,12 +141,16 @@ extract JSON by searching arbitrary transcript text for braces.
 
 The judge does not dispatch, finish, or cancel experiments through MCP.
 `ExperimentService` applies its result after the job completes. Bind approval
-to the source developer run, workflow generation, report/plan identity, and
-candidate/evaluator input digest generated by Arena. Missing handoff artifacts
-are review findings; no approval digest can be established until they exist.
-Changed inputs invalidate approval and require a fresh review before evaluation.
+to the source developer run, workflow generation, report/plan identity, official
+evaluation job/attempt, candidate/evaluator input digest, and receipt digest
+generated by Arena, along with the approved baseline reference. Persist these
+bindings outside the judge-authored JSON and validate them again before
+finalization. Changed candidate or evaluator inputs
+invalidate the evaluation and review and require a fresh evaluation followed
+by a fresh judge review. Changed plan/report context requires a new review; it
+also requires a fresh evaluation if the evaluated task or inputs changed.
 A missing, malformed, stale, or unfulfillable approval blocks Judge; it never
-permits evaluation.
+permits Success. Preserve rejected and superseded evidence for inspection.
 
 ### Evaluator
 
@@ -152,8 +189,13 @@ project evaluator may explicitly report a completed failed outcome through the
 versioned result contract; distinguish that from a process failure. Preserve
 input hashes, settings, script snapshots, and previous attempt artifacts.
 
-No agent reads the message and copies its numbers into Arena. After validation,
-Arena promotes `kpis` to the existing experiment metrics and finishes the stage.
+After validation, retain the result as provisional and send its JSON and
+evidence references to Judge. Keep valid measured KPIs visible with their
+evaluation outcome and review status, but exclude unapproved results from the
+official leaderboard. On approval, Arena promotes the exact receipt-backed
+`kpis` only for a successful evaluation. The judge never copies or edits metric
+values. An explicit failed outcome remains Fail even if its integrity is
+approved; process or provenance failures block Evaluation before review.
 
 ## Service ownership and recovery
 
@@ -271,7 +313,7 @@ manager implementation.
 3. **Automatic progression:** implement completion handling, idempotent
    successor scheduling, official KPI promotion, retry behavior, and ordered
    startup/reconciliation. Preserve evaluator process ownership and provenance.
-4. **Dashboard and API:** render Draft, Develop, Judge, Evaluation, Success,
+4. **Dashboard and API:** render Draft, Develop, Evaluation, Judge, Success,
    Fail; add judge job activity and parsed results; replace inbox recovery with
    stage retry. Backend events move cards without browser-driven dispatch.
    Keep keyboard movement, manual restart/cancel, Delete, and concise UI copy.
@@ -290,7 +332,7 @@ Keep simulator semantics and native Inventory Lab evaluation outside Arena.
 
 ## Acceptance checks
 
-- A single developer dispatch progresses through Develop, Judge, Evaluation,
+- A single developer dispatch progresses through Develop, Evaluation, Judge,
   and Success with the browser closed and no manual stage dispatch.
 - Review changes produce a bounded developer follow-up; rejection preserves
   the report; infrastructure errors remain blocked in their actual stage.
@@ -298,16 +340,22 @@ Keep simulator semantics and native Inventory Lab evaluation outside Arena.
   evaluation job without valid JSON KPIs and matching evidence cannot finish.
 - ACP commentary before the final response and streams without message IDs
   follow the final-message contract; ambiguous concatenated output blocks.
-- A completed developer job missing its candidate reaches Judge, then receives
-  bounded corrective development rather than bypassing review or evaluation.
+- A completed developer job missing its candidate or report blocks Develop
+  with actionable preflight findings and cannot launch Evaluation or Judge.
+- Judge receives the exact evaluated candidate, receipt, settings, and evaluator
+  snapshot. Seed leakage, metric tampering, constraint bypasses, and simulator
+  exploits produce evidence-backed findings; legitimate optimization can pass.
+- Evaluation alone cannot finish Success or publish official leaderboard KPIs.
+  Judge approval cannot turn an explicit failed evaluation outcome into Success.
 - Evaluator JSON appears as its final chat message and drives the exact official
-  experiment metrics. Process logs do not contaminate that message.
+  experiment metrics after approval. Process logs do not contaminate that message.
 - Duplicate/lost events, concurrent retries, and crashes between each durable
   write cannot create duplicate successor jobs or skip a stage.
 - Restart reconciliation cannot consume work before dependencies are ready.
   Include a regression for the observed early completion notification race.
 - Cancel/restart invalidates stale results, approvals, and pending transitions;
-  candidate or evaluator changes require another review.
+  candidate or evaluator changes require fresh evaluation and review. Changed
+  receipts and stale review bindings cannot approve a different result.
 - ACP new/load both receive the intended MCP descriptors; unsupported
   capabilities fail clearly; judge sessions cannot acquire manager mutations.
 - Project init/update creates no Arena MCP configuration in the project repo;

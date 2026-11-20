@@ -292,7 +292,7 @@ project to refresh installed upstream skills.
 Initialization is additive and idempotent. It preserves existing files, merges
 missing entries into valid JSON client configuration, appends a missing Arena
 server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
-In Inventory Lab mode it still runs `uv add` to ensure the remote `inventory-lab`
+It also runs `uv add` to ensure the remote `inventory-lab`
 dependency is present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
 is left unchanged; when absent, the packaged default is created.
 An existing `AGENTS.md` is also left unchanged; when absent,
@@ -333,12 +333,6 @@ subagent activity and permissions, and blocked-judge recovery. Call
 `list_pending_subagent_permissions` and `resolve_subagent_permission` for the
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
-
-The embedded judge uses a separate `/mcp-judge/` catalog containing metric
-definitions and its lifecycle tools. That endpoint requires an active review
-for the experiment and allows one successful lifecycle action per review,
-including dispatch to either a developer or evaluator. Failed actions can be
-corrected and retried. External managers continue to use `/mcp`.
 
 ### Dispatch experiment work
 
@@ -407,12 +401,7 @@ relax Arena's fixed-handoff export requirements.
 Evaluation runs as code without an agent, model, or developer backend. It uses
 the frozen candidate and writes artifacts without editing the report. Each
 attempt writes `policy-bundle/eval/<request-id>/evaluation.json`.
-`evaluation.result_path` stores that receipt's canonical project-relative path
-at dispatch. Historical receipts from older linked handoffs remain discoverable
-at their persisted paths; new exports must use real directories. The evaluation
-record and linked job retain the internal request specification; new runners
-receive no external request JSON file.
-Older persisted request formats remain readable for recovery and provenance.
+The evaluation record links to that receipt and retains its attempt details.
 
 `finish_experiment` requires a valid receipt and a matching runner job in `DONE`,
 then validates final metrics against the receipt. A receipt left by a failed
@@ -459,8 +448,7 @@ internal environment variables for the attempt:
 | `ARENA_EVALUATION_INPUT_DIGEST` | SHA-256 of the expected hash mapping serialized as sorted, compact JSON. |
 | `ARENA_EVALUATION_OUTPUT_DIR` | Absolute local output directory beneath the selected policy bundle's `eval/<request-id>/`. |
 
-The digest avoids putting a potentially large file inventory into an environment
-variable. The runner independently hashes actual files, verifies this digest,
+The runner independently hashes actual files, verifies the input digest,
 and publishes the full hash mapping in its receipt. Keep logical input paths
 stable when staging remote work, preserve the attempt identity and digest, and
 map the output directory to the remote filesystem. Run the adapter from the

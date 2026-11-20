@@ -64,21 +64,12 @@ update .agents/skills/my-slurm-cluster/SKILL.md with non-secret site facts,
 execution rules, and verification evidence.
 
 If the chosen scope includes official Arena evaluation on this cluster, also
-update this project's evaluation/run.sh with the verified site setup. Preserve
-its single absolute run-directory argument, internal
-ARENA_EVALUATION_REQUEST_ID, ARENA_EVALUATION_INPUT_DIGEST, and
-ARENA_EVALUATION_OUTPUT_DIR environment contract,
-and shared evaluation settings and protocol. Stage the evaluation program and
-the run directory's fixed policy-bundle folder with logical project paths intact,
-excluding prior eval/ outputs and caches. The handoff and its project-relative
-path must use real directories and regular files, with no symlinks, including
-nested assets. Export or copy the final files before dispatch and stage those
-files; do not rely on transfer-time dereferencing. Verify staged file hashes,
-wait for the scheduler's terminal result, and collect the complete attempt tree into
-policy-bundle/eval/<request-id>/ locally before returning success. Retain
-settings.json, native output, and the evaluator script/protocol snapshot. Handle cancellation of the
-runner's own remote job. If another evaluation location was chosen, preserve
-that choice.
+update this project's evaluation/run.sh with the verified site setup. Follow
+the installed skill and Arena's evaluation runner contract. Preserve shared
+settings and protocol, stage and verify inputs, wait for the scheduler result,
+and collect the complete output locally before returning success. Handle
+cancellation of the runner's own remote job. If another evaluation location
+was chosen, preserve that choice.
 
 Verify launcher changes with syntax checks and mocked scheduler/transfer execution;
 do not run the official reserved evaluation during setup. Record the launcher
@@ -91,7 +82,3 @@ The manager delegates execution through Arena. The developer uses
 [`run-slurm-cluster`](../../inventory-arena/inventory_arena/project_template/.agents/skills/run-slurm-cluster/SKILL.md)
 for reusable procedures and records site details in `my-slurm-cluster` for
 future experiments. Successful SSH access alone does not verify a GPU job.
-When official Evaluation is in scope, the setup deliverables include the
-configured and verified `evaluation/run.sh`; recording a cluster skill alone
-does not change evaluation execution. Launcher verification uses mocks rather
-than consuming reserved evaluation seeds or starting an official run.

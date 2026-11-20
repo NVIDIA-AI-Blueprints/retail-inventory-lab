@@ -25,14 +25,9 @@ For source development, see [Contributing](../CONTRIBUTING.md) and [AGENTS.md](A
 
 ## Portable policy evaluation
 
-For an explicit evaluation handoff, leave a `policy.py` module and its inference
-assets in `runs/<experiment>/policy-bundle/`. The module exposes
-`load_policy(bundle_dir)` and returns an object with `reset(context)` and
-`act(observation)` methods. The folder may link to a trained model directory
-inside the project; a `bundle.json` manifest is optional. The evaluator inventories
-and hashes its inputs automatically while excluding official `eval/` outputs and
-caches. See the [evaluation guide](../docs/lab/evaluation.md#explicit-portable-bundle-evaluation)
-for the CLI, policy interface, and link containment rules.
+Evaluate an exported `policy.py` module and its inference assets independently
+of training. See the [evaluation guide](../docs/lab/evaluation.md#explicit-portable-bundle-evaluation)
+for the CLI, policy interface, and Arena handoff requirements.
 
 ## Packaged scenario
 

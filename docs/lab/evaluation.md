@@ -165,16 +165,18 @@ A portable policy bundle can be evaluated independently of the worker that
 trained or authored it. Run this command from the repository root:
 
 ```bash
-uv run --directory inventory-lab python -m inventory_lab.evaluation \
+uv run --project inventory-lab python -m inventory_lab.evaluation \
   --bundle runs/my-experiment/policy-bundle \
   --scenario constrained_economic_sku_classes \
   --protocol /absolute/path/to/evaluation.yaml \
   --horizon 455 \
-  --output runs/my-experiment/policy-bundle/eval \
+  --output runs/my-experiment/policy-bundle/eval/manual-001 \
   --device cpu --num-envs 1 --policy-seed 0
 ```
 
-The protocol must fill the explicit horizon: for example, 90 warm-up steps and
+`--project` selects the package environment while keeping paths relative to the
+repository root. Choose a fresh output directory for each run. The protocol
+must fill the explicit horizon: for example, 90 warm-up steps and
 365 measurement steps require `--horizon 455`. `--catalog PATH` optionally
 selects an alternate scenario catalog root. `--request-id ID` binds the receipt
 to a caller's evaluation job; Arena supplies it automatically. The CLI currently
@@ -183,15 +185,19 @@ runs in one process. Its current directory bounds linked policy code and assets;
 callers can use `evaluate_policy_bundle` with the same separate inputs and an
 optional `project_root` (default: the policy folder's parent).
 
-The output directory must not exist. The official Arena destination is
-`runs/<experiment>/policy-bundle/eval/`; this reserved subtree is excluded from
-policy content hashes and snapshots. Other destinations must stay outside the
-policy source tree, and all destinations must stay outside scenario and package
-source directories. Successful execution writes
-`evaluation.json` at that root and places the ordinary native result artifacts
+The output directory must not exist. Outputs may live under the bundle's reserved
+`eval/` subtree, which is excluded from policy hashes, or outside the policy
+source tree. All destinations must stay outside scenario and package source
+directories. Successful execution writes `evaluation.json` at the selected
+output root and places the ordinary native result artifacts
 under `results/<scenario>/<timestamp>/`. Failures after claiming the output
 root write a receipt with `status: failed` and an error type and message, then
 return a nonzero CLI exit status. An existing output is never overwritten.
+
+Arena manages official attempts separately under
+`runs/<experiment>/policy-bundle/eval/<request-id>/`. See
+[evaluation runners](../arena/evaluation-runners.md) for the launcher and its
+official result layout.
 
 ### Bundle Contract
 
@@ -237,18 +243,10 @@ The top-level `eval` path must not be a symlink, and source aliases into that
 generated output subtree are rejected. Changes to a linked asset change the
 policy hash; new official results do not.
 
-Before importing, the evaluator copies verified file bytes into a private
-temporary directory. This snapshot contains regular files and excludes evaluation
-outputs; loading never follows live source links. Modules are registered before
-execution, supporting dataclasses and relative imports. The public observation
-contract remains `inventory-lab-public-v1` and is recorded in the receipt.
-
-Existing `staged-policy-v1` bundles with `bundle.json` remain supported. Their
-manifest entrypoint and declared file hashes are checked, with `eval/` and caches
-excluded as above. The existing canonical-manifest hash is preserved. New
-manifest-free folders use an internal manifest with `entrypoint: policy.py`,
-`contract: inventory-lab-public-v1`, and the automatically inventoried file hashes;
-no manifest is written into the developer's folder.
+The evaluator loads a verified snapshot of the inference files. Existing
+`staged-policy-v1` bundles with `bundle.json` remain supported, with their declared
+entrypoint and file hashes checked. New folders need only `policy.py` and their
+inference assets.
 
 The evaluator loads a fresh policy for every native rollout group, calls
 `reset` once before its first action, and calls `close` after the group,
@@ -271,34 +269,25 @@ device, with shape `(active_batch_size, graph.num_actions)`. Broadcasting is
 rejected. The native simulator retains ownership of feasibility, shipments,
 costs, rewards, and KPI accumulation.
 
-Python's global `random` generator, NumPy's legacy global generator, and Torch's
-default CPU and selected CUDA generators have private policy RNG streams
-covering module import, construction, reset, action calls, and cleanup.
-Caller RNG states are restored after every lifecycle call. Ordered rollout-group
-seeds derive from `policy_seed` and are recorded in the receipt. Exogenous demand
-and lead times continue using the simulator's independent named generators.
+`policy_seed` controls policy randomness independently of the simulator's demand
+and lead-time seeds. The evaluator isolates Python, NumPy, and Torch global
+random state and records the rollout-group seeds in the receipt.
 Policies that construct their own generators must seed them explicitly through
 their bundled configuration. Reproducibility requires the same execution
 topology and runtime versions.
 
-Bundles execute trusted local Python code; content hashing is provenance, not
-an operating-system security sandbox or a protected promotion attestation. The
-historical adapter name `child` identifies the portable bundle format. The CLI
-runs separately when launched by Arena, while the Python API executes in the
-calling process.
+Bundles execute trusted local Python code; content hashing does not provide an
+operating-system security sandbox. The Python API executes in the calling process.
 
 ### Evaluation Receipt
 
-`evaluation.json` contains `schema_version: 1`, `status: complete`, the optional
-`request_id`, `bundle_hash`, `protocol_sha256`, the input scenario ID in
-`scenario_reference`, the resolved reference in `scenario_source_reference`,
-`scenario_digest`, native `execution_identity`, package `source_identity`,
-`execution` (`horizon`, `device`, `num_envs`, `policy_seed`), and relative
-`artifacts` paths. Artifact paths resolve against the directory containing the
-receipt and point to the native summary, episodes, node/SKU file, manifest, and
-execution identity. Node/SKU rows and trajectories are disabled for this
-summary-oriented entrypoint. It verifies bundle, protocol, scenario source,
-package source, and native execution identities before publishing success.
+`evaluation.json` records `schema_version: 1`, `status: complete`, the optional
+`request_id`, input hashes, execution settings, `metrics`, and `artifacts`.
+It identifies the bundle, protocol, scenario, and package sources used, and
+records the `inventory-lab-public-v1` observation contract. These inputs are
+verified before publishing success. Artifact paths are relative to the receipt
+and link the native summary and per-episode results. This entrypoint omits
+node/SKU rows and trajectories.
 
 `metrics` contains each selected native metric's mean, or its scalar `value`
 for `var_95` and `cvar_95`. When selected by the protocol, it also exposes Arena

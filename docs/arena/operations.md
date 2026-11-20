@@ -79,11 +79,9 @@ example, to move from port `57341` to `57342`:
 An interrupted evaluation requires a fresh dispatch with a new request ID and
 output directory under `policy-bundle/eval/<request-id>/`, preserving earlier
 attempts. Dispatch uses only the experiment ID and `subagent="evaluator"`;
-Arena infers `<experiment.run_dir_path>/policy-bundle`. Native evaluation
-processes and legacy evaluator-agent jobs
-cannot be continued. During startup, Arena can dispatch a pending evaluation
-only when submission never began and no process launch record exists. Submitted
-work is never replayed automatically. Active experiment work must finish or
+Arena infers `<experiment.run_dir_path>/policy-bundle`. Evaluation processes
+cannot be continued. Arena only retries pending work automatically when it
+has not begun launching the runner. Active experiment work must finish or
 stop before another job can continue. Evaluation executes the configured runner
 as code and has no agent permission prompts. The runner must handle any remote
 authentication noninteractively.
@@ -94,9 +92,8 @@ zero exit code and a complete receipt for that request. Cancellation and shutdow
 stop the owned local process group. A custom SSH or Slurm runner must handle
 `SIGTERM` and cancel or clean up its remote work within the two-second grace
 period before Arena forcibly kills the local group. Arena does not
-reconnect to remote jobs after a restart. Restart recovery uses recorded process birth
-identity before signalling a surviving process; ownership that cannot be
-verified is reported for manual cleanup instead of guessing from a PID.
+reconnect to remote jobs after a restart. If Arena cannot verify ownership of
+a surviving process, it reports the need for manual cleanup.
 
 Codex and Claude Code developer presets default to asking for tool permissions.
 A pending request pauses the job with **WAITING** status. Open its Dashboard

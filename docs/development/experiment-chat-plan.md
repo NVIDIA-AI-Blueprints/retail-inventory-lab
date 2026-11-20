@@ -11,7 +11,7 @@ Make the experiment sidebar a shared conversation about that experiment. Show
 the user's developer assignments and steering messages, followed by final
 responses labelled Developer, Judge, or Evaluator. Give every subsequent agent
 the same experiment conversation as context. Keep the existing board and
-automatic Develop, Judge, Evaluation, and terminal stage transitions.
+automatic Develop, Evaluation, Judge, and terminal stage transitions.
 
 For each running job, show a message labelled with its role and a spinner.
 Replace that pending presentation with the actual final response when the job
@@ -139,16 +139,20 @@ history, rather than replaying them as new assignments.
 The judge still has its own ACP session, permissions, tools, and result
 contract. The user's shared-history requirement changes the earlier plan's
 conversation-isolation assumption: the judge sees public experiment history,
-including developer finals and user instructions, while remaining separate
-from unrelated external-manager conversations and other runs' internal logs.
-History cannot grant new capabilities or override required evidence checks.
+including developer finals, the evaluator's JSON result, and user instructions,
+while remaining separate from unrelated external-manager conversations and
+other runs' internal logs. Its assignment also includes the exact evaluated
+candidate, receipt, and evaluator snapshot for the post-evaluation reward-hacking
+review. History cannot grant new capabilities, rewrite frozen evidence, or
+override required integrity checks.
 
 Evaluation remains a code process. Give its job the same snapshot and make it
 available as immutable execution metadata through an internal environment
 path, while retaining the runner's sole run-directory argument. The native
 evaluator may ignore conversational prose; shared history cannot override
 frozen policy inputs, official settings, or provenance. Its JSON final message,
-including `kpis`, becomes part of the history for later runs.
+including provisional `kpis`, becomes part of the history before Judge starts.
+Judge approval is required before successful results become official metrics.
 
 Steering submitted after a snapshot cutoff is retained as a run-linked
 conversation event. Record its delivery alongside the original snapshot so
@@ -236,8 +240,9 @@ limitation clearly. The process evaluator has no ACP session and cannot
 accept live steering; its composer is disabled with that explanation.
 
 Steering must not change the role's permissions or success contract. A request
-to modify an approved policy or evaluator returns through development/review;
-it cannot mutate an in-progress official evaluation through conversation.
+to modify an evaluated policy or evaluator requires development, a fresh
+evaluation, and a fresh review; it cannot mutate official evaluation evidence
+or bypass the judge's integrity checks through conversation.
 
 ## API, MCP, and frontend changes
 
@@ -295,8 +300,10 @@ example experiment records, or live jobs need to change to write this plan.
 
 ## Acceptance checks
 
-- One initial dispatch produces a User entry and ordered Developer, Judge,
-  and Evaluator final messages as the pipeline advances automatically.
+- One initial dispatch produces a User entry and ordered Developer, Evaluator,
+  and Judge final messages as the pipeline advances automatically. Judge sees
+  the evaluator's final JSON and matching artifacts before reviewing for reward
+  hacking; official KPI promotion waits for its approval.
 - Labels identify the actual role/run; final messages exactly match canonical
   job outputs, including structured verdicts and evaluator JSON KPIs.
 - Running jobs show one pending bubble with a spinner; it resolves correctly
