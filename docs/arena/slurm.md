@@ -65,10 +65,15 @@ execution rules, and verification evidence.
 
 If the chosen scope includes official Arena evaluation on this cluster, also
 update this project's evaluation/run.sh with the verified site setup. Preserve
-its request/output arguments and shared evaluation settings and protocol.
-Stage the evaluation program and declared inputs, wait for the scheduler's
-terminal result, and collect the receipt and all artifacts in the supplied
-local output directory before returning success. Handle cancellation of the
+its single absolute run-directory argument, internal
+ARENA_EVALUATION_REQUEST_ID, ARENA_EVALUATION_INPUT_DIGEST, and
+ARENA_EVALUATION_OUTPUT_DIR environment contract,
+and shared evaluation settings and protocol. Stage the evaluation program and
+the run directory's fixed policy-bundle folder with logical project paths intact,
+excluding prior eval/ outputs and caches. Verify staged file hashes, wait for
+the scheduler's terminal result, and collect the complete attempt tree into
+policy-bundle/eval/<request-id>/ locally before returning success. Retain
+settings.json, native output, and the evaluator script/protocol snapshot. Handle cancellation of the
 runner's own remote job. If another evaluation location was chosen, preserve
 that choice.
 

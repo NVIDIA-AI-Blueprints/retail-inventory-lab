@@ -146,28 +146,30 @@ values are project settings, not universal defaults or per-experiment choices.
 Do not run the reserved protocol during development, change its settings to fit
 a candidate, or write outputs into an official attempt directory.
 
-Finish the report with development measurements, limitations, and the frozen
-candidate's named paths:
+Finish the report with development measurements, limitations, and the fixed
+handoff at `<experiment.run_dir_path>/policy-bundle`, normally
+`runs/<slug>/policy-bundle`. Include `policy.py` with `load_policy(bundle_dir)`
+and every asset needed for inference; no manifest is required. Reload that
+folder as part of development validation.
 
-```json
-{
-  "inputs": {
-    "policy_bundle": "runs/candidate/bundle"
-  }
-}
-```
+After the developer finishes, the judge calls
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`. No input paths
+or per-experiment official settings are accepted. Manager-issued development
+work uses the same tool with `subagent="developer"`, `prompt`, and optional
+`thread_id`. The developer does not dispatch official evaluation or finalize
+the experiment.
 
-Add `catalog` for a project-owned scenario catalog. After that frozen handoff,
-the judge calls `dispatch_experiment(experiment_id=...,
-subagent="evaluator", inputs=...)`. Manager-issued development work uses the
-same tool with `subagent="developer"`, `prompt`, and optional `thread_id`.
-The developer does not dispatch official evaluation or finalize the experiment.
+Arena hashes the whole evaluation directory and fixed policy folder, excluding
+prior `eval/` outputs and caches. Its deterministic worker invokes the project
+runner with the absolute experiment run directory. The default Inventory Lab
+adapter executes the native evaluator and publishes a generic receipt with
+actual input hashes. Each attempt under `policy-bundle/eval/<request-id>/`
+contains `evaluation.json`, `native/`, `settings.json`, and an `evaluator/`
+snapshot. Effective settings appear in both `settings.json` and receipt
+`metadata.settings`; the snapshot preserves all launcher constants and protocol
+bytes. Repeated evaluations retain previous attempts.
 
-Arena hashes the whole evaluation directory and named inputs without
-interpreting their schemas. Its deterministic worker invokes the project runner;
-the default Inventory Lab adapter executes the native evaluator, saves native
-artifacts, and publishes the generic receipt with actual input hashes. The
-runner may use SSH or Slurm and collect the complete output locally before
+The runner may use SSH or Slurm and must collect complete output locally before
 returning zero. Official metrics come from this successful process's receipt at
 `evaluation.result_path`, independently of the developer's runtime and report.
 Leave them pending until available; never fabricate or overwrite a receipt.

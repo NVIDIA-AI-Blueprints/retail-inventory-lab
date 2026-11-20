@@ -77,7 +77,10 @@ example, to move from port `57341` to `57342`:
 ## Permissions and Recovery
 
 An interrupted evaluation requires a fresh dispatch with a new request ID and
-output directory. Native evaluation processes and legacy evaluator-agent jobs
+output directory under `policy-bundle/eval/<request-id>/`, preserving earlier
+attempts. Dispatch uses only the experiment ID and `subagent="evaluator"`;
+Arena infers `<experiment.run_dir_path>/policy-bundle`. Native evaluation
+processes and legacy evaluator-agent jobs
 cannot be continued. During startup, Arena can dispatch a pending evaluation
 only when submission never began and no process launch record exists. Submitted
 work is never replayed automatically. Active experiment work must finish or

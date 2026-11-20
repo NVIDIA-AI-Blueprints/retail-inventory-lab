@@ -91,8 +91,8 @@ subagents:
   metric. Percentage metrics require bounds within `0` through `100`, cannot
   specify a unit, and store percentage points rather than fractions.
 - `evaluation` (optional): `runner` is a nonempty command argument list that
-  defaults to `[bash, evaluation/run.sh]`. Arena appends the request JSON
-  path and local output directory. Project initialization installs the default
+  defaults to `[bash, evaluation/run.sh]`. Arena appends one absolute experiment
+  run-directory path. Project initialization installs the default
   script in the root `evaluation/` directory. Shared evaluation settings are
   constants in that script, passed to its adapter as CLI flags; no separate
   evaluator config file is needed. See the [runner contract](#evaluation-runner).
@@ -231,9 +231,9 @@ with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
 
 Experiment artifact paths and cached response paths are stored and exposed
-relative to the project root. Absolute inputs inside that root are normalized;
-relative inputs are interpreted from the root, not the process working
-directory. Traversal and symlinks resolving outside the root are rejected,
+relative to the project root. Absolute artifact paths inside that root are
+normalized; relative paths are interpreted from the project root, not the
+process working directory. Traversal and symlinks resolving outside the root are rejected,
 including for response-cache directories. Free-form prompt and response text
 is not rewritten.
 
@@ -343,7 +343,6 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 | `experiment_id` | Existing experiment identifier. |
 | `subagent` | Required role: `developer` or `evaluator`. |
 | `prompt` | Required for `developer`; omit for `evaluator`. |
-| `inputs` | Optional evaluator mapping from runner-defined names to project-relative input paths; omit for `developer`. |
 | `thread_id` | Optional developer thread to continue; omit for `evaluator`. |
 
 The developer role advances the experiment to `DEVELOP`. Its assignment must
@@ -351,7 +350,13 @@ include native development evaluation: smoke checks and, where applicable under
 project guidance, a matched parent or baseline comparison at an appropriate
 budget, using seeds separate from the reserved official protocol and clearly
 labeling bounded checks. The developer
-hands off a frozen candidate and report before official evaluation starts.
+publishes the final candidate at `<run_dir_path>/policy-bundle/` and writes its
+report before official evaluation starts. For Inventory Lab, this folder needs
+`policy.py` exposing `load_policy(bundle_dir)`, plus its code, weights, and other
+required assets. New folders need no authored manifest; legacy staged manifests
+remain supported. Project-contained symlinks are allowed; escaping links and
+cycles are rejected. Development must update this handoff before completing;
+Arena does not infer the newest model from training outputs.
 
 The Dashboard uses `POST /api/experiments/{experiment_id}/dispatch` with the
 same role arguments in its JSON body, omitting `experiment_id` from the body.
@@ -368,121 +373,119 @@ no manual drop action.
 
 ### Explicit evaluation
 
-Use `dispatch_experiment` with `subagent="evaluator"` after development finishes.
-This advances the candidate to `EVALUATE` and launches the official shared
-runner as managed code outside the developer job. Pass named `inputs` when the
-runner requires them, and omit `prompt` and `thread_id`.
+After development finishes, call `dispatch_experiment` with only the
+`experiment_id` and `subagent="evaluator"`. This advances the experiment to
+`EVALUATE` and launches the official runner outside the developer job. Input
+paths, `prompt`, and `thread_id` are not evaluator arguments; the candidate is
+always `<run_dir_path>/policy-bundle/`.
 
 To re-evaluate a completed candidate, dispatch the evaluator directly from
-`SUCCESS` or `FAIL`. The new attempt clears displayed metrics, uses a fresh
-request and output directory, and preserves previous receipts and job history.
-No development job or experiment restart is required. Active experiment work
-must finish first; `DRAFT` candidates still require development before evaluation.
+`SUCCESS` or `FAIL`. Each attempt clears displayed metrics, gets a fresh ID and
+output directory, and preserves previous receipts and job history. No developer
+job or restart is required. Active experiment work must finish first; `DRAFT`
+candidates still require development before evaluation.
 
-Arena persists a typed evaluation request and launches the configured
-[runner](#evaluation-runner). Arena hashes the entire root `evaluation/` directory
-and declared inputs, excluding `__pycache__` directories, but
-does not interpret tool-specific settings or construct an evaluator command.
-Evaluation uses explicit code execution, without an agent, model, or configured
-developer backend. Evaluation consumes frozen inputs and writes artifacts
-without editing the developer's report. The experiment's `evaluation` field
-records the request and
-`evaluation.result_path` points to its receipt under
-`runs/<slug>/evaluation-<request-id>/evaluation.json`. That receipt records
-metrics and provenance for the request. `finish_experiment` requires completed
-evaluation evidence and a matching runner job in `DONE`, then validates the
-submitted metrics against the receipt. A receipt left by a failed runner does
-not allow finalization. Only the official receipt supplies final Arena metrics;
-the developer's measurements remain labeled development evidence.
-Read `list_experiment_metrics` first so finalization uses the configured keys and
-units. The judge reads the developer's report independently; it must exist, but
-may leave final evaluation pending without copying the receipt's final numbers.
-An evaluation script, shared setting, protocol, or input revision requires
-development and a fresh evaluation. Dispatch does not accept per-experiment
-scenario, horizon, runtime, or protocol settings.
+Arena snapshots the entire root `evaluation/` directory and the fixed policy
+folder without interpreting tool-specific settings. Hash keys retain logical
+project-relative filenames, including symlink aliases, and values identify the
+actual bytes read. The top-level `policy-bundle/eval/` output tree is excluded,
+as are `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, and `.cache`
+directories and `.pyc`/`.pyo` files. A nested policy data folder named `eval`
+remains an input. Aliases into generated output, outside the project, or forming
+cycles are rejected.
+
+Evaluation runs as code without an agent, model, or developer backend. It uses
+the frozen candidate and writes artifacts without editing the report. Each
+attempt writes `policy-bundle/eval/<request-id>/evaluation.json`.
+`evaluation.result_path` stores that receipt's canonical project-relative path
+at dispatch, so earlier receipts remain discoverable after a later handoff
+symlink retarget. The evaluation record and linked job retain the internal
+request specification; new runners receive no external request JSON file.
+Older persisted request formats remain readable for recovery and provenance.
+
+`finish_experiment` requires a valid receipt and a matching runner job in `DONE`,
+then validates final metrics against the receipt. A receipt left by a failed
+runner is insufficient. Only the official receipt supplies final Arena metrics;
+development measurements remain labeled development evidence. Read
+`list_experiment_metrics` for configured keys and units. The judge reads the
+report independently; it must exist but may leave official evaluation pending
+without copying final numbers. Changes to policy assets, evaluation code,
+shared settings, or protocol require a fresh evaluation. Dispatch accepts no
+per-experiment scenario, horizon, runtime, or protocol overrides.
 
 ### Evaluation runner
 
-Project initialization installs `evaluation/run.sh`, which delegates to
-the selected project adapter. The root `evaluation/` directory owns the shared
-tool settings, protocol, commands, and conversion of results into Arena's generic
-receipt. Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and
-`PROTOCOL` as constants in `run.sh` for the Lab adapter, passed as CLI flags.
-Each experiment uses the same project settings; there is no separate evaluator
-config file. Edit the script to add SSH, file transfers, or Slurm submission as
-needed. To select a different command, edit
-the active Arena configuration (`~/.inventory-agent/config.yaml` by default):
+Project initialization installs `evaluation/run.sh` and its project adapter.
+The root `evaluation/` directory owns shared settings, protocol, commands, and
+conversion into Arena's generic receipt. The Inventory Lab script keeps
+`SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
+constants passed to its adapter as CLI flags. There is no separate evaluator
+config file. Preserve a project's existing settings when changing its execution
+location. Add SSH, transfers, or Slurm in this script as needed. To select a
+different command, edit the active Arena configuration:
 
 ```yaml
 evaluation:
   runner: [bash, evaluation/run.sh]
 ```
 
-Restart Arena after changing its configuration. The runner command is recorded
-when each evaluation is dispatched; changes to configuration apply to new
-dispatches. Existing jobs retain their recorded command. The script itself is
-project code, so avoid editing it while an evaluation is queued or running.
+Restart Arena after configuration changes. Each dispatch records its command;
+existing attempts keep that command. Avoid editing the evaluation program or
+policy assets while an attempt is queued or running.
 
-Arena starts the runner from the project root with two appended arguments:
+Arena starts the runner from the project root with one appended argument:
 
 ```text
-bash evaluation/run.sh ABSOLUTE_REQUEST_JSON ABSOLUTE_OUTPUT_DIRECTORY
+bash evaluation/run.sh ABSOLUTE_RUN_DIRECTORY
 ```
 
-The JSON request is stored beside the output directory at
-`runs/<slug>/evaluation-<request-id>.request.json`. It contains:
+The adapter infers `policy-bundle/` beneath that directory. Arena supplies these
+internal environment variables for the attempt:
 
-| Field | Meaning |
+| Variable | Meaning |
 | --- | --- |
-| `schema_version` | Request contract version, currently `1`. |
-| `request_id` | Unique attempt ID. |
-| `evaluation_path` | Project-owned evaluation directory, fixed to `evaluation`. |
-| `inputs` | Runner-defined names mapped to input file or directory paths. |
-| `input_hashes` | Expected SHA-256 hashes of the entire evaluation directory and declared input files. |
-| `result_path` | Project-relative local path to the expected `evaluation.json` receipt. |
-| `log_path` | Project-relative local stdout/stderr log path. |
-| `runner` | Runner command recorded for this attempt. |
+| `ARENA_EVALUATION_REQUEST_ID` | Unique attempt ID. |
+| `ARENA_EVALUATION_INPUT_DIGEST` | SHA-256 of the expected hash mapping serialized as sorted, compact JSON. |
+| `ARENA_EVALUATION_OUTPUT_DIR` | Absolute local output directory beneath the selected policy bundle's `eval/<request-id>/`. |
 
-Resolve paths within the JSON from the project root. Only the two appended
-runner arguments are absolute paths.
+The digest avoids putting a potentially large file inventory into an environment
+variable. The runner independently hashes actual files, verifies this digest,
+and publishes the full hash mapping in its receipt. Keep logical input paths
+stable when staging remote work, preserve the attempt identity and digest, and
+map the output directory to the remote filesystem. Run the adapter from the
+staged project root. Leave the attempt output directory absent until the
+adapter creates it. Wait for execution and collection to finish, then return
+zero only when the receipt and all referenced artifacts are available at the
+supplied local output path. Arena checks process exit, input identities,
+receipt schema, numeric metrics, and local artifact references.
 
-Declare every candidate data file, model, or other input consumed by evaluation.
-Shared protocols and scripts belong in `evaluation/`, which is always included
-in the snapshot. Python `__pycache__` directories are excluded.
-A runner must wait for evaluation to finish and return zero only after the generic
-receipt and all its referenced artifacts are available in the supplied local
-output directory. It must compute hashes from the files actually evaluated,
-rather than copying `input_hashes` from the request. Preserve the request ID and
-input identities when staging files or translating paths for a remote machine.
-Arena checks the exit status, input hashes, receipt schema, metric values, and
-local artifact references before accepting completion.
-
-The generic receipt at `evaluation.json` contains:
+The generic `evaluation.json` receipt contains:
 
 | Field | Meaning |
 | --- | --- |
 | `schema_version` | Result contract version, currently `1`. |
-| `status` | `complete` for a successful evaluation. |
+| `status` | `complete` for successful evaluation. |
 | `request_id` | The dispatched attempt ID. |
-| `input_hashes` | Independently computed actual input hashes matching the request. |
-| `metrics` | Mapping from configured metric keys to finite JSON numbers. |
-| `artifacts` | Names mapped to existing paths relative to the local output directory. |
+| `input_hashes` | Independently computed actual hashes matching the dispatched snapshot. |
+| `metrics` | Configured metric keys mapped to finite JSON numbers. |
+| `artifacts` | Names mapped to existing paths relative to the local attempt output directory. |
 | `metadata` | Optional tool-specific JSON metadata. |
 
-The installed `evaluation/evaluation_contract.py` provides request loading, input
-verification, and receipt publishing without importing Arena or Inventory Lab.
-The default Lab adapter writes native output under `native/`, then publishes
-the generic receipt. See [evaluation runners](evaluation-runners.md) for its
-settings and a complete example using another tool.
+The standalone `evaluation/evaluation_contract.py` provides `load_run`,
+`verify_inputs`, and `publish_result` without importing Arena or Inventory Lab.
+The default adapter writes `native/` results, effective settings in
+`settings.json` and `metadata.settings`, and an `evaluator/` snapshot containing
+the exact evaluator sources, raw `run.sh` constants, and protocol. This records
+both the values executed and the source that supplied them. See
+[evaluation runners](evaluation-runners.md) for adapter examples.
 
-Arena captures runner stdout and stderr in
+Arena captures stdout and stderr in
 `runs/<slug>/evaluation-<request-id>.log` and manages the local process group.
-A remote runner owns remote job cancellation and cleanup when it receives
-`SIGTERM`. Arena allows two seconds before forcibly killing the local process
-group, so signal handling must complete remote cancellation within that grace
-period. Submitted jobs are never replayed automatically, and Arena
-does not reconnect to SSH sessions or Slurm jobs after interruption. See
-[recovery](operations.md#permissions-and-recovery) before dispatching a new attempt.
+Remote runners own remote cancellation and cleanup on `SIGTERM`; Arena allows
+two seconds before forcibly killing its local process group. Cleanup must be
+bounded. Submitted jobs are never replayed automatically, and Arena does not
+reconnect to SSH sessions or Slurm jobs after interruption. See
+[recovery](operations.md#permissions-and-recovery) before a fresh attempt.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery

@@ -166,11 +166,11 @@ trained or authored it. Run this command from the repository root:
 
 ```bash
 uv run --directory inventory-lab python -m inventory_lab.evaluation \
-  --bundle /absolute/path/to/policy-bundle \
+  --bundle runs/my-experiment/policy-bundle \
   --scenario constrained_economic_sku_classes \
   --protocol /absolute/path/to/evaluation.yaml \
   --horizon 455 \
-  --output /absolute/path/to/new-evaluation-directory \
+  --output runs/my-experiment/policy-bundle/eval \
   --device cpu --num-envs 1 --policy-seed 0
 ```
 
@@ -178,11 +178,16 @@ The protocol must fill the explicit horizon: for example, 90 warm-up steps and
 365 measurement steps require `--horizon 455`. `--catalog PATH` optionally
 selects an alternate scenario catalog root. `--request-id ID` binds the receipt
 to a caller's evaluation job; Arena supplies it automatically. The CLI currently
-runs in one process. Python callers can use `evaluate_policy_bundle` with the
-same separate bundle, scenario, protocol, runtime, and output inputs.
+runs in one process. Its current directory bounds linked policy code and assets;
+`--project-root PATH` selects a different containment root when needed. Python
+callers can use `evaluate_policy_bundle` with the same separate inputs and an
+optional `project_root` (default: the policy folder's parent).
 
-The output directory must not exist and must be outside the bundle, scenario,
-and package source directories. Successful execution writes
+The output directory must not exist. The official Arena destination is
+`runs/<experiment>/policy-bundle/eval/`; this reserved subtree is excluded from
+policy content hashes and snapshots. Other destinations must stay outside the
+policy source tree, and all destinations must stay outside scenario and package
+source directories. Successful execution writes
 `evaluation.json` at that root and places the ordinary native result artifacts
 under `results/<scenario>/<timestamp>/`. Failures after claiming the output
 root write a receipt with `status: failed` and an error type and message, then
@@ -190,29 +195,13 @@ return a nonzero CLI exit status. An existing output is never overwritten.
 
 ### Bundle Contract
 
-A bundle directory contains `bundle.json`, its Python entrypoint, and every
-local source or asset needed by that entrypoint. For example:
+Developers leave the final model and its inference code at
+`runs/<experiment>/policy-bundle/`. This directory contains `policy.py` and every
+local source, configuration, or checkpoint asset needed for inference. The
+folder itself may be a symlink to a trained model directory within the project.
+An authored `bundle.json` is not required.
 
-```json
-{
-  "format": "staged-policy-v1",
-  "adapter": "child",
-  "entrypoint": "loader.py",
-  "files": {"loader.py": "<lowercase SHA-256 of loader.py bytes>"}
-}
-```
-
-Every source and asset must appear in `files`; the manifest itself is excluded
-from that map. Entrypoints must be covered Python files. Absolute paths, path
-traversal, symlinks, mismatched hashes, and unlisted regular files are rejected.
-Python bytecode caches are ignored. The evaluator hashes the canonical manifest
-and snapshots verified source and asset bytes into a private temporary directory
-before importing. Modules are registered before execution, supporting dataclasses
-and relative imports. A legacy `contract` string is accepted as informational
-bundle metadata; the executed observation contract is always
-`inventory-lab-public-v1` and is recorded in the receipt.
-
-`loader.py` implements `load_policy(bundle_directory)` and returns an object
+`policy.py` implements `load_policy(bundle_directory)` and returns an object
 with `reset(context)` and `act(observation)` methods. `close()` is optional. A
 minimal policy is:
 
@@ -234,6 +223,28 @@ def load_policy(bundle_directory):
     """Construct a fresh policy, loading local assets when needed."""
     return ZeroPolicy()
 ```
+
+The evaluator inventories and hashes every source and asset automatically.
+It excludes top-level `eval/`, `__pycache__`, `.pytest_cache`, `.mypy_cache`,
+`.ruff_cache`, `.cache`, and `.pyc`/`.pyo` bytecode files. File and directory
+symlinks are followed only when their resolved targets stay inside the project
+root. Broken links, directory recursion, and symlink cycles are rejected.
+The top-level `eval` path must not be a symlink, and source aliases into that
+generated output subtree are rejected. Changes to a linked asset change the
+policy hash; new official results do not.
+
+Before importing, the evaluator copies verified file bytes into a private
+temporary directory. This snapshot contains regular files and excludes evaluation
+outputs; loading never follows live source links. Modules are registered before
+execution, supporting dataclasses and relative imports. The public observation
+contract remains `inventory-lab-public-v1` and is recorded in the receipt.
+
+Existing `staged-policy-v1` bundles with `bundle.json` remain supported. Their
+manifest entrypoint and declared file hashes are checked, with `eval/` and caches
+excluded as above. The existing canonical-manifest hash is preserved. New
+manifest-free folders use an internal manifest with `entrypoint: policy.py`,
+`contract: inventory-lab-public-v1`, and the automatically inventoried file hashes;
+no manifest is written into the developer's folder.
 
 The evaluator loads a fresh policy for every native rollout group, calls
 `reset` once before its first action, and calls `close` after the group,
@@ -266,7 +277,7 @@ Policies that construct their own generators must seed them explicitly through
 their bundled configuration. Reproducibility requires the same execution
 topology and runtime versions.
 
-Bundles execute trusted local Python code; manifest hashing is provenance, not
+Bundles execute trusted local Python code; content hashing is provenance, not
 an operating-system security sandbox or a protected promotion attestation. The
 historical adapter name `child` identifies the portable bundle format. The CLI
 runs separately when launched by Arena, while the Python API executes in the

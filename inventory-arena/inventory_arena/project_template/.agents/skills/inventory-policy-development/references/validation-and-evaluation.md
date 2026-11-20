@@ -80,18 +80,28 @@ shows a credible signal or yields a specific learning result worth refining.
 ## Official Evaluation After Frozen Handoff
 
 For Arena work, finish the development report with native development results,
-limitations, and the frozen `policy_bundle` input plus optional `catalog`.
-Leave official metrics pending. The judge then calls
-`dispatch_experiment(experiment_id=..., subagent="evaluator", inputs=...)`.
-Developer jobs use that same tool with `subagent="developer"`, `prompt`, and
-optional `thread_id`; dispatch and finalization remain manager/judge work.
+limitations, and reload evidence for the final candidate at
+`<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+A plain `policy.py` with `load_policy(bundle_dir)` and all inference assets is
+sufficient; legacy manifests remain supported. Leave official metrics pending.
+The judge then calls
+`dispatch_experiment(experiment_id=..., subagent="evaluator")` without selecting
+input paths. Developer jobs use that same tool with `subagent="developer"`,
+`prompt`, and optional `thread_id`; dispatch and finalization remain
+manager/judge work.
 
-The official worker is a deterministic process, not an agent. Arena hashes the
-whole root `evaluation/` directory and the named inputs. The project runner
-uses its shared settings and collects the complete results; the default Lab
-adapter writes native artifacts and the generic receipt. Developer runtime
-settings are not inherited. Do not choose per-experiment official settings,
-run the reserved protocol yourself, create a substitute official receipt, or
-finalize the experiment. Read the successful process receipt at
-`evaluation.result_path` when official results are available. Any later
-candidate or evaluator changes require a new official evaluation attempt.
+The official worker is a deterministic process. Arena hashes the whole root
+`evaluation/` directory and fixed policy folder, excluding prior `eval/` outputs
+and caches. The project runner uses its shared settings and collects the complete
+results; the default Lab adapter writes native artifacts and the generic receipt.
+Developer runtime settings are not inherited. Do not choose per-experiment
+official settings, run the reserved protocol yourself, create a substitute
+official receipt, or finalize the experiment.
+
+Read the successful process receipt at `evaluation.result_path` when official
+results are available. Each attempt keeps `settings.json`, `native/`, and an
+`evaluator/` snapshot beside the receipt under
+`policy-bundle/eval/<request-id>/`. The receipt's `metadata.settings` records the
+effective values; the snapshot retains all script constants and protocol bytes.
+Any later candidate or evaluator changes require a new official evaluation
+attempt, preserving previous attempts.

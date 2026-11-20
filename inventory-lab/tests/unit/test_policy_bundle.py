@@ -61,7 +61,7 @@ def test_bundle_rejects_unverified_source_paths(tmp_path: Path, attack: str) -> 
         (bundle / "loader.py").symlink_to(target)
     manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError):
-        verify_policy_bundle(bundle)
+        verify_policy_bundle(bundle, project_root=bundle)
 
 
 def test_loader_supports_dataclasses_and_noncopyable_resources(tmp_path: Path) -> None:
@@ -227,3 +227,160 @@ def test_adapter_rejects_invalid_batched_actions(tmp_path: Path, action: str) ->
             adapter(state)
     finally:
         adapter.close()
+
+
+def _write_policy_folder(directory: Path, source: str = "pass\n") -> Path:
+    """Create the manifest-free policy.py convention used by new runs."""
+    directory.mkdir(parents=True)
+    (directory / "policy.py").write_text(textwrap.dedent(source))
+    return directory
+
+
+def test_policy_folder_hash_covers_assets_and_ignores_official_outputs(tmp_path: Path) -> None:
+    """Policy identity is automatic and independent of eval results/caches."""
+    folder = _write_policy_folder(tmp_path / "policy-bundle")
+    (folder / "weights.bin").write_bytes(b"trained weights")
+    before = verify_policy_bundle(folder, project_root=tmp_path)
+    assert before.manifest.entrypoint == "policy.py"
+    assert not before.manifest_present
+    assert set(before.manifest.files) == {"policy.py", "weights.bin"}
+    expected = {
+        "format": "staged-policy-v1",
+        "adapter": "child",
+        "entrypoint": "policy.py",
+        "files": before.manifest.files,
+        "contract": "inventory-lab-public-v1",
+    }
+    assert (
+        before.bundle_hash
+        == hashlib.sha256(json.dumps(expected, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    )
+    for excluded in ("eval", "__pycache__", ".cache", ".pytest_cache", ".mypy_cache", ".ruff_cache"):
+        (folder / excluded).mkdir()
+        (folder / excluded / "ignored.json").write_text("unrelated")
+    (folder / "ignored.pyc").write_bytes(b"bytecode")
+    assert verify_policy_bundle(folder, project_root=tmp_path).bundle_hash == before.bundle_hash
+    (folder / "weights.bin").write_bytes(b"new trained weights")
+    assert verify_policy_bundle(folder, project_root=tmp_path).bundle_hash != before.bundle_hash
+
+
+def test_policy_root_and_asset_links_resolve_inside_project(tmp_path: Path) -> None:
+    """Root, file, and directory links hash their resolved content by logical path."""
+    source = _write_policy_folder(tmp_path / "trained" / "model")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "weights.bin").write_bytes(b"model")
+    (source / "weights.bin").symlink_to(shared / "weights.bin")
+    (source / "assets").symlink_to(shared, target_is_directory=True)
+    linked = tmp_path / "runs" / "experiment" / "policy-bundle"
+    linked.parent.mkdir(parents=True)
+    linked.symlink_to(source, target_is_directory=True)
+    verified = verify_policy_bundle(linked, project_root=tmp_path)
+    assert verified.directory == linked
+    assert verified.manifest.files["weights.bin"] == hashlib.sha256(b"model").hexdigest()
+    assert verified.manifest.files["assets/weights.bin"] == verified.manifest.files["weights.bin"]
+    assert verified.bundle_hash == verify_policy_bundle(source, project_root=tmp_path).bundle_hash
+    (shared / "weights.bin").write_bytes(b"new model")
+    assert verify_policy_bundle(linked, project_root=tmp_path).bundle_hash != verified.bundle_hash
+
+
+@pytest.mark.parametrize("attack", ["root_escape", "file_escape", "directory_escape", "file_cycle", "directory_cycle"])
+def test_policy_links_cannot_escape_or_cycle(tmp_path: Path, attack: str) -> None:
+    """Project containment holds for every linked file and traversed directory."""
+    project = tmp_path / "project"
+    folder = _write_policy_folder(project / "policy-bundle")
+    outside = _write_policy_folder(tmp_path / "outside")
+    if attack == "root_escape":
+        folder = project / "linked-policy"
+        folder.symlink_to(outside, target_is_directory=True)
+    elif attack == "file_escape":
+        (folder / "outside.py").symlink_to(outside / "policy.py")
+    elif attack == "directory_escape":
+        (folder / "assets").symlink_to(outside, target_is_directory=True)
+    elif attack == "file_cycle":
+        (folder / "a.py").symlink_to("b.py")
+        (folder / "b.py").symlink_to("a.py")
+    else:
+        (folder / "recursive").symlink_to(folder, target_is_directory=True)
+    with pytest.raises(ValueError, match=r"escapes project|cyclic"):
+        verify_policy_bundle(folder, project_root=project)
+
+
+def test_policy_folder_snapshot_resolves_links_and_excludes_eval(tmp_path: Path) -> None:
+    """Loading copies assets once and never exposes live links or official output."""
+    folder = _write_policy_folder(
+        tmp_path / "model",
+        """
+        from pathlib import Path
+
+        class Policy:
+            def __init__(self, directory):
+                self.directory = directory
+                assert not (directory / "eval").exists()
+                assert not (directory / "weights.txt").is_symlink()
+                assert not (directory / "bundle.json").exists()
+
+            def reset(self, context):
+                self.actions = context["num_actions"]
+
+            def act(self, observation):
+                value = float((self.directory / "weights.txt").read_text())
+                return observation.inventory.new_full(
+                    (observation.inventory.shape[0], self.actions), value
+                )
+
+        def load_policy(bundle_dir):
+            return Policy(bundle_dir)
+        """,
+    )
+    asset = tmp_path / "trained-weights.txt"
+    asset.write_text("3")
+    (folder / "weights.txt").symlink_to(asset)
+    (folder / "eval").mkdir()
+    (folder / "eval" / "evaluation.json").write_text("official output")
+    components = load_test_scenario_components("baseline", device="cpu")
+    state = SimState.zeros(1, components.graph, components.lead_time_module.L_max, "cpu")
+    resolve_policy_inputs(
+        state,
+        components.graph,
+        components.demand_sampler,
+        components.lead_time_module,
+        components.cost_module,
+    )
+    adapter = BundlePolicyAdapter(verify_policy_bundle(folder, project_root=tmp_path), components.graph, policy_seed=0)
+    try:
+        asset.write_text("99")
+        assert torch.equal(adapter(state), torch.full((1, components.graph.num_actions), 3.0))
+    finally:
+        adapter.close()
+
+
+@pytest.mark.parametrize("alias", ["eval_symlink", "directory_alias", "file_alias", "cache_alias"])
+def test_policy_inputs_cannot_alias_generated_eval_outputs(tmp_path: Path, alias: str) -> None:
+    """Excluded official results cannot return through another input path."""
+    folder = _write_policy_folder(tmp_path / "model")
+    if alias == "eval_symlink":
+        actual = tmp_path / "generated"
+        actual.mkdir()
+        (folder / "eval").symlink_to(actual, target_is_directory=True)
+    else:
+        output = folder / "eval"
+        output.mkdir()
+        (output / "evaluation.json").write_text("result")
+        target = output if alias in {"directory_alias", "cache_alias"} else output / "evaluation.json"
+        name = ".cache" if alias == "cache_alias" else "old-results"
+        (folder / name).symlink_to(target, target_is_directory=target.is_dir())
+    with pytest.raises(ValueError, match=r"eval must not be a symlink|alias generated"):
+        verify_policy_bundle(folder, project_root=tmp_path)
+
+
+def test_policy_cache_exclusions_apply_to_directories_and_bytecode_to_files(tmp_path: Path) -> None:
+    """Names alone do not hide ordinary assets from the policy identity."""
+    folder = _write_policy_folder(tmp_path / "model")
+    (folder / ".cache").write_bytes(b"configuration asset")
+    asset_directory = folder / "assets.pyc"
+    asset_directory.mkdir()
+    (asset_directory / "weights.bin").write_bytes(b"trained model")
+    (folder / "bytecode.pyc").write_bytes(b"ignored bytecode")
+    verified = verify_policy_bundle(folder, project_root=tmp_path)
+    assert set(verified.manifest.files) == {"policy.py", ".cache", "assets.pyc/weights.bin"}

@@ -19,14 +19,20 @@ External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
 as managed ACP subprocesses. Evaluation runs through the built-in process
 backend in `SubagentService`, which launches the configured project runner with
-a persisted JSON request and output directory. Arena hashes the project's root
-`evaluation/` directory and named input paths, then validates a generic receipt.
+the experiment's absolute run directory as its only appended argument. Arena
+infers the final candidate at `<experiment.run_dir_path>/policy-bundle`, hashes
+that folder and the project's root `evaluation/` directory, and validates a
+generic receipt. Prior `policy-bundle/eval/` outputs and caches are excluded.
 Project scripts own tool-specific schemas, commands, and remote execution;
 Inventory Lab is the default adapter. Keep Lab imports and CLI construction out
 of Arena services. Do not introduce an evaluator agent or route evaluation through ACP.
 Keep shared evaluation settings in `evaluation/run.sh`; dispatch supplies only
-the experiment ID and named input paths, not per-experiment scenario or protocol
-settings.
+the experiment ID and `subagent="evaluator"`. The launcher receives attempt
+identity, input digest, and output path through internal environment variables.
+The default Inventory Lab adapter retains effective settings and a snapshot of
+evaluator scripts and protocol under `policy-bundle/eval/<request-id>/` for each
+attempt. Other tools own their candidate contents and artifact schemas. Do not accept
+per-experiment candidate paths, scenario, protocol, or runtime settings.
 
 The judge is isolated from manager conversations. It reviews completed jobs,
 reads experiment artifacts, and calls one lifecycle tool discovered through

@@ -268,7 +268,6 @@ class ExperimentOperations:
         experiment_id: str,
         subagent: ExperimentSubagent,
         prompt: str | None = None,
-        inputs: dict[str, str] | None = None,
         thread_id: str | None = None,
         *,
         action_id: str | None = None,
@@ -280,7 +279,6 @@ class ExperimentOperations:
                 experiment_id,
                 subagent,
                 prompt=prompt,
-                inputs=inputs,
                 thread_id=thread_id,
                 action_id=action_id,
             )

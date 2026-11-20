@@ -43,7 +43,7 @@ _CASES = [
     ),
     (
         "dispatch_experiment",
-        {"experiment_id": "missing", "subagent": "evaluator", "inputs": {"candidate": "model"}},
+        {"experiment_id": "missing", "subagent": "evaluator"},
         "experiments",
         "dispatch",
         True,

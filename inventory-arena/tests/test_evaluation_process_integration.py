@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import sys
 from pathlib import Path
 
@@ -27,6 +26,7 @@ _RUNNER_SOURCE = '''\
 
 import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -37,23 +37,30 @@ FAIL_AFTER_RECEIPT = EVALUATION_FAIL_AFTER_RECEIPT
 
 def main():
     """Compute actual input identities and publish the standard result envelope."""
-    request_path, output_directory = map(Path, sys.argv[-2:])
-    assert request_path.is_absolute() and output_directory.is_absolute()
-    request = json.loads(request_path.read_text(encoding="utf-8"))
-    evaluation_path = Path(request["evaluation_path"])
-    candidate = Path(request["inputs"]["candidate"])
+    assert len(sys.argv) == 2
+    run_directory = Path(sys.argv[1])
+    output_directory = Path(os.environ["ARENA_EVALUATION_OUTPUT_DIR"])
+    assert run_directory.is_absolute() and output_directory.is_absolute()
+    root = Path.cwd()
+    evaluation_path = root / "evaluation"
+    bundle = run_directory / "policy-bundle"
+    candidate = bundle / "candidate.txt"
     numbers = [float(value) for value in candidate.read_text().split()]
     score = SCORE_EXPRESSION * SCALE
-    files = {candidate, *evaluation_path.rglob("*")}
+    files = {*bundle.rglob("*"), *evaluation_path.rglob("*")}
     hashes = {
-        path.as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in files if path.is_file() and "__pycache__" not in path.parts
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in files
+        if path.is_file() and not path.is_relative_to(bundle / "eval")
+        and "__pycache__" not in path.parts
     }
+    digest = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    assert digest == os.environ["ARENA_EVALUATION_INPUT_DIGEST"]
     output_directory.mkdir(parents=True, exist_ok=False)
     (output_directory / "summary.txt").write_text(str(score), encoding="utf-8")
     receipt = {
         "schema_version": 1,
-        "request_id": request["request_id"],
+        "request_id": os.environ["ARENA_EVALUATION_REQUEST_ID"],
         "status": "complete",
         "input_hashes": {} if WRONG_INPUTS else hashes,
         "metrics": {"score": score},
@@ -111,10 +118,12 @@ async def _wait_for_completion(subagents: SubagentService, run_id: str) -> Subag
 
 
 @pytest.mark.parametrize("failure", [None, "fail_after_receipt", "wrong_inputs"])
-def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: str | None) -> None:
-    """Custom tools use project constants, named inputs, and managed results."""
+@pytest.mark.parametrize("bundle_alias", [False, True])
+def test_project_evaluator_runs_without_inventory_lab(
+    tmp_path: Path, failure: str | None, bundle_alias: bool,
+) -> None:
+    """Custom tools consume the fixed policy handoff and produce managed results."""
     runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)", scale=2, failure=failure)
-    (tmp_path / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
 
     async def run_test() -> None:
         """Drive evaluation and finalization through the owning services."""
@@ -132,13 +141,22 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
         )
         experiment = experiments.create(name="Custom evaluation", slug="custom-evaluation")
         experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        assert experiment.run_dir_path is not None
+        bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
+        bundle.mkdir()
+        (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
+        if bundle_alias:
+            stored_bundle = tmp_path / "model-storage/final-model"
+            stored_bundle.parent.mkdir()
+            bundle.rename(stored_bundle)
+            bundle.symlink_to(stored_bundle, target_is_directory=True)
         assert experiment.report_md_path is not None
         report = experiments.artifact_path(experiment.report_md_path)
         report.write_text("# Frozen candidate\n", encoding="utf-8")
         original_report = report.read_bytes()
         try:
             job = await experiments.dispatch(
-                experiment.id, "evaluator", inputs={"candidate": "candidate.txt"},
+                experiment.id, "evaluator",
             )
             finished = await _wait_for_completion(subagents, job.run_id)
             spec = experiments.get(experiment.id).evaluation
@@ -146,9 +164,12 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
             expected_status = SubagentJobStatus.FAIL if failure else SubagentJobStatus.DONE
             assert finished.status is expected_status, finished.response
             assert finished.subagent == "evaluator"
-            request = json.loads(experiments.artifact_path(spec.request_path).read_text(encoding="utf-8"))
+            assert not experiments.artifact_path(spec.request_path).exists()
+            request = spec.model_dump(mode="json")
             assert request["runner"] == runner
-            assert request["inputs"] == {"candidate": "candidate.txt"}
+            assert request["inputs"] == {"policy_bundle": f"{experiment.run_dir_path}/policy-bundle"}
+            if bundle_alias:
+                assert spec.result_path.parts[:2] == ("model-storage", "final-model")
             assert request["evaluation_path"] == "evaluation"
             assert "config_path" not in request
             assert "argv" not in request
@@ -170,7 +191,6 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
 
 def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
     """Changing only the configured runner selects another implementation."""
-    (tmp_path / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
     runners = [
         _write_runner(tmp_path, "sum_evaluator.py", "sum(numbers)"),
         _write_runner(tmp_path, "max_evaluator.py", "max(numbers)"),
@@ -195,10 +215,14 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
                 experiment = experiments.create(name=f"Tool {index}", slug=f"tool-{index}", parent_id=previous_id)
                 previous_id = experiment.id
                 experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+                assert experiment.run_dir_path is not None
+                bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
+                bundle.mkdir()
+                (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
                 assert experiment.report_md_path is not None
                 experiments.artifact_path(experiment.report_md_path).write_text("# Candidate\n", encoding="utf-8")
                 job = await experiments.dispatch(
-                    experiment.id, "evaluator", inputs={"candidate": "candidate.txt"},
+                    experiment.id, "evaluator",
                 )
                 finished = await _wait_for_completion(subagents, job.run_id)
                 assert finished.status is SubagentJobStatus.DONE, finished.response

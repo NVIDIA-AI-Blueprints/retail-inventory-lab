@@ -15,11 +15,11 @@ import pytest
 import yaml
 
 from inventory_lab.config import EvaluationProtocol, RuntimeConfig
-from inventory_lab.evaluation import evaluate_policy_bundle, run_scenario_evaluation
+from inventory_lab.evaluation import evaluate_policy_bundle, run_scenario_evaluation, verify_policy_bundle
 from inventory_lab.evaluation.__main__ import main
 from inventory_lab.policies import BaselineSSPolicy
 from tests.scenario_fixtures import FIXTURE_SCENARIOS, load_test_scenario_components
-from tests.unit.test_policy_bundle import _write_bundle
+from tests.unit.test_policy_bundle import _write_bundle, _write_policy_folder
 
 
 def _write_protocol(path: Path) -> Path:
@@ -173,6 +173,8 @@ def test_failed_policy_closes_resources_and_publishes_failed_receipt(tmp_path: P
         [
             "--bundle",
             str(bundle),
+            "--project-root",
+            str(tmp_path),
             "--scenario",
             "baseline",
             "--catalog",
@@ -330,3 +332,41 @@ def test_native_cost_overflow_writes_finite_failed_receipt(tmp_path: Path) -> No
     assert receipt["status"] == "failed"
     assert "metrics" not in receipt
     assert not (output / "results").exists()
+
+
+def test_manifest_free_linked_policy_evaluates_into_reserved_eval_folder(tmp_path: Path) -> None:
+    """An experiment handoff can link its final policy and keep official eval nearby."""
+    model = _write_policy_folder(
+        tmp_path / "models" / "final",
+        """
+        class Policy:
+            def reset(self, context):
+                self.actions = context["num_actions"]
+
+            def act(self, observation):
+                return observation.inventory.new_zeros(
+                    (observation.inventory.shape[0], self.actions)
+                )
+
+        def load_policy(bundle_dir):
+            return Policy()
+        """,
+    )
+    handoff = tmp_path / "runs" / "experiment" / "policy-bundle"
+    handoff.parent.mkdir(parents=True)
+    handoff.symlink_to(model, target_is_directory=True)
+    identity = verify_policy_bundle(handoff, project_root=tmp_path).bundle_hash
+    output = handoff / "eval"
+    receipt = evaluate_policy_bundle(
+        bundle_directory=handoff,
+        scenario="baseline",
+        protocol_path=_write_protocol(tmp_path / "protocol.yaml"),
+        horizon=4,
+        output_directory=output,
+        catalog_root=FIXTURE_SCENARIOS,
+        project_root=tmp_path,
+    )
+    assert receipt["status"] == "complete"
+    assert receipt["bundle_hash"] == identity
+    assert (output / "evaluation.json").is_file()
+    assert verify_policy_bundle(handoff, project_root=tmp_path).bundle_hash == identity

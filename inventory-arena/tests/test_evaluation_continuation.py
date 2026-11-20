@@ -25,10 +25,9 @@ def test_developer_continuation_cannot_overlap_evaluation(tmp_path: Path) -> Non
         experiment = service.create(name="Recovery", slug="recovery")
         developer = await service.dispatch(experiment.id, "developer", prompt="Develop a policy.")
         developer.status = SubagentJobStatus.INTERRUPTED
-        bundle, _ = _evaluation_inputs(tmp_path)
+        _evaluation_inputs(tmp_path)
         await service.dispatch(
             experiment.id, "evaluator",
-            inputs={"candidate": bundle},
         )
         spec = service.get(experiment.id).evaluation
 
@@ -61,7 +60,6 @@ def test_evaluator_continuation_requires_fresh_dispatch(
         bundle, protocol = _evaluation_inputs(tmp_path)
         evaluator = await service.dispatch(
             experiment.id, "evaluator",
-            inputs={"candidate": bundle},
         )
         evaluator.status = SubagentJobStatus.INTERRUPTED
         evaluator.subagent = backend_name
@@ -94,16 +92,14 @@ def test_interrupted_evaluator_can_be_replaced_by_fresh_dispatch(tmp_path: Path)
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Serialized recovery", slug="serialized-recovery")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        bundle, _ = _evaluation_inputs(tmp_path)
+        _evaluation_inputs(tmp_path)
         evaluator = await service.dispatch(
             experiment.id, "evaluator",
-            inputs={"candidate": bundle},
         )
         evaluator.status = SubagentJobStatus.INTERRUPTED
         previous_spec = service.get(experiment.id).evaluation
         replacement = await service.dispatch(
             experiment.id, "evaluator",
-            inputs={"candidate": bundle},
         )
 
         current = service.get(experiment.id)

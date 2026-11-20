@@ -39,13 +39,15 @@ Explain what was tested and how to reproduce it:
   separate development protocol, seeds, fresh outputs, and matched candidate,
   parent, and heuristic baseline settings. Disclose bounded budgets and missing
   comparisons rather than leaving all measurement to the official stage.
-- For Arena handoff, record the frozen named `inputs`: `policy_bundle` and
-  optional `catalog`. Reference the actual shared `evaluation/run.sh` settings
-  and protocol without choosing per-experiment official settings. The judge
-  dispatches `dispatch_experiment(experiment_id=..., subagent="evaluator",
-  inputs=...)` after development. Label official metrics pending until that
-  process succeeds and publishes its receipt; the developer does not run the
-  reserved protocol or finalize the experiment.
+- For Arena handoff, publish the final candidate at
+  `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+  Include `policy.py` with `load_policy(bundle_dir)` and all inference assets,
+  and record reload evidence. Reference the actual shared `evaluation/run.sh`
+  settings and protocol without choosing per-experiment official settings. The
+  judge dispatches `dispatch_experiment(experiment_id=..., subagent="evaluator")`
+  after development, without selecting an input path. Label official metrics
+  pending until that process succeeds and publishes its receipt; the developer
+  does not run the reserved protocol or finalize the experiment.
 
 Link configurations, checkpoints/bundles, logs, and raw results where they are
 used, with reproducible commands rather than only a narrative description.
@@ -81,7 +83,10 @@ include development results before the frozen handoff. Arena's official process
 writes its receipt independently. The report may leave official evaluation
 pending; that is separate from missing development measurements. Copying official
 numbers into the report is optional. When adding official metrics, link `evaluation.result_path` from the experiment record and use that
-receipt's `metrics` mapping with full numeric values and units. The judge reads
+receipt's `metrics` mapping with full numeric values and units. Link its
+`settings.json` and `evaluator/` snapshot when discussing effective settings;
+receipt `metadata.settings` records the scenario, horizon, device, environment
+count, policy seed, protocol path, and protocol hash. The judge reads
 the receipt as the authoritative source for final metrics. Do not promote
 development-only metrics or manually author a substitute receipt. If the
 candidate or protocol changes, the revised inputs require another evaluation

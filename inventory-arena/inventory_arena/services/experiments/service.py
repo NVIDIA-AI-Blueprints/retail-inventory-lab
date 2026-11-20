@@ -37,7 +37,13 @@ EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _DEVELOPER_ROLE = "developer"
 _EVALUATOR_ROLE = "evaluator"
-_DEVELOPER_REPORT_PROMPT = "Write the full experiment report to {report_path}."
+_DEVELOPER_REPORT_PROMPT = (
+    "Write the full experiment report to {report_path}. "
+    "Publish the final model and all files required to load it at {policy_bundle_path}. "
+    "This fixed policy-bundle directory is the only handoff to official evaluation; "
+    "update it to the final candidate before completing development. "
+    "Symlinks are allowed only when their targets remain inside the project."
+)
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -212,12 +218,21 @@ class ExperimentService(ApplicationService):
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
         if experiment.evaluation is not None:
             evaluation = experiment.evaluation.model_dump()
-            for name in ("evaluation_path", "result_path", "log_path"):
-                evaluation[name] = resolve_project_path(self._repo_root, evaluation[name]).relative_to(self._repo_root)
-            evaluation["inputs"] = {
-                name: resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
-                for name, path in experiment.evaluation.inputs.items()
-            }
+            if experiment.evaluation.run_dir_path is None:
+                for name in ("evaluation_path", "result_path", "log_path"):
+                    resolved = resolve_project_path(self._repo_root, evaluation[name])
+                    evaluation[name] = resolved.relative_to(self._repo_root)
+                evaluation["inputs"] = {
+                    name: resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+                    for name, path in experiment.evaluation.inputs.items()
+                }
+            else:
+                # Preserve the fixed handoff alias so retargeting a project-local
+                # symlink cannot silently keep evaluating its previous target.
+                paths = [evaluation[name] for name in ("evaluation_path", "run_dir_path", "result_path", "log_path")]
+                paths.extend(experiment.evaluation.inputs.values())
+                for path in paths:
+                    resolve_project_path(self._repo_root, path)
             for path in experiment.evaluation.input_hashes:
                 resolve_project_path(self._repo_root, path)
             data["evaluation"] = evaluation
@@ -479,28 +494,25 @@ class ExperimentService(ApplicationService):
         subagent: ExperimentSubagent,
         *,
         prompt: str | None = None,
-        inputs: dict[str, str] | None = None,
         thread_id: str | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch the selected worker with arguments appropriate to its role.
 
         Development receives instructions and may reuse a resumable thread.
-        Official evaluation receives frozen input paths and always starts a new
+        Official evaluation consumes the fixed policy bundle and always starts a new
         managed process. Reject mixed arguments before persisting or launching work.
         """
         if subagent == "developer":
             if prompt is None or not prompt.strip():
                 raise ExperimentActionRejectedError("Developer dispatch requires a nonblank prompt.")
-            if inputs is not None:
-                raise ExperimentActionRejectedError("Developer dispatch does not accept evaluator inputs.")
             return await self._dispatch_development(
                 experiment_id, prompt, thread_id=thread_id, action_id=action_id,
             )
         if subagent == "evaluator":
             if prompt is not None or thread_id is not None:
                 raise ExperimentActionRejectedError("Evaluator dispatch does not accept a prompt or thread_id.")
-            return await self._dispatch_evaluation(experiment_id, inputs=inputs, action_id=action_id)
+            return await self._dispatch_evaluation(experiment_id, action_id=action_id)
         raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.")
 
     async def _dispatch_development(
@@ -539,7 +551,6 @@ class ExperimentService(ApplicationService):
         self,
         experiment_id: str,
         *,
-        inputs: dict[str, str] | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
         """Dispatch the project evaluator against frozen experiment inputs.
@@ -567,20 +578,33 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
             if experiment.run_dir_path is None or experiment.report_md_path is None:
                 raise ExperimentActionRejectedError("Experiment must have run and report paths before evaluation.")
-            evaluation_path = self._relative_input_path("evaluation")
+            evaluation_path = Path("evaluation")
             if not self.artifact_path(evaluation_path).is_dir():
                 raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
-            declared_inputs = {name: self._relative_input_path(path) for name, path in (inputs or {}).items()}
+            run_dir = experiment.run_dir_path
+            bundle_path = run_dir / "policy-bundle"
+            if not self.artifact_path(bundle_path).is_dir():
+                raise ExperimentActionRejectedError(
+                    f"Final policy bundle is missing: {bundle_path}. Complete development before evaluation."
+                )
+            declared_inputs = {"policy_bundle": bundle_path}
             request_id = str(uuid4())
-            result_path = experiment.run_dir_path / f"evaluation-{request_id}" / "evaluation.json"
+            # Keep history readable if development later retargets the handoff.
+            # Inputs retain their logical alias so changed policy bytes fail
+            # validation, while the receipt records its actual destination.
+            result_path = self.artifact_path(bundle_path / "eval" / request_id / "evaluation.json")
+            result_path = result_path.relative_to(self._repo_root)
             spec = EvaluationSpec(
                 request_id=request_id,
+                run_dir_path=run_dir,
                 evaluation_path=evaluation_path,
                 inputs=declared_inputs,
-                input_hashes=evaluation_input_hashes(self._repo_root, evaluation_path, declared_inputs),
+                input_hashes=evaluation_input_hashes(
+                    self._repo_root, evaluation_path, declared_inputs, run_dir_path=run_dir,
+                ),
                 runner=list(self._evaluation_runner),
                 result_path=result_path,
-                log_path=result_path.parent.with_suffix(".log"),
+                log_path=run_dir / f"evaluation-{request_id}.log",
             )
             task = self._evaluation_task(spec)
             # Persist intent before backend startup can create external work.
@@ -599,10 +623,6 @@ class ExperimentService(ApplicationService):
                 evaluation=spec,
             )
             return job
-
-    def _relative_input_path(self, value: str) -> Path:
-        """Normalize a caller input to a path within the owning project."""
-        return resolve_project_path(self._repo_root, value).relative_to(self._repo_root)
 
     def _clear_evaluation(self, experiment_id: str) -> None:
         """Invalidate evaluation evidence when development changes the candidate."""
@@ -685,9 +705,12 @@ class ExperimentService(ApplicationService):
 
     def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
         """Attach the experiment-owned report destination to developer work."""
-        if experiment.report_md_path is None:
-            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report path.")
-        report_instruction = _DEVELOPER_REPORT_PROMPT.format(report_path=experiment.report_md_path)
+        if experiment.report_md_path is None or experiment.run_dir_path is None:
+            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report or run path.")
+        report_instruction = _DEVELOPER_REPORT_PROMPT.format(
+            report_path=experiment.report_md_path,
+            policy_bundle_path=experiment.run_dir_path / "policy-bundle",
+        )
         return f"{prompt}\n\n{report_instruction}"
 
     def _publish(

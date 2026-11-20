@@ -3,8 +3,8 @@
 
 """Verified portable Python bundles and isolated public policy inputs.
 
-Bundles execute trusted local Python code. Manifest validation binds their
-contents to a result; it is not an operating-system security sandbox.
+Bundles execute trusted local Python code. Content hashing binds their
+code and assets to a result; it is not an operating-system security sandbox.
 """
 
 from __future__ import annotations
@@ -37,6 +37,8 @@ from inventory_lab.sim.state import SimState
 OBSERVATION_CONTRACT = "inventory-lab-public-v1"
 _CAPACITY_WINDOW_DAYS = 15
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_POLICY_CACHE_DIRECTORIES = frozenset({"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache"})
+_POLICY_BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo"})
 
 
 class PortablePolicy(Protocol):
@@ -98,6 +100,8 @@ class VerifiedPolicyBundle:
     directory: Path
     manifest: PolicyBundleManifest
     bundle_hash: str
+    project_root: Path
+    manifest_present: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,8 +136,8 @@ def _safe_relative_path(value: str) -> PurePosixPath:
         or path == PurePosixPath(".")
         or ".." in path.parts
         or path.as_posix() != value
-        or "__pycache__" in path.parts
-        or path.suffix == ".pyc"
+        or path.parts[0] == "eval"
+        or path.suffix in _POLICY_BYTECODE_SUFFIXES
     ):
         raise ValueError(f"unsafe bundle path: {value!r}")
     return path
@@ -144,36 +148,95 @@ def _canonical_json(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
-def verify_policy_bundle(directory: str | Path) -> VerifiedPolicyBundle:
-    """Verify all regular bundle files, rejecting symlinks and extra files."""
-    root = Path(directory).absolute()
-    if root.is_symlink() or not root.is_dir():
-        raise ValueError("policy bundle must be a regular directory")
-    manifest_path = root / "bundle.json"
-    if manifest_path.is_symlink():
-        raise ValueError("bundle manifest must not be a symlink")
-    manifest = PolicyBundleManifest.model_validate_json(manifest_path.read_bytes())
-    actual: set[str] = set()
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise ValueError(f"bundle symlinks are forbidden: {path.relative_to(root)}")
-        if not path.is_file():
-            if not path.is_dir():
-                raise ValueError("bundle contains a nonregular filesystem entry")
-            continue
-        relative = path.relative_to(root).as_posix()
-        if "__pycache__" in path.parts or path.suffix == ".pyc":
-            continue
-        actual.add(relative)
-    if actual != {"bundle.json", *manifest.files}:
-        raise ValueError("bundle contents do not match manifest files")
-    for name, expected in manifest.files.items():
-        if hashlib.sha256((root / name).read_bytes()).hexdigest() != expected:
-            raise ValueError(f"bundle file hash mismatch: {name}")
+def _resolve_policy_path(path: Path, project_root: Path) -> Path:
+    """Resolve a live policy input without leaving its project directory."""
+    try:
+        resolved = path.resolve(strict=True)
+    except (OSError, RuntimeError) as error:
+        raise ValueError(f"broken or cyclic policy path: {path}") from error
+    if not resolved.is_relative_to(project_root):
+        raise ValueError(f"policy path escapes project root: {path}")
+    return resolved
+
+
+def _policy_files(directory: Path, project_root: Path) -> dict[str, Path]:
+    """Inventory logical file paths while following contained directory links."""
+    files: dict[str, Path] = {}
+    resolved_directory = _resolve_policy_path(directory, project_root)
+    output = resolved_directory / "eval"
+    if output.is_symlink():
+        raise ValueError("policy-bundle/eval must not be a symlink")
+
+    def visit(path: Path, relative: PurePosixPath, ancestors: frozenset[Path]) -> None:
+        """Traverse linked directories once per path and reject ancestor cycles."""
+        resolved = _resolve_policy_path(path, project_root)
+        if resolved.is_relative_to(output):
+            raise ValueError("policy inputs must not alias generated evaluation output")
+        if resolved.is_dir():
+            if resolved in ancestors:
+                raise ValueError(f"cyclic policy directory link: {path}")
+            for child in sorted(resolved.iterdir(), key=lambda item: item.name):
+                child_relative = relative / child.name
+                if child_relative.parts == ("eval",):
+                    continue
+                resolved_child = _resolve_policy_path(child, project_root)
+                if resolved_child.is_relative_to(output):
+                    raise ValueError("policy inputs must not alias generated evaluation output")
+                if child.name in _POLICY_CACHE_DIRECTORIES and resolved_child.is_dir():
+                    continue
+                visit(child, child_relative, ancestors | {resolved})
+        elif resolved.is_file():
+            if relative.suffix not in _POLICY_BYTECODE_SUFFIXES:
+                files[relative.as_posix()] = resolved
+        else:
+            raise ValueError(f"policy contains a nonregular filesystem entry: {path}")
+
+    visit(directory, PurePosixPath(), frozenset())
+    return files
+
+
+def verify_policy_bundle(directory: str | Path, *, project_root: str | Path | None = None) -> VerifiedPolicyBundle:
+    """Hash a portable policy folder, following only project-contained links.
+
+    New folders require ``policy.py`` and need no authored manifest. Legacy
+    staged-policy-v1 manifests retain their declared hashes and entrypoints.
+    Top-level ``eval/``, cache directories, and bytecode never enter either
+    inventory. All other code and assets contribute to the content identity.
+
+    ``project_root`` bounds every resolved link. It defaults to the policy
+    folder's parent for standalone callers; services should pass their actual
+    project root explicitly, as the CLI does for its working directory.
+    """
+    directory = Path(directory).absolute()
+    containment = Path(project_root).resolve() if project_root is not None else directory.parent.resolve()
+    resolved_root = _resolve_policy_path(directory, containment)
+    if not resolved_root.is_dir():
+        raise ValueError("policy bundle must be a directory")
+    files = _policy_files(directory, containment)
+    manifest_present = "bundle.json" in files
+    if manifest_present:
+        manifest = PolicyBundleManifest.model_validate_json(files.pop("bundle.json").read_bytes())
+        if set(files) != set(manifest.files):
+            raise ValueError("bundle contents do not match manifest files")
+        for name, expected in manifest.files.items():
+            if hashlib.sha256(files[name].read_bytes()).hexdigest() != expected:
+                raise ValueError(f"bundle file hash mismatch: {name}")
+    else:
+        if "policy.py" not in files:
+            raise ValueError("policy folder must contain policy.py exposing load_policy(bundle_dir)")
+        manifest = PolicyBundleManifest(
+            format="staged-policy-v1",
+            adapter="child",
+            entrypoint="policy.py",
+            files={name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in files.items()},
+            contract=OBSERVATION_CONTRACT,
+        )
     return VerifiedPolicyBundle(
-        directory=root,
+        directory=directory,
         manifest=manifest,
         bundle_hash=hashlib.sha256(_canonical_json(manifest.model_dump(exclude_none=True))).hexdigest(),
+        project_root=containment,
+        manifest_present=manifest_present,
     )
 
 
@@ -258,14 +321,19 @@ class BundlePolicyAdapter:
         self._rng = _PolicyRandomStreams(policy_seed, graph.device)
         snapshot = Path(self._temporary.name)
         try:
+            current = verify_policy_bundle(bundle.directory, project_root=bundle.project_root)
+            if current.bundle_hash != bundle.bundle_hash:
+                raise ValueError("policy bundle changed before loading")
             for name, expected in bundle.manifest.files.items():
-                payload = (bundle.directory / name).read_bytes()
+                source = _resolve_policy_path(bundle.directory / name, bundle.project_root)
+                payload = source.read_bytes()
                 if hashlib.sha256(payload).hexdigest() != expected:
                     raise ValueError(f"bundle changed before loading: {name}")
                 target = snapshot / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(payload)
-            (snapshot / "bundle.json").write_bytes(_canonical_json(bundle.manifest.model_dump(exclude_none=True)))
+            if bundle.manifest_present:
+                (snapshot / "bundle.json").write_bytes(_canonical_json(bundle.manifest.model_dump(exclude_none=True)))
             with self._rng.activate():
                 module = self._load_module(snapshot, bundle.manifest.entrypoint)
                 factory = getattr(module, "load_policy", None)

@@ -175,10 +175,6 @@ def build_mcp_server(
             str | None,
             Field(description="Required developer instructions; omit for evaluation."),
         ] = None,
-        inputs: Annotated[
-            dict[str, str] | None,
-            Field(description="Evaluator-only named project-relative input files or directories."),
-        ] = None,
         thread_id: ThreadId = None,
     ) -> str:
         """Dispatch development instructions or run the project's explicit evaluator."""
@@ -186,7 +182,6 @@ def build_mcp_server(
             experiment_id,
             subagent,
             prompt=prompt,
-            inputs=inputs,
             thread_id=thread_id,
         )
 
