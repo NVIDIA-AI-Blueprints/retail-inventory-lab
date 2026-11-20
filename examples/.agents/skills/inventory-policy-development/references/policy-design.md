@@ -50,3 +50,28 @@ provide no resume CLI. Use the deployable `policy.pt` bundle for inference.
 The bundle must contain or reconstruct the model configuration, learned state,
 observation/action contract, and graph assumptions needed for inference. Test
 loading it without the trainer object or in-memory training environment.
+
+### Arena Evaluator Bundles
+
+The installed Inventory Lab evaluation adapter accepts a directory with a `bundle.json` manifest,
+an entrypoint Python module, and all files needed for inference. Keep training
+checkpoints separate from this deployable artifact. The manifest uses
+`format: staged-policy-v1`, `adapter: child`, a relative `entrypoint` path, and
+a `files` mapping from relative paths to lowercase SHA-256 digests. Include the
+entrypoint, local support modules, weights, and configuration in `files`; do not
+include `bundle.json` itself. Extra files and symlinks are rejected. Use the
+installed `PolicyBundleManifest` and `verify_policy_bundle` APIs to validate
+the exported directory before declaring it as the `policy_bundle` evaluation input.
+
+The entrypoint defines `load_policy(directory)` and returns an object with
+`reset(context)` and `act(observation)` methods; `close()` is optional. Loading
+must reconstruct inference state without the training process. Each rollout
+group loads a fresh instance, so policies may own noncopyable solver resources.
+Read the installed public bundle API for the current observation and context
+contracts. Context includes a copied graph, action count, environment batch,
+device, and observation contract identifier. Actions must be finite,
+nonnegative `torch.float32` requests of shape `(batch, num_actions)` on the
+simulator device.
+
+Bundle hashes identify evaluated contents; loading a bundle executes local
+Python code. Verification does not provide an operating-system sandbox.

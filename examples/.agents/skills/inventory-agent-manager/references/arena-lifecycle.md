@@ -35,45 +35,52 @@ After the plan is approved, use `dispatch_experiment` with
 `subagent="developer"` and a required `prompt` for exactly one initial developer
 job, then return control to the user. Omit `inputs` for development. Include the
 approved plan path, experiment source directory, and report path from the
-experiment record. Request the full lab report at `report_md_path`, normally
-`src/<slug>/README.md`.
-Direct the developer to the final-report guidance in
+experiment record. Request the full experiment report at `report_md_path`,
+normally `src/<slug>/README.md`. For Inventory Lab projects, direct the developer
+to the installed final-report guidance in
 [inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
-That reference owns the report layout and evidence requirements.
+That reference owns the Lab report layout and evidence requirements. Other
+projects use their own report guidance.
 
 The developer assignment must include native development evaluation, not just
 implementation or training. Require smoke checks and, where applicable under
 project guidance, a comparison against a matched parent or baseline at an
 appropriate development budget.
-Use development seeds separate from `evaluation/protocol.yaml` and label
-bounded checks and their limits in the report. The developer runs those checks,
-freezes candidate inputs, and writes its report before completing the job.
+Development seeds must be separate from the official protocol; reports must
+identify bounded checks and their limits. The developer runs those checks,
+freezes candidate inputs, and writes the report before completing its job.
 
-Development identifies `inputs`, a mapping from runner-defined names to
-project-relative files or directories. The Inventory Lab adapter requires
-`policy_bundle` and accepts optional `catalog`. The root `evaluation/` directory
-owns shared settings, scripts, and the protocol. Keep settings as constants in
-`evaluation/run.sh`, passed to the adapter as CLI flags. Do not create a
-separate evaluator config or pass scenario, protocol, or runtime settings per
-experiment. Arena hashes the whole evaluation directory and declared inputs,
-excluding `__pycache__` directories.
-
+Development must identify `inputs`, a mapping from runner-defined names to
+project-relative candidate files or directories. Declare every candidate input,
+including datasets and checkpoints. The root `evaluation/` directory owns shared
+settings, scripts, and protocols; keep settings as constants in
+`evaluation/run.sh` and pass them to the adapter as CLI flags. Do not create a
+separate evaluator config or pass shared settings per experiment. Arena hashes
+the whole evaluation directory and declared inputs without interpreting them.
 After the developer job completes, the judge dispatches
-`dispatch_experiment` with `subagent="evaluator"`, the experiment ID, and named
-`inputs`. Omit `prompt` and `thread_id` for evaluation. Arena
-starts the official shared runner as managed code with a persisted request and
-output directory. No evaluator agent, model, or developer backend participates.
-The runner writes artifacts and a generic receipt without editing the report;
-it can implement remote execution, but must collect the complete output locally
-before returning zero. Developer execution settings are not inherited. See
-[configuration-and-scope.md](configuration-and-scope.md#evaluation-runner).
+`dispatch_experiment` with `subagent="evaluator"` and the named `inputs` once
+those inputs are ready. Omit `prompt` and `thread_id` for evaluation. This
+moves the experiment to EVALUATE and launches a managed process through Arena's
+built-in evaluator backend. Arena invokes the
+configured runner with a persisted JSON request and output directory. The
+default `evaluation/run.sh` delegates to the project's tool adapter,
+without an agent, model, or developer backend. The process writes evaluation
+artifacts and a generic receipt with independently computed input hashes;
+it does not edit the developer's report.
+The runner can be customized for SSH, transfers, or Slurm and must collect the
+complete output before returning success. It does not inherit the developer's
+execution settings. See [configuration-and-scope.md](configuration-and-scope.md#evaluation-runner).
+Work that requires changing the frozen evaluation files or inputs returns to DEVELOP.
 
-The experiment's `evaluation.result_path` locates the official receipt at
-`runs/<slug>/evaluation-<request-id>/evaluation.json`. Only that receipt may
-populate final Arena metrics. Development measurements and report prose cannot
-replace it. Finalization also requires a matching runner job in `DONE` and
-unchanged frozen inputs; a receipt left by a failed runner is insufficient.
-Changes to the frozen bundle or evaluation settings return to development.
+The experiment's `evaluation` field records its evaluation specification.
+`evaluation.result_path` identifies the project-relative receipt at
+`runs/<slug>/evaluation-<request-id>/evaluation.json`. The receipt binds metrics
+and provenance to that evaluation request; a worker's successful job status or
+report prose does not replace it. `finish_experiment` requires completed
+evaluation evidence and a matching runner job in `DONE`, then validates submitted
+metrics against the receipt. Only this official receipt supplies final Arena
+metrics; development measurements stay labeled as development evidence. A
+receipt left by a failed runner is insufficient.
 
 Use Arena's experiment tools so every worker job remains linked to its
 experiment. Never call a worker backend directly. For requested follow-up work,
@@ -92,10 +99,11 @@ For an explicit status, result, or recovery request:
 - Use `continue_experiment_job` only for an `INTERRUPTED` linked developer job.
   Preserve the experiment and worker continuity reported by Arena. Interrupted
   evaluation processes and legacy evaluator-agent jobs require a fresh
-  evaluation dispatch. During startup, Arena may dispatch a pending evaluation
-  only when submission never began and no launch record exists. Submitted
-  evaluations are never replayed automatically. Arena stops the local process
-  group; custom runners own cancellation and cleanup of remote work.
+  evaluation dispatch. During startup, Arena can dispatch a pending evaluation
+  only when submission never began and no process launch record exists;
+  submitted work is never replayed automatically. Arena stops its local process
+  group; a custom runner owns cancellation and cleanup of remote work. Arena
+  does not reconnect to remote jobs after interruption.
 
 Do not repeatedly query a running job.
 
@@ -119,10 +127,10 @@ experiment solely to re-evaluate it.
 - Discover the completion tool from the active Arena schema (`finish_experiment`
   in this version). Before calling it, use `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
-  finite JSON numbers read from the official receipt at `evaluation.result_path`.
-  Read the developer's report independently; it must exist, but may leave final
-  evaluation pending without copying the receipt's final numbers. Respect the
-  configured bounds and percentage-point units.
+  finite JSON numbers read from `evaluation.result_path`. Read the developer's
+  report independently; it must exist, but may leave final evaluation pending
+  without copying the receipt's final numbers. Respect the configured bounds
+  and percentage-point units.
 - Use `block_experiment` to attach an actionable intervention reason to an
   experiment's pending judge item.
 - Use `list_blocked_judge_items` to inspect judge-requested blocks and judge

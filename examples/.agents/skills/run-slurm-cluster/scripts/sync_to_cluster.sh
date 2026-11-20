@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
+
 set -euo pipefail
 
 usage() {
@@ -138,6 +139,7 @@ if [[ "$delete_requested" -eq 1 ]]; then
 fi
 rsync_args+=(
   --exclude ".git"
+  --exclude ".arena"
   --exclude ".venv"
   --exclude "venv"
   --exclude "__pycache__"

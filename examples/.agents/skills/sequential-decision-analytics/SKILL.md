@@ -1,6 +1,6 @@
 ---
 name: sequential-decision-analytics
-description: Research and navigate academic concepts in the bundled sequential-decision Markdown graph. Use for model formulation, uncertainty, inventory-control concepts, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related method discovery. Do not use for implementing, training, validating, or evaluating policy candidates; use inventory-policy-development instead.
+description: Research and navigate academic concepts in the bundled sequential-decision Markdown graph. Use for model formulation, uncertainty, inventory-control concepts, policy classes, reinforcement learning, approximate dynamic programming, stochastic search, and related method discovery. Use the project's domain development guidance for implementing, training, validating, or evaluating candidates.
 ---
 
 # Sequential Decision Analytics
@@ -97,7 +97,19 @@ For corpus answers:
    `How To Implement`, `Pros`, `Cons`, `Supply Chain Policy Discovery Use`,
    `Common Misconceptions`, and `Related Concepts`.
 4. Convert promising concepts into policy hypotheses, implementation sketches,
-   expected failure modes, and small simulation tests.
+   expected failure modes, and proposed small simulation tests. Distinguish
+   conceptual expectations from measured experiment evidence.
+
+## Development Handoff
+
+Use the project's domain development guidance when a hypothesis moves into
+implementation, training, or evaluation. For Inventory Lab projects, use
+`inventory-policy-development` when installed. Use `python-development` for
+Python refactors. Pass on
+the model elements, candidate policy family, assumptions, and comparison plan.
+Follow the session's ownership boundary: managers delegate through Arena;
+developers use the requested local or cluster context. A readability-only
+refactor does not require a new policy hypothesis or another corpus traversal.
 
 ## Knowledgebase Maintenance
 

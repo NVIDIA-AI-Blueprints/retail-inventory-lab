@@ -1,11 +1,11 @@
 ---
 name: python-development
-description: Implement, review, or refactor Python code in the Inventory Lab examples repository with readable experiment structure, native API reuse, and behavior-preserving validation. Use for Python code quality, utilities, entry points, and cleanup; pair with inventory-policy-development for policy or training changes. Does not manage Arena or cluster execution.
+description: Implement, review, or refactor Python project code with readable experiment structure, existing API reuse, and behavior-preserving validation. Use for Python code quality, utilities, entry points, and cleanup; pair with the project's domain guidance for numerical, policy, or training changes. Does not manage Arena or cluster execution.
 ---
 
-# Python Development for Inventory Lab Examples
+# Python Development
 
-Write examples that a reader can follow from configuration through training,
+Write code that a reader can follow from configuration through training,
 policy reload, and evaluation. Optimize for clear code and verified behavior,
 not the fewest lines or the most abstractions.
 
@@ -13,10 +13,10 @@ not the fewest lines or the most abstractions.
 
 - Use the existing environment: `uv run` for Python, `uv add` for runtime
   dependencies, and `uv add --dev` for development tools. Preserve the lockfile;
-  do not update Inventory Lab as a side effect of cleanup.
+  do not update domain libraries as a side effect of cleanup.
 - Keep entry points and experiment-specific configuration/training code under
   `src/<experiment>/`. Put code in `src/common/` only when sharing it
-  actually makes the examples easier to understand. Do not accumulate a second
+  actually makes the project easier to understand. Do not accumulate a second
   framework there.
 - A few identical setup lines in two entry points are acceptable. Do not extract
   a tiny helper or create a module solely to eliminate repetition. Conversely,
@@ -25,9 +25,10 @@ not the fewest lines or the most abstractions.
 - Keep configurations in `configs/`, plans in `plans/`, and generated evidence in
   `runs/`. Code should run from the repository root without site-specific paths,
   archive imports, `sys.path` modifications, or scheduler assumptions.
-- Inspect the installed Inventory Lab public APIs before writing infrastructure
-  for configuration, simulation, distributed execution, or evaluation. Reuse an
-  API only if its behavior fits; document a necessary adapter's contract.
+- Inspect the project's installed public APIs before writing infrastructure for
+  configuration, simulation, distributed execution, or evaluation. For Inventory
+  Lab projects, use its native APIs. Reuse an API only if its behavior fits;
+  document a necessary adapter's contract.
   Never modify the installed package to make an example pass.
 
 ## Readability and Structure
@@ -110,8 +111,10 @@ not the fewest lines or the most abstractions.
 
 ## Configuration and Numerical Changes
 
-Use the [policy configuration reference](../inventory-policy-development/references/configuration.md)
-when reading or changing experiment configuration. Prefer validated models at
+Use the project's domain guidance when reading or changing experiment config.
+For Inventory Lab projects with `inventory-policy-development` installed, use
+its [configuration reference](../inventory-policy-development/references/configuration.md).
+Prefer validated models at
 boundaries and explicit overrides; do not silently discard unknown settings.
 
 For a readability refactor, preserve operation order, reduction axes, dtype,
@@ -123,7 +126,8 @@ with different statistical or training semantics.
 
 ## Finish and Verify
 
-Use the repository's Ruff configuration:
+Use the repository's Ruff configuration when Ruff is available in its
+development environment:
 
 ```bash
 uv run --frozen ruff format src
