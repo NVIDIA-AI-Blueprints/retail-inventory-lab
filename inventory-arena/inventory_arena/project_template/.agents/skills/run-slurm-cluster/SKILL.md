@@ -1,6 +1,6 @@
 ---
 name: run-slurm-cluster
-description: Set up site-specific Slurm access and memory, and run developer-owned validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
+description: Set up site-specific Slurm access, memory, and project evaluation launchers, and run developer-owned validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
 ---
 
 # Run Slurm Cluster
@@ -32,6 +32,13 @@ cluster access or create/update `my-slurm-cluster`. It covers the required user
 inputs, SSH configuration permissions, site discovery, persistent project
 memory, and an end-to-end GPU probe. For later runs, reuse that site's memory
 and check current availability within its recorded limits.
+
+Setup also updates the project's `evaluation/run.sh` to follow the selected
+official evaluation location. When evaluation uses this cluster, configure its
+staging, submission, waiting, result collection, and cancellation; recording
+site memory alone does not configure the launcher. Preserve an explicit choice
+to evaluate locally or elsewhere. Validate the launcher without running a
+reserved official evaluation during setup.
 
 ## Establish the Approved Site Scope
 
