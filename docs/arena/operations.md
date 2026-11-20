@@ -82,12 +82,6 @@ job dialog and choose one of the adapter's offered options. Resolving it returns
 the job to **RUNNING**. See [configuration fields](reference.md#configuration-fields)
 for permission policies.
 
-The judge uses `/mcp-judge`, where FastMCP middleware allows one successful
-lifecycle action per review. Failed calls can be corrected and retried; a second
-successful action is rejected. A review that ends without a successful action
-blocks its inbox event for recovery. The inbox opens and closes the middleware's
-review scope, while `/mcp` remains available to managers without this limit.
-
 If judging blocks, open the experiment drawer, inspect the reason, and resolve
 the underlying cause. Then choose **Rerun judge** to clear the durable block and
 requeue judging. Your manager can also coordinate explicit recovery through MCP.

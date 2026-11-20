@@ -6,8 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AbstractContextManager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -106,11 +104,6 @@ class _FakeJudgeInbox:
         self.items = {item.event_id: item for item in items}
         self.resumed_event_ids: list[str] = []
         self.cleared_experiment_ids: list[str] = []
-        self.review_scope: Callable[[str], AbstractContextManager[None]] | None = None
-
-    def set_review_scope(self, scope: Callable[[str], AbstractContextManager[None]]) -> None:
-        """Record the review boundary installed by the judge MCP server."""
-        self.review_scope = scope
 
     def get(self, event_id: str) -> JudgeInboxItem | None:
         """Return one judge item when present."""
