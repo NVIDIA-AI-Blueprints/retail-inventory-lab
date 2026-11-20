@@ -21,14 +21,18 @@ from fastmcp import FastMCP
 from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
+from ..errors import OperationError
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
 from .mcp import build_mcp_server
 from .models import (
     ExperimentActivity,
+    ExperimentDispatch,
+    ExperimentDispatchReceipt,
     ExperimentSummary,
     ServiceStatus,
     SubagentJobDetail,
@@ -165,6 +169,7 @@ class APIService(ApplicationService):
             title="Inventory Agent API",
             lifespan=mcp_app.lifespan,
         )
+        experiment_operations = ExperimentOperations(self._experiments, self._subagents, self._judge_inbox)
 
         @app.exception_handler(SubagentNotConnectedError)
         async def subagent_not_connected(_request: Request, exc: SubagentNotConnectedError) -> JSONResponse:
@@ -241,6 +246,27 @@ class APIService(ApplicationService):
                 report_markdown=self._experiments.read_artifact(experiment.report_md_path),
             )
 
+        @app.post("/api/experiments/{experiment_id}/dispatch", response_model=ExperimentDispatchReceipt)
+        async def dispatch_experiment(experiment_id: str, arguments: ExperimentDispatch) -> ExperimentDispatchReceipt:
+            """Dispatch a worker through the shared MCP operations and return its receipt."""
+            try:
+                receipt = await experiment_operations.dispatch_experiment(
+                    experiment_id,
+                    arguments.subagent,
+                    prompt=arguments.prompt,
+                    inputs=arguments.inputs,
+                    thread_id=arguments.thread_id,
+                )
+            except OperationError as exc:
+                if isinstance(exc.__cause__, ExperimentNotFoundError):
+                    status_code = status.HTTP_404_NOT_FOUND
+                elif isinstance(exc.__cause__, SubagentNotConnectedError):
+                    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+                else:
+                    status_code = status.HTTP_409_CONFLICT
+                raise HTTPException(status_code=status_code, detail=exc.details) from exc
+            return ExperimentDispatchReceipt.model_validate_json(receipt)
+
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)
         async def cancel_experiment(experiment_id: str) -> Experiment:
             """Stop active linked subagents and finalize an experiment as failed."""
@@ -255,7 +281,7 @@ class APIService(ApplicationService):
 
         @app.post("/api/experiments/{experiment_id}/restart", response_model=Experiment)
         async def restart_experiment(experiment_id: str) -> Experiment:
-            """Reset a terminal experiment to draft and clear its metrics."""
+            """Stop linked work and reset the experiment to a clean draft."""
             try:
                 experiment = await self._experiments.restart(experiment_id)
             except ExperimentNotFoundError:

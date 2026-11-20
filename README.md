@@ -108,8 +108,8 @@ needed. Arena runs the project's root `evaluation/run.sh` to execute the frozen
 candidate and record metrics and input provenance before finalization. Shared
 settings live as constants in that script, with the protocol in the same
 directory; experiments supply their named candidate inputs. Project
-initialization installs an Inventory Lab adapter by default; `--evaluator custom`
-starts a project for another tool. Runners can be customized for SSH or Slurm.
+initialization installs the Inventory Lab adapter. Edit `evaluation/` afterward
+to use another tool or customize execution for SSH or Slurm.
 Evaluation uses explicit code execution without an evaluator agent.
 Arena manages experiment state, worker execution,
 permissions, and artifacts. An automated judge reviews completed jobs and
@@ -138,6 +138,13 @@ including mean total cost, fill rate, service level, cost variability, and condi
 value at risk (CVaR). Use the **Leaderboard** to compare results and the
 **Lineage** and **Metrics** views to explore experiment history and performance.
 Open an experiment to inspect its plan, linked jobs, and reports.
+
+Drag a card to **Draft** to reset it, **Develop** to dispatch a developer with
+your prompt, **Evaluation** to run the shared evaluator with named inputs, or
+**Fail** to cancel it. With a card focused, press **Space** to pick it up, choose
+a destination with **Left/Right**, then press **Enter** or **Space** to drop it;
+**Escape** cancels. **Delete** remains in the drawer for idle experiments.
+**Success** is set after successful evaluation and review.
 
 Each experiment retains policy code, evaluation reports, reproduction scripts,
 and trained weights when applicable. Follow the [experiment guide](docs/arena/experiments.md)

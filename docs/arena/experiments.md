@@ -49,7 +49,7 @@ without editing the developer's report. Candidate changes
 return to development before another evaluation. Customize the runner to use
 SSH, file transfers, or Slurm; developer execution settings are not inherited.
 See the [runner contract](reference.md#evaluation-runner).
-Use `--evaluator custom` during initialization to start with another tool;
+To use another tool, edit the project's `evaluation/` files after initialization;
 [evaluation runners](evaluation-runners.md) shows a complete example.
 
 Both stages use `dispatch_experiment`: `subagent="developer"` requires a `prompt`
@@ -77,6 +77,27 @@ Open an experiment to read its plan, linked jobs, and report. Each linked job
 opens a detail dialog with its prompt, execution identifiers, timestamps,
 response, and judge outcome. A **WAITING** job may need your permission decision;
 see [permissions and recovery](operations.md#permissions-and-recovery).
+
+Move a card to a Board column to choose the corresponding action:
+
+| Destination | Action |
+| --- | --- |
+| **Draft** | Restart from any state: stop active jobs and clear the current evaluation request and metrics. Policy code, reports, run artifacts, and job history remain. |
+| **Develop** | Enter a developer prompt and dispatch development, including its own validation. |
+| **Evaluation** | Provide the runner's named input paths and dispatch the shared evaluator as code. For Inventory Lab, supply `policy_bundle` and optional `catalog`. |
+| **Fail** | Cancel active jobs and mark the experiment failed. |
+
+Drag with the pointer, or focus a card and press **Space** to pick it up.
+Use **Left/Right** to choose a destination, then **Enter** or **Space** to drop;
+**Escape** cancels. Collapsed columns also accept drops. Clicking a card or
+pressing **Enter** without picking it up opens its details.
+
+Dropping a card opens the corresponding action. Develop asks for a prompt;
+Evaluation lets you add named input paths. Canceling leaves the experiment
+unchanged. **Success** has no manual drop action: successful official
+evaluation and review determine completion. **Delete** remains a separate
+control in the experiment drawer for idle experiments and removes the record while retaining
+its project artifacts and job history.
 
 ## Review Results
 

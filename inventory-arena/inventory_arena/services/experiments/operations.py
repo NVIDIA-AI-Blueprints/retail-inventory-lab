@@ -174,7 +174,7 @@ class ExperimentOperations:
         return "success"
 
     async def restart_experiment(self, experiment_id: str) -> str:
-        """Reset a terminal experiment to draft and clear its metrics."""
+        """Stop linked work and reset an experiment to a clean draft."""
         try:
             await self._experiments.restart(experiment_id)
         except ExperimentNotFoundError as exc:

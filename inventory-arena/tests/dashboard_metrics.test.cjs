@@ -88,7 +88,7 @@ test("metrics redraw after data refresh and theme changes", () => {
   const source = fs.readFileSync(path.join(__dirname, "../inventory_arena/services/api/static/dashboard.js"), "utf8");
   // Exercise the page's actual refresh hooks without requiring chart libraries or a browser.
   const render = source.slice(source.indexOf("function renderCurrentView()"), source.indexOf("function renderMarkdown("));
-  const theme = source.slice(source.indexOf("function applyTheme("), source.indexOf("for (const container of [board"));
+  const theme = source.slice(source.indexOf("function applyTheme("), source.indexOf("boardControls = attachExperimentBoard("));
   for (const view of ["lineage", "evolution", "kanban", "leaderboard"]) {
     let redraws = 0;
     const context = {

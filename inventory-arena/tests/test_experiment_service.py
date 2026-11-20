@@ -311,12 +311,54 @@ def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> N
     asyncio.run(run_test())
 
 
-def test_restart_rejects_nonterminal_experiment(tmp_path: Path) -> None:
-    """Restarting is reserved for completed experiments."""
+@pytest.mark.parametrize("active_status", [ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE])
+def test_restart_stops_active_work_and_clears_current_evaluation(
+    tmp_path: Path,
+    active_status: ExperimentStatus,
+) -> None:
+    """Moving active work to draft stops its worker and preserves filesystem evidence."""
+
+    async def run_test() -> None:
+        """Exercise both active columns through the same restart lifecycle operation."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Restart active work", slug="restart-active-work")
+        active_job = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
+        assert experiment.report_md_path is not None
+        report = service.artifact_path(experiment.report_md_path)
+        report.write_text("# Existing report\n", encoding="utf-8")
+        receipt_path = None
+        receipt_bytes = None
+        if active_status is ExperimentStatus.EVALUATE:
+            active_job.status = SubagentJobStatus.DONE
+            bundle, _ = _evaluation_inputs(tmp_path)
+            active_job = await service.dispatch(experiment.id, "evaluator", inputs={"candidate": bundle})
+            _write_evaluation_receipt(service, experiment.id)
+            current = service.get(experiment.id)
+            assert current.evaluation is not None
+            receipt_path = service.artifact_path(current.evaluation.result_path)
+            receipt_bytes = receipt_path.read_bytes()
+
+        restarted = await service.restart(experiment.id)
+
+        assert restarted.status is ExperimentStatus.DRAFT
+        assert restarted.metrics == {}
+        assert restarted.evaluation is None
+        assert active_job.status is SubagentJobStatus.CANCELLED
+        assert subagents.stopped_threads == [(active_job.subagent, active_job.thread_id)]
+        assert report.read_text(encoding="utf-8") == "# Existing report\n"
+        if receipt_path is not None:
+            assert receipt_path.read_bytes() == receipt_bytes
+
+    asyncio.run(run_test())
+
+
+def test_restart_rejects_already_draft_experiment(tmp_path: Path) -> None:
+    """A draft has no earlier lifecycle state to restart."""
     service = _service(tmp_path, subagents=_FakeSubagents())
     experiment = service.create(name="Policy search", slug="policy-search")
 
-    with pytest.raises(ExperimentActionRejectedError, match="Only a SUCCESS or FAIL"):
+    with pytest.raises(ExperimentActionRejectedError, match="already a draft"):
         asyncio.run(service.restart(experiment.id))
 
 

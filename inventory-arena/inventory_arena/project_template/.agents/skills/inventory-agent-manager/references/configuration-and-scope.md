@@ -76,10 +76,9 @@ directory. It manages the local process group; the runner owns remote cancellati
 Remote cancellation must fit within that grace period. Interrupted remote work
 is not reconnected or replayed automatically.
 
-`project init` defaults to `--evaluator inventory-lab`, which installs the Lab
-adapter and dependencies. `--evaluator custom` installs neutral project guidance
-and an evaluator stub, without Inventory Lab or cuOpt dependencies. Implement
-the stub using the generic contract and configure the project's metric catalog.
+`project init` always installs the Inventory Lab adapter and dependencies.
+To use another tool, edit the installed `evaluation/` scripts and configure the
+project's metric catalog afterward. Preserve the generic request/result contract.
 
 Existing scripts and evaluator settings, including files from the older layout,
 are preserved during project update. Migrate custom commands and any

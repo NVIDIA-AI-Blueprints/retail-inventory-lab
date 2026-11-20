@@ -108,10 +108,9 @@ shared directory. Run project Python commands with `uv run`.
 Existing files and conflicting configuration values are preserved during init.
 For details, see [project initialization](reference.md#project-initialization).
 
-To use another evaluation tool, initialize with
-`inventory-arena project init --evaluator custom codex ~/my-project`.
-This installs neutral guidance and an evaluator stub without Inventory Lab or
-cuOpt dependencies. Implement the stub and configure your metric catalog;
+Initialization always installs the Inventory Lab evaluation scripts. To use
+another tool, edit the project's `evaluation/` files and configure the matching
+metric catalog afterward;
 [evaluation runners](evaluation-runners.md) includes a complete example.
 
 The repository example checkout includes its guidance, MCP setup, and `.arena/`

@@ -11,7 +11,7 @@ const staticDirectory = path.join(__dirname, "../inventory_arena/services/api/st
 const confirmationSource = fs.readFileSync(path.join(staticDirectory, "confirmation.js"), "utf8");
 const dashboardSource = fs.readFileSync(path.join(staticDirectory, "dashboard.js"), "utf8");
 const actionSource = dashboardSource.slice(
-  dashboardSource.indexOf("async function stopExperiment("),
+  dashboardSource.indexOf("async function deleteExperiment("),
   dashboardSource.indexOf("async function resolvePermission("),
 );
 
@@ -87,40 +87,34 @@ test("repeated requests cannot overwrite or reuse a pending decision", async () 
   assert.equal(await next, false);
 });
 
-for (const [handler, datasetKey, suffix, method] of [
-  ["stopExperiment", "stopExperimentId", "/cancel", "POST"],
-  ["restartExperiment", "restartExperimentId", "/restart", "POST"],
-  ["deleteExperiment", "deleteExperimentId", "", "DELETE"],
-]) {
-  test(`${handler} waits for confirmation and never mutates on Cancel or Escape`, async () => {
-    const { context, dialog, requests, click } = harness();
-    const button = {
-      dataset: { [datasetKey]: "experiment/a b" },
-      closest: () => null,
-      setAttribute() {},
-      removeAttribute() {},
-    };
-    const cancelled = context[handler](button);
-    assert.equal(requests.length, 0);
-    click("[data-cancel-action]");
-    await cancelled;
-    assert.equal(requests.length, 0);
+test("deleteExperiment waits for confirmation and never mutates on Cancel or Escape", async () => {
+  const { context, dialog, requests, click } = harness();
+  const button = {
+    dataset: { deleteExperimentId: "experiment/a b" },
+    closest: () => null,
+    setAttribute() {},
+    removeAttribute() {},
+  };
+  const cancelled = context.deleteExperiment(button);
+  assert.equal(requests.length, 0);
+  click("[data-cancel-action]");
+  await cancelled;
+  assert.equal(requests.length, 0);
 
-    const escaped = context[handler](button);
-    dialog.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
-    await escaped;
-    assert.equal(requests.length, 0);
+  const escaped = context.deleteExperiment(button);
+  dialog.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" }));
+  await escaped;
+  assert.equal(requests.length, 0);
 
-    const accepted = context[handler](button);
-    const repeated = context[handler](button);
-    await repeated;
-    assert.equal(requests.length, 0);
-    click("[data-confirm-action]");
-    click("[data-confirm-action]");
-    await accepted;
-    assert.deepEqual(requests, [{ url: `/proxy/8081/api/experiments/experiment%2Fa%20b${suffix}`, method }]);
-  });
-}
+  const accepted = context.deleteExperiment(button);
+  const repeated = context.deleteExperiment(button);
+  await repeated;
+  assert.equal(requests.length, 0);
+  click("[data-confirm-action]");
+  click("[data-confirm-action]");
+  await accepted;
+  assert.deepEqual(requests, [{ url: "/proxy/8081/api/experiments/experiment%2Fa%20b", method: "DELETE" }]);
+});
 
 test("Dashboard scripts do not use browser popup dialogs", () => {
   for (const filename of fs.readdirSync(staticDirectory).filter((name) => name.endsWith(".js"))) {

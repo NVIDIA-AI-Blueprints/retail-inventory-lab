@@ -58,8 +58,6 @@ inventory_arena = [
     "project_template/.arena/.gitkeep",
     "project_template/*/.gitkeep",
     "project_template/evaluation/*",
-    "project_template_custom/AGENTS.md",
-    "project_template_custom/evaluation/*",
     "services/api/static/*",
 ]
 
