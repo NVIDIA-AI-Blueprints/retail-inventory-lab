@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from fastmcp import Client, FastMCP
 from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
+from inventory_arena.services.api.mcp import build_judge_mcp_server
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
@@ -39,7 +41,7 @@ class _FakeJudgeGraph:
         self.outcomes = list(outcomes or ("finish",))
         self.inputs: list[object] = []
         self.thread_ids: list[str] = []
-        self.inbox: JudgeInboxService | None = None
+        self.server: FastMCP | None = None
 
     async def ainvoke(self, inputs: object, config: dict[str, object]) -> dict[str, object]:
         """Apply the configured tool outcome for one invocation."""
@@ -50,11 +52,11 @@ class _FakeJudgeGraph:
         if outcome == "error":
             raise RuntimeError("model unavailable")
         if outcome != "no_action":
-            assert self.inbox is not None
+            assert self.server is not None
             experiment_id = configurable["thread_id"].split(":")[1]
-            with self.inbox.apply_judge_action(experiment_id):
-                if outcome == "block":
-                    self.inbox.block_experiment(experiment_id, "Restore the unavailable dependency.")
+            async with Client(self.server) as client:
+                tool = "block_experiment" if outcome == "block" else "finish_experiment"
+                await client.call_tool(tool, {"experiment_id": experiment_id})
         return {"messages": [AIMessage(content=f"{outcome} response")]}
 
 
@@ -81,7 +83,18 @@ def _service(tmp_path: Path, graph: _FakeJudgeGraph, event_bus: EventBus | None 
         max_concurrent=2,
         registry_path=tmp_path / "inbox",
     )
-    graph.inbox = service
+    server = FastMCP("Fake lifecycle operations")
+
+    @server.tool
+    async def finish_experiment(experiment_id: str) -> str:
+        return "success"
+
+    @server.tool
+    async def block_experiment(experiment_id: str) -> str:
+        service.block_experiment(experiment_id, "Restore the unavailable dependency.")
+        return "success"
+
+    graph.server = build_judge_mcp_server(server, service)
     return service
 
 
@@ -97,6 +110,7 @@ def test_judge_readiness_requires_graph_and_completed_startup(tmp_path: Path) ->
     async def run() -> None:
         assert not service.is_ready
         service.set_graph(_FakeJudgeGraph())  # type: ignore[arg-type]
+        build_judge_mcp_server(FastMCP(), service)
         assert not service.is_ready
         await service.start()
         assert service.is_ready
@@ -173,6 +187,7 @@ def test_judge_consumes_completion_after_lifecycle_tool_call(tmp_path: Path) -> 
         await service.close()
 
     asyncio.run(scenario())
+
 
 def test_judge_processes_completion_events_in_fifo_order(tmp_path: Path) -> None:
     """One experiment's completion events remain serialized."""
@@ -292,11 +307,12 @@ def test_judge_without_lifecycle_action_blocks_until_resumed(tmp_path: Path) -> 
             assert blocked.consumed_at is None
             assert [item.event_id for item in service.list_pending()] == ["run-1", "run-2"]
             assert graph.thread_ids == ["judge:experiment-1:run-1:0"]
-            with (
-                pytest.raises(ValueError, match="not under review"),
-                service.apply_judge_action("experiment-1"),
-            ):
-                pytest.fail("A completed review must release its action allowance.")
+            assert graph.server is not None
+            async with Client(graph.server) as client:
+                inactive = await client.call_tool(
+                    "finish_experiment", {"experiment_id": "experiment-1"}, raise_on_error=False
+                )
+            assert inactive.is_error and "not under review" in inactive.content[0].text
 
             service.resume("run-1")
             await _wait_for_inbox(service)
@@ -332,3 +348,33 @@ def test_cancelled_job_does_not_trigger_judge(tmp_path: Path) -> None:
             await service.close()
 
     asyncio.run(run())
+
+
+def test_judge_requires_review_scope_before_processing(tmp_path: Path) -> None:
+    """An inbox without the MCP review boundary cannot silently bypass limits."""
+    service = JudgeInboxService.from_config(
+        graph=_FakeJudgeGraph(),  # type: ignore[arg-type]
+        experiments=_FakeExperiments(),  # type: ignore[arg-type]
+        event_bus=EventBus(),
+        max_concurrent=1,
+        registry_path=tmp_path / "inbox",
+    )
+    with pytest.raises(RuntimeError, match="review scope is not configured"):
+        asyncio.run(service.reconcile())
+
+
+def test_judge_review_scope_cannot_be_replaced(tmp_path: Path) -> None:
+    """A second MCP server cannot replace the boundary used by active reviews."""
+    service = _service(tmp_path, _FakeJudgeGraph())
+    with pytest.raises(RuntimeError, match="review scope is already configured"):
+        build_judge_mcp_server(FastMCP(), service)
+
+    async def scenario() -> None:
+        await service.start()
+        try:
+            with pytest.raises(RuntimeError, match="after the inbox starts"):
+                build_judge_mcp_server(FastMCP(), service)
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())

@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from functools import wraps
-from typing import Annotated, ParamSpec, TypeVar
+from typing import Annotated, Literal, ParamSpec, TypeVar
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
@@ -78,10 +79,23 @@ def _tool_errors(function: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitabl
 
 
 class _JudgeActions(Middleware):
-    """Enforce the lifecycle-action allowance owned by the judge inbox."""
+    """Own and enforce one successful lifecycle action per judge review."""
 
-    def __init__(self, inbox: JudgeInboxService) -> None:
-        self._inbox = inbox
+    def __init__(self) -> None:
+        self._actions: dict[str, Literal["pending", "applying", "applied"]] = {}
+
+    @contextmanager
+    def review(self, experiment_id: str) -> Iterator[None]:
+        """Open an allowance, require a successful action, and always release it."""
+        if experiment_id in self._actions:
+            raise RuntimeError("Experiment is already under review.")
+        self._actions[experiment_id] = "pending"
+        try:
+            yield
+            if self._actions[experiment_id] != "applied":
+                raise RuntimeError("Judge review ended without a successful lifecycle tool call.")
+        finally:
+            del self._actions[experiment_id]
 
     @override
     async def on_call_tool(
@@ -93,11 +107,23 @@ class _JudgeActions(Middleware):
         if context.message.name not in JUDGE_LIFECYCLE_TOOL_NAMES:
             return await call_next(context)
         experiment_id = (context.message.arguments or {}).get("experiment_id", "")
+        action_state = self._actions.get(experiment_id)
+        if action_state is None:
+            raise ToolError("Experiment is not under review.")
+        if action_state == "applying":
+            raise ToolError("A lifecycle action is already in progress.")
+        if action_state == "applied":
+            raise ToolError("This review already applied a lifecycle action.")
+
+        self._actions[experiment_id] = "applying"
         try:
-            with self._inbox.apply_judge_action(experiment_id):
-                return await call_next(context)
-        except ValueError as error:
-            raise ToolError(str(error)) from error
+            result = await call_next(context)
+        except BaseException:
+            self._actions[experiment_id] = "pending"
+            raise
+        else:
+            self._actions[experiment_id] = "applied"
+            return result
 
 
 def build_mcp_server(
@@ -295,7 +321,9 @@ def build_mcp_server(
 
 def build_judge_mcp_server(server: FastMCP, judge_inbox: JudgeInboxService) -> FastMCP:
     """Expose judge lifecycle tools with a shared server-side action limit."""
-    judge = FastMCP("Inventory Agent Judge Tools", middleware=[_JudgeActions(judge_inbox)])
+    actions = _JudgeActions()
+    judge_inbox.set_review_scope(actions.review)
+    judge = FastMCP("Inventory Agent Judge Tools", middleware=[actions])
     judge.mount(server)
     judge.enable(names={*JUDGE_LIFECYCLE_TOOL_NAMES, "list_experiment_metrics"}, only=True)
     return judge

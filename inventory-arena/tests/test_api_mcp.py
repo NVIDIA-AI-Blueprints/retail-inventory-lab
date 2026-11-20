@@ -516,3 +516,37 @@ def test_judge_mcp_prevents_overlapping_actions_without_serializing_experiments(
         assert experiments.cancel.await_count == 2
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("model unavailable"), asyncio.CancelledError()])
+def test_judge_mcp_releases_allowance_after_review_failure(tmp_path: Path, failure: BaseException) -> None:
+    """Failed and cancelled reviews release their scope so the experiment can be retried."""
+    experiments, subagents, _ = _services()
+    experiments.cancel = AsyncMock()
+    attempts = 0
+
+    async def review(inputs: object, config: object) -> dict[str, object]:
+        nonlocal attempts
+        del inputs, config
+        attempts += 1
+        if attempts == 1:
+            raise failure
+        async with Client(judge) as client:
+            await client.call_tool("cancel_experiment", {"experiment_id": "experiment-1"})
+        return {"messages": [AIMessage(content="Cancelled.")]}
+
+    inbox = _judge_inbox(tmp_path, experiments, review)
+    judge = build_judge_mcp_server(build_mcp_server(experiments, subagents, inbox), inbox)
+
+    async def scenario() -> None:
+        with pytest.raises(type(failure)):
+            await inbox._run_judge(_judge_item())
+        async with Client(judge) as client:
+            inactive = await client.call_tool(
+                "cancel_experiment", {"experiment_id": "experiment-1"}, raise_on_error=False
+            )
+            assert inactive.is_error and "not under review" in inactive.content[0].text
+        assert await inbox._run_judge(_judge_item()) == "Cancelled."
+        experiments.cancel.assert_awaited_once_with("experiment-1")
+
+    asyncio.run(scenario())

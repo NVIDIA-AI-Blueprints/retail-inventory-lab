@@ -8,11 +8,11 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import ClassVar, Literal, cast
+from typing import ClassVar, cast
 
 from langchain_core.messages import AIMessage
 from langsmith import tracing_context
@@ -53,7 +53,7 @@ class JudgeInboxService(ApplicationService):
         self._judge_slots: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._experiment_tasks: dict[str, asyncio.Task[None]] = {}
         self._stopping: bool = False
-        self._judge_actions: dict[str, Literal["pending", "applying", "applied"]] = {}
+        self._review_scope: Callable[[str], AbstractContextManager[None]] | None = None
 
     @classmethod
     @override
@@ -90,13 +90,15 @@ class JudgeInboxService(ApplicationService):
     @property
     def is_ready(self) -> bool:
         """Return whether the judge is configured and inbox startup completed."""
-        return self._started and self._graph is not None and not self._stopping
+        return self._started and self._graph is not None and self._review_scope is not None and not self._stopping
 
     @override
     async def reconcile(self) -> None:
         """Resume every experiment with unconsumed completion events."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
+        if self._review_scope is None:
+            raise RuntimeError("Judge review scope is not configured.")
         for experiment_id in {item.experiment_id for item in self.list_pending()}:
             self._schedule_experiment(experiment_id)
 
@@ -148,25 +150,13 @@ class JudgeInboxService(ApplicationService):
         """Return whether the experiment has an active inbox consumer."""
         return experiment_id in self._experiment_tasks
 
-    @contextmanager
-    def apply_judge_action(self, experiment_id: str) -> Iterator[None]:
-        """Reserve one lifecycle action for an active review and record its success."""
-        action_state = self._judge_actions.get(experiment_id)
-        if action_state is None:
-            raise ValueError("Experiment is not under review.")
-        if action_state == "applying":
-            raise ValueError("A lifecycle action is already in progress.")
-        if action_state == "applied":
-            raise ValueError("This review already applied a lifecycle action.")
-
-        self._judge_actions[experiment_id] = "applying"
-        try:
-            yield
-        except BaseException:
-            self._judge_actions[experiment_id] = "pending"
-            raise
-        else:
-            self._judge_actions[experiment_id] = "applied"
+    def set_review_scope(self, scope: Callable[[str], AbstractContextManager[None]]) -> None:
+        """Attach the MCP review boundary before inbox processing starts."""
+        if self._started:
+            raise RuntimeError("Judge review scope cannot be changed after the inbox starts.")
+        if self._review_scope is not None:
+            raise RuntimeError("Judge review scope is already configured.")
+        self._review_scope = scope
 
     def list_blocked(self, experiment_id: str | None = None) -> list[JudgeInboxItem]:
         """Return blocked inbox items in FIFO order."""
@@ -266,6 +256,8 @@ class JudgeInboxService(ApplicationService):
         """Let the isolated judge apply one lifecycle action through its tools."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
+        if self._review_scope is None:
+            raise RuntimeError("Judge review scope is not configured.")
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
@@ -293,28 +285,25 @@ class JudgeInboxService(ApplicationService):
             "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
         )
-        with tracing_context(
-            parent=False,
-            tags=["judge"],
-            metadata={
-                "thread_id": thread_id,
-                "experiment_id": item.experiment_id,
-                "completion_run_id": item.event_id,
-            },
+        with (
+            tracing_context(
+                parent=False,
+                tags=["judge"],
+                metadata={
+                    "thread_id": thread_id,
+                    "experiment_id": item.experiment_id,
+                    "completion_run_id": item.event_id,
+                },
+            ),
+            self._review_scope(item.experiment_id),
         ):
-            self._judge_actions[item.experiment_id] = "pending"
-            try:
-                result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
-                    {"messages": [{"role": "user", "content": prompt}]},
-                    config={
-                        "configurable": {"thread_id": thread_id},
-                        "run_name": "judge_agent",
-                    },
-                )
-                if self._judge_actions[item.experiment_id] != "applied":
-                    raise RuntimeError("Judge review ended without a successful lifecycle tool call.")
-            finally:
-                del self._judge_actions[item.experiment_id]
+            result = await self._graph.ainvoke(  # pyright: ignore[reportUnknownMemberType]
+                {"messages": [{"role": "user", "content": prompt}]},
+                config={
+                    "configurable": {"thread_id": thread_id},
+                    "run_name": "judge_agent",
+                },
+            )
         messages = cast(Sequence[object], result["messages"])
         last_message = next((message for message in reversed(messages) if isinstance(message, AIMessage)), None)
         return str(last_message.text) if last_message is not None else None
