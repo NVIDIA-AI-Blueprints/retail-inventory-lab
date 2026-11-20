@@ -96,10 +96,6 @@ subagents:
 - `subagents` (required): `developer` is required and supports `codex`,
   `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
   `developer_description` is optional.
-- Arena uses the ACP Python SDK 1.x with the stable ACP v1 protocol over
-  subprocess stdio. Client-hosted MCP proxy operations are unsupported and
-  receive a method-not-found error; experimental ACP v2 and web transports are
-  not enabled.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
