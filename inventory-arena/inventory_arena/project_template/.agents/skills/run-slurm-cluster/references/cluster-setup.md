@@ -2,9 +2,9 @@
 
 Use this workflow when asked to set up a user's Slurm cluster and remember how
 to work there. The result is a project-local `my-slurm-cluster` skill containing
-the user's execution rules and verified site facts. Keep reusable execution
-procedures in `run-slurm-cluster`; do not put a user's site settings in the
-bundled skill.
+the user's execution rules and verified site facts, plus an updated project
+evaluation launcher when present. Keep reusable execution procedures in
+`run-slurm-cluster`; do not put a user's site settings in the bundled skill.
 
 ## Required User Inputs
 
@@ -13,7 +13,7 @@ Reuse answers already provided and ask for the missing information together:
 | Area | Information the user supplies |
 | --- | --- |
 | Access | The login/submit node's SSH host alias or configured hostname, plus the data-transfer node's alias if transfers use a different endpoint. |
-| Compute rules | When to use the cluster versus the local machine; maximum resources and concurrent/queued jobs; finite wall-time or cost budgets; site restrictions; the job partition, QoS, and any required Slurm account, project, reservation, or accounting tags. |
+| Compute rules | When to use the cluster versus the local machine, including the chosen location for official evaluation; maximum resources and concurrent/queued jobs; finite wall-time or cost budgets; site restrictions; the job partition, QoS, and any required Slurm account, project, reservation, or accounting tags. |
 | Storage | An absolute cluster working directory, whether it is accessible on the local machine, and its local path if that differs from the cluster path. |
 
 The user may ask you to discover eligible partitions or other technical settings
@@ -102,6 +102,8 @@ Organize the body around the supplied and discovered facts:
   directories, and whether to use shared storage or the transfer endpoint.
 - **Runtime:** verified resource flags, modules, container route/image/mounts,
   working-directory requirements, and site-specific status/log commands.
+- **Evaluation launcher:** its project-relative path, chosen execution location,
+  input/output path mappings, resource budget, and launcher verification results.
 - **Verification:** date, exact probe command and resource request, job ID,
   output paths, terminal state/exit code, and observed GPU result. Mark this
   section pending until the end-to-end test succeeds.
@@ -112,6 +114,59 @@ configuration, or broad scheduler dumps. Refer to `run-slurm-cluster` for job
 execution rather than copying its procedures. Future sessions should reuse the
 recorded authorization, check availability, and update changed facts without
 silently expanding permissions.
+
+## Configure the Project Evaluation Launcher
+
+When the project has `evaluation/run.sh`, include it in setup. If official
+evaluation will use this Slurm site, edit that launcher to apply the verified
+connection, storage, scheduler, and runtime settings. Preserve an explicit
+choice to keep official evaluation local or on another site, and record that
+choice in site memory. Do not leave evaluation running locally merely because
+the developer's cluster connection is already configured.
+
+Inspect the existing launcher and its adapter before editing. Preserve unrelated
+customizations and the shared scenario, horizon, protocol, reserved seeds,
+batching, and policy seed unless the user requested changes to them. Keep
+site-specific launcher helpers in `evaluation/` so Arena hashes their code;
+write generated job scripts, logs, and staging state outside hashed input trees.
+
+The launcher must preserve Arena's execution contract:
+
+- Arena starts it from the project root with two final positional arguments:
+  an absolute local request JSON path and an absolute local output-directory
+  path. Map these to the staged remote paths and run the adapter from the remote
+  project root. Preserve the request's IDs, hashes, and project-relative input
+  and result paths; do not pass local absolute paths to a different filesystem.
+- Use shared storage only after verifying its mapping on compute nodes.
+  Otherwise stage the unchanged request, complete `evaluation/` directory,
+  every named input, and required runtime/dependency files with their relative
+  paths intact. Explicitly stage bundles under `runs/`: the general sync helper
+  excludes run outputs. Verify the actual staged input hashes through the
+  contract helper before and after evaluation.
+- Run the tool-specific adapter inside the allocation with the launcher's
+  fixed settings. Do not recursively invoke the SSH/Slurm launcher remotely.
+  Leave the attempt's output directory absent until the adapter creates it;
+  use the parent of the request's relative `result_path` under the staged
+  project root as the remote output directory.
+- Submit once and capture the Slurm job ID before waiting. Do not capture it
+  through command substitution around `sbatch --wait`, which delays assignment
+  until completion. Wait for that job's terminal state and successful exit;
+  submission acceptance or an empty queue alone does not establish success.
+- Retrieve the complete result tree, including `evaluation.json` and every
+  referenced artifact, into the exact local output path supplied by Arena.
+  Return zero only after successful execution and collection; preserve failures
+  as nonzero exits. Keep the real receipt and its output-relative artifact paths.
+- Keep the local launcher alive with `TERM`/`INT` cleanup that cancels only its
+  own recorded Slurm job and stops its local children. Arena owns the local
+  process group and allows two seconds before forced termination; use bounded
+  remote cleanup rather than relying on SSH exit to cancel scheduled work.
+
+Check shell syntax and exercise the launcher with mocked SSH, transfers, and
+scheduler commands before claiming it is configured. Cover positional argument
+mapping, successful collection, failed jobs, and cancellation. The allocation
+probe below can verify the same transport with a harmless marker; do not run a
+policy or reserved official protocol just to test setup. Record what was
+verified and any remaining launcher limits in the site skill and setup report.
 
 ## Finish With an End-to-End GPU Test
 
