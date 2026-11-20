@@ -115,9 +115,10 @@ experiment solely to re-evaluate it.
 
 - Use `pause_experiment` only when the user asks. It stops active workers and
   returns the experiment to DRAFT.
-- Use `restart_experiment` only when the user asks to reopen a SUCCESS or FAIL
-  experiment. It returns the experiment to DRAFT, clears its metrics, restores its
-  plan path, and preserves its implementation, run, and report artifacts.
+- Use `restart_experiment` only when the user asks to return a non-DRAFT
+  experiment to DRAFT. It stops active workers, clears its metrics and current
+  evaluation, restores its plan path, and preserves implementation, run, and
+  report artifacts.
 - Use `delete_experiment` only when the user asks to remove an idle experiment
   from Arena. It removes only the experiment record; project artifacts and job
   history remain available.

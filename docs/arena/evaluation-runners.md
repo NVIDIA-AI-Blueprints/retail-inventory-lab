@@ -70,16 +70,16 @@ The native receipt remains available under `native/` for detailed provenance.
 
 ## Another Tool: CSV Prediction Accuracy
 
-Initialize a project without Inventory Lab or cuOpt dependencies:
+Initialize a project with the standard Inventory Lab scripts:
 
 ```bash
-inventory-arena project init --evaluator custom codex /path/to/project
+inventory-arena project init codex /path/to/project
 ```
 
-This installs neutral guidance, the same contract helper, and an evaluator stub.
-The following example replaces that stub with a small CSV evaluator using only
-Python's standard library. A real project can call a benchmark executable or
-another library at the same point.
+Then edit `evaluation/` to use your tool. The following example adds a small CSV
+evaluator and changes `run.sh` to call it, keeping the installed contract helper.
+The CSV evaluator uses only Python's standard library. A real project can call a
+benchmark executable or another library at the same point.
 
 Create `data/predictions.csv`:
 

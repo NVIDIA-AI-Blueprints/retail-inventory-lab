@@ -48,6 +48,24 @@ class _FakeSubagentService:
         self.permission_resolution: tuple[str, str, str] | None = None
         self.stopped_threads: list[tuple[str, str]] = []
 
+    async def dispatch(
+        self,
+        subagent_name: str,
+        prompt: str,
+        *,
+        thread_id: str | None = None,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Persist a dispatched job without launching any external work."""
+        job = SubagentJob(
+            subagent=subagent_name,
+            prompt=prompt,
+            thread_id=thread_id or f"{subagent_name}-thread",
+            launch_metadata=launch_metadata or {},
+        )
+        self.jobs[job.run_id] = job
+        return job
+
     def list_jobs(self, **filters: object) -> list[SubagentJob]:
         """Return jobs matching launch metadata."""
         jobs = list(self.jobs.values())
@@ -106,6 +124,7 @@ class _FakeJudgeInbox:
         self.items = {item.event_id: item for item in items}
         self.resumed_event_ids: list[str] = []
         self.cleared_experiment_ids: list[str] = []
+        self.cleared_thread_ids: list[str] = []
 
     def get(self, event_id: str) -> JudgeInboxItem | None:
         """Return one judge item when present."""
@@ -144,6 +163,18 @@ class _FakeJudgeInbox:
         for item in blocked:
             item.block = None
         self.cleared_experiment_ids.append(experiment_id)
+        return len(blocked)
+
+    def clear_blocked_for_thread(self, thread_id: str) -> int:
+        """Consume blocks attached to a developer thread after successful redispatch."""
+        blocked = [
+            item
+            for item in self.items.values()
+            if item.block is not None and item.payload.get("thread_id") == thread_id
+        ]
+        for item in blocked:
+            item.block = None
+        self.cleared_thread_ids.append(thread_id)
         return len(blocked)
 
 
@@ -360,12 +391,15 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "judge-blocked-toast__open" in dashboard_script.text
         assert "showExperimentDetail(experimentId)" in dashboard_script.text
         assert "renderBlockedJudgeItems" in dashboard_script.text
-        assert "data-stop-experiment-id" in dashboard_script.text
-        assert "Stop experiment" in dashboard_script.text
-        assert "api/experiments/${encodeURIComponent(experimentId)}/cancel" in dashboard_script.text
-        assert "data-restart-experiment-id" in dashboard_script.text
-        assert "Restart experiment" in dashboard_script.text
-        assert "api/experiments/${encodeURIComponent(experimentId)}/restart" in dashboard_script.text
+        assert "data-stop-experiment-id" not in dashboard_script.text
+        assert "data-restart-experiment-id" not in dashboard_script.text
+        assert 'from "./board.js"' in dashboard_script.text
+        assert 'from "./dispatch.js"' in dashboard_script.text
+        assert "async function moveExperiment" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/dispatch" in dashboard_script.text
+        assert "api/experiments/${encodeURIComponent(experimentId)}/${action}" in dashboard_script.text
+        assert 'id="board-help"' in dashboard.text
+        assert 'id="experiment-dispatch"' in dashboard.text
         assert "data-delete-experiment-id" in dashboard_script.text
         assert "Delete experiment" in dashboard_script.text
         assert 'method: "DELETE"' in dashboard_script.text
@@ -546,6 +580,119 @@ def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkey
     assert activity["experiment"]["is_awaiting_approval"] is True
 
 
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_api_dispatches_workers_through_shared_experiment_operations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    subagent: str,
+) -> None:
+    """Dashboard dispatch uses the same durable jobs, receipts, and recovery as MCP."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    judge_inbox = service._judge_inbox
+    judge_item = next(iter(judge_inbox.items.values()))  # type: ignore[attr-defined]
+    judge_item.block = JudgeBlock(kind="judge_error", message="Retry the worker.")
+    judge_item.payload["thread_id"] = "developer-thread"
+    if subagent == "developer":
+        arguments = {"subagent": "developer", "prompt": "Continue the approved plan.", "thread_id": "developer-thread"}
+    else:
+        (tmp_path / "candidate.bin").write_bytes(b"Frozen candidate")
+        arguments = {"subagent": "evaluator", "inputs": {"candidate": "candidate.bin"}}
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/dispatch", json=arguments)
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert set(payload) == {"experiment", "job", "message"}
+    assert payload["job"]["subagent"] == subagent
+    assert payload["job"]["launch_metadata"]["experiment_id"] == experiment.id
+    assert payload["experiment"]["status"] == ("DEVELOP" if subagent == "developer" else "EVALUATE")
+    assert payload["experiment"]["metrics"] == {}
+    assert "asynchronously" in payload["message"]
+    assert judge_item.block is None
+    if subagent == "developer":
+        assert payload["job"]["thread_id"] == "developer-thread"
+        assert "Continue the approved plan." in payload["job"]["prompt"]
+        assert judge_inbox.cleared_thread_ids == ["developer-thread"]  # type: ignore[attr-defined]
+        assert not judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+    else:
+        assert payload["experiment"]["evaluation"]["inputs"] == {"candidate": "candidate.bin"}
+        assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
+        assert not judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_status"),
+    [
+        ({}, 422),
+        ({"subagent": "success"}, 422),
+        ({"subagent": "developer", "prompt": "Implement.", "status": "SUCCESS"}, 422),
+        ({"subagent": "developer"}, 409),
+        ({"subagent": "developer", "prompt": "   "}, 409),
+        ({"subagent": "developer", "prompt": "Implement.", "inputs": {}}, 409),
+        ({"subagent": "evaluator", "prompt": "Evaluate."}, 409),
+        ({"subagent": "evaluator", "thread_id": "developer-thread"}, 409),
+    ],
+)
+def test_api_dispatch_rejects_invalid_arguments_without_mutation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: dict[str, object],
+    expected_status: int,
+) -> None:
+    """Invalid drops cannot dispatch a job, clear a block, or change experiment evidence."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    original_jobs = service._subagents.list_jobs()
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/dispatch", json=arguments)
+
+    assert response.status_code == expected_status
+    if expected_status == 409:
+        assert response.json()["detail"]["scheduled"] is False
+        assert response.json()["detail"]["error"]
+    assert service._experiments.get(experiment.id) == experiment
+    assert service._subagents.list_jobs() == original_jobs
+    assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+    assert not service._judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
+
+
+def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared operation errors preserve useful HTTP status and backend failure details."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    subagents = service._subagents
+    subagents.dispatch = AsyncMock(  # type: ignore[method-assign]
+        side_effect=SubagentNotConnectedError("Developer backend could not initialize.")
+    )
+
+    with TestClient(service.app) as client:
+        missing = client.post(
+            "/api/experiments/missing/dispatch",
+            json={"subagent": "developer", "prompt": "Implement."},
+        )
+        unavailable = client.post(
+            f"/api/experiments/{experiment.id}/dispatch",
+            json={"subagent": "developer", "prompt": "Implement."},
+        )
+
+    assert missing.status_code == 404
+    assert missing.json()["detail"]["found"] is False
+    assert unavailable.status_code == 503
+    details = unavailable.json()["detail"]
+    assert details["scheduled"] is False
+    assert details["stage"] == "development"
+    assert details["error"] == "Developer backend could not initialize."
+    assert "inventory-arena logs" in details["suggested_action"]
+    assert service._experiments.get(experiment.id) == experiment
+    assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+
+
 def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch) -> None:
     """The Dashboard API stops linked work and moves an experiment to failed."""
     service, _ = _api_service(tmp_path, monkeypatch)
@@ -631,8 +778,48 @@ def test_api_restarts_terminal_experiment(tmp_path: Path, monkeypatch) -> None:
     assert response.status_code == 200
     assert response.json()["status"] == "DRAFT"
     assert response.json()["metrics"] == {}
+    assert response.json()["evaluation"] is None
     assert activity["experiment"]["status"] == "DRAFT"
     assert missing.status_code == 404
+
+
+@pytest.mark.parametrize("active_status", [ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE])
+def test_api_restart_stops_active_workers_and_returns_clean_draft(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    active_status: ExperimentStatus,
+) -> None:
+    """Dragging active work into draft stops its worker and clears current results."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    assert experiment.evaluation is not None
+    previous_receipt = service._experiments.artifact_path(experiment.evaluation.result_path)
+    receipt_bytes = previous_receipt.read_bytes()
+    # Seed the fixture before TestClient starts its event loop.
+    experiment.status = active_status
+    service._experiments._registry.save(experiment)
+    role = "developer" if active_status is ExperimentStatus.DEVELOP else "evaluator"
+    active_job = SubagentJob(
+        subagent=role,
+        thread_id=f"active-{role}",
+        status=SubagentJobStatus.RUNNING,
+        prompt="Existing work.",
+        launch_metadata={"experiment_id": experiment.id, EXPERIMENT_JOB_ROLE_METADATA_KEY: role},
+    )
+    service._subagents.jobs[active_job.run_id] = active_job  # type: ignore[attr-defined]
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/restart")
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "DRAFT"
+    assert response.json()["metrics"] == {}
+    assert response.json()["evaluation"] is None
+    assert active_job.status is SubagentJobStatus.CANCELLED
+    assert activity["experiment"]["is_running"] is False
+    assert previous_receipt.read_bytes() == receipt_bytes
+    assert service._judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
 
 
 def test_api_deletes_experiment_record_without_artifacts(tmp_path: Path, monkeypatch) -> None:

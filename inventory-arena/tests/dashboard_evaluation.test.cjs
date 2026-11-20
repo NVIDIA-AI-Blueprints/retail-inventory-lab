@@ -41,8 +41,10 @@ test("evaluation has its own column and retains cards when terminal columns are 
       statuses,
       experiments: [experiment],
       collapsedStatuses: new Set(["SUCCESS", "FAIL"]),
+      movingExperimentId: null,
     },
     board,
+    boardControls: null,
     escapeHtml: metrics.escapeHtml,
     statusPill: (status) => `<span>${metrics.escapeHtml(status.label)}</span>`,
     experimentActivity: () => ({ className: "activity-led--active", label: "Active subagent" }),
@@ -60,8 +62,13 @@ test("evaluation has its own column and retains cards when terminal columns are 
   assert.match(evaluation, /id="EVALUATE-heading"[^>]*>Evaluation</);
   assert.match(evaluation, /data-kanban-toggle="EVALUATE" aria-expanded="true"/);
   assert.match(evaluation, /data-experiment-id="experiment-1"/);
+  assert.match(evaluation, /draggable="true"/);
   assert.match(evaluation, /Frozen policy evaluation/);
   assert.equal(evaluation.includes("kanban-column--collapsed"), false);
+  for (const status of ["DRAFT", "DEVELOP", "EVALUATE", "FAIL"]) {
+    assert.match(board.innerHTML, new RegExp(`data-drop-status="${status}"`));
+  }
+  assert.doesNotMatch(board.innerHTML, /data-drop-status="SUCCESS"/);
 
   context.toggleKanbanColumn("EVALUATE");
   assert.equal(context.state.collapsedStatuses.has("EVALUATE"), true);
@@ -146,6 +153,8 @@ test("evaluation jobs appear separately and expose their stage in job details", 
   assert.match(context.detailContent.innerHTML, /data-job-run-id="evaluation\/run 1"/);
   assert.match(context.detailContent.innerHTML, /View details for Evaluation job evaluation\/run 1/);
   assert.equal((context.detailContent.innerHTML.match(/data-job-run-id=/g) ?? []).length, 2);
+  assert.match(context.detailContent.innerHTML, /data-delete-experiment-id="experiment-1"/);
+  assert.doesNotMatch(context.detailContent.innerHTML, /data-(?:stop|restart)-experiment-id/);
 
   await context.showJobDetail(evaluationJob.run_id);
 

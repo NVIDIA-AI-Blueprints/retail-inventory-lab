@@ -167,7 +167,7 @@ def build_mcp_server(
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     @_tool_errors
     async def restart_experiment(experiment_id: ExperimentId) -> str:
-        """Reset a terminal experiment to draft and clear its metrics."""
+        """Stop linked work and reset an experiment to a clean draft."""
         return await experiment_operations.restart_experiment(experiment_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)

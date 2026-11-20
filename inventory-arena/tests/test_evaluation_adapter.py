@@ -296,20 +296,3 @@ def test_standalone_contract_rejects_invalid_metrics(
         contract.publish_result(loaded, metrics={"score": invalid}, artifacts={})
 
     assert not (tmp_path / request.result_path).exists()
-
-
-def test_custom_evaluator_starter_fails_with_an_actionable_message(tmp_path: Path) -> None:
-    """A freshly installed custom evaluator cannot produce fabricated success evidence."""
-    create_project_files(tmp_path, (), evaluator="custom")
-
-    completed = subprocess.run(
-        [sys.executable, "evaluation/evaluate_custom.py", "request.json", "output"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert completed.returncode != 0
-    assert "Implement evaluation/evaluate_custom.py" in completed.stderr
-    assert not (tmp_path / "output").exists()

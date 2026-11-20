@@ -17,9 +17,6 @@ from typing import cast
 import click
 
 _PROJECT_TEMPLATE = files("inventory_arena").joinpath("project_template")
-_CUSTOM_PROJECT_TEMPLATE = files("inventory_arena").joinpath("project_template_custom")
-_EVALUATOR_MARKER = Path(".arena/project.json")
-EVALUATOR_TYPES = ("inventory-lab", "custom")
 AGENT_LAUNCH_COMMANDS = {
     "codex": "codex",
     "claude-code": "claude",
@@ -75,69 +72,30 @@ _MUTATING_ARENA_TOOLS = (
 )
 
 
-def project_evaluator(project_root: Path, requested: str | None = None) -> str:
-    """Read a project's evaluator choice and reject implicit template conversions."""
-    marker = project_root / _EVALUATOR_MARKER
-    selected = "inventory-lab"
-    if marker.exists():
-        try:
-            saved = json.loads(marker.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            raise click.ClickException(f"unable to read evaluator choice from {marker}: {exc}") from exc
-        if not isinstance(saved, dict) or saved.get("evaluator") not in EVALUATOR_TYPES:
-            raise click.ClickException(f"invalid evaluator choice in {marker}")
-        selected = saved["evaluator"]
-        if requested is not None and requested != selected:
-            raise click.ClickException(
-                f"Project already uses evaluator {selected!r}; "
-                "preserve its scripts and configure a new runner manually."
-            )
-    elif requested is not None:
-        selected = requested
-    if selected not in EVALUATOR_TYPES:
-        raise click.ClickException(f"unsupported evaluator: {selected}")
-    return selected
-
-
 def create_project_files(
     project_root: Path,
     agent_types: tuple[str, ...],
-    *,
-    evaluator: str | None = None,
 ) -> None:
-    """Merge the packaged project skeleton into a project."""
-    selected = project_evaluator(project_root, evaluator)
-    excluded = _custom_template_exclusions() if selected == "custom" else frozenset()
-    _copy_template_tree(_PROJECT_TEMPLATE, project_root, excluded_names=excluded)
-    if selected == "custom":
-        _copy_template_tree(_CUSTOM_PROJECT_TEMPLATE, project_root)
-    marker = project_root / _EVALUATOR_MARKER
-    if not marker.exists():
-        marker.write_text(_json_mcp_config({"evaluator": selected}), encoding="utf-8")
+    """Add the Inventory Lab project skeleton without replacing existing files."""
+    _copy_template_tree(_PROJECT_TEMPLATE, project_root)
     for agent_type in agent_types:
         write_mcp_config(project_root, agent_type)
 
 
 def reinstall_project_guidance(project_root: Path) -> None:
     """Refresh bundled guidance and install missing project execution scripts."""
-    selected = project_evaluator(project_root)
-    template = _CUSTOM_PROJECT_TEMPLATE if selected == "custom" else _PROJECT_TEMPLATE
-    agents_source = template.joinpath("AGENTS.md")
+    agents_source = _PROJECT_TEMPLATE.joinpath("AGENTS.md")
     _write_text_if_changed(project_root / "AGENTS.md", agents_source.read_text(encoding="utf-8"))
 
     # Execution scripts belong to the project once installed. In particular,
     # retain site-specific SSH, staging, and scheduler commands during updates.
-    excluded = _custom_template_exclusions() if selected == "custom" else frozenset()
-    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("evaluation"), project_root / "evaluation", excluded_names=excluded)
-    _copy_template_tree(template.joinpath("evaluation"), project_root / "evaluation")
+    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("evaluation"), project_root / "evaluation")
 
     skills_source = _PROJECT_TEMPLATE.joinpath(".agents", "skills")
     skills_target = project_root / ".agents" / "skills"
     skills_target.mkdir(parents=True, exist_ok=True)
     for skill_source in skills_source.iterdir():
         if not skill_source.is_dir():
-            continue
-        if selected == "custom" and skill_source.name == "inventory-policy-development":
             continue
         skill_target = skills_target / skill_source.name
         if skill_target.is_dir():
@@ -153,19 +111,6 @@ def reinstall_project_guidance(project_root: Path) -> None:
         retired_skill.unlink()
     elif retired_skill.is_dir():
         shutil.rmtree(retired_skill)
-
-
-def _custom_template_exclusions() -> frozenset[str]:
-    """List domain-specific files supplied by the custom project template."""
-    return frozenset(
-        {
-            "AGENTS.md",
-            "run.sh",
-            "evaluate_inventory_lab.py",
-            "protocol.yaml",
-            "inventory-policy-development",
-        }
-    )
 
 
 def configured_harnesses(project_root: Path) -> tuple[str, ...]:
@@ -416,17 +361,13 @@ def _write_text_if_changed(target: Path, content: str) -> None:
 def _copy_template_tree(
     source: Traversable,
     destination: Path,
-    *,
-    excluded_names: frozenset[str] = frozenset(),
 ) -> None:
     """Copy missing package resources recursively without replacing files."""
     destination.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
-        if entry.name in excluded_names:
-            continue
         target = destination / entry.name
         if entry.is_dir():
-            _copy_template_tree(entry, target, excluded_names=excluded_names)
+            _copy_template_tree(entry, target)
             continue
         if target.exists() or target.is_symlink():
             continue

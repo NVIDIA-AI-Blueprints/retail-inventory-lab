@@ -107,10 +107,15 @@ requeue judging. Your manager can also coordinate explicit recovery through MCP.
 An interrupted developer job can be continued through the manager's recovery
 workflow; pending or running jobs should be left to Arena.
 
-To end active work, choose **Stop experiment** in the experiment drawer and
-confirm. Arena cancels linked active subagents and moves the experiment to
-**Fail**. Ask the manager to pause when you want active jobs stopped and the
-experiment returned to **Draft**.
+To end active work, move the card to **Fail**. Arena cancels linked active jobs
+and marks the experiment failed.
+Move it to **Draft** to restart from any state: Arena stops active jobs and
+clears the current evaluation request and metrics while preserving code,
+reports, run artifacts, and job history. To move a card with the keyboard,
+focus it and press **Space**, choose a destination with **Left/Right**, then
+press **Enter** or **Space**; **Escape** cancels. **Delete** remains in the
+experiment drawer for idle experiments; it removes the record and preserves
+project artifacts and job history.
 
 ## LangSmith Tracing
 

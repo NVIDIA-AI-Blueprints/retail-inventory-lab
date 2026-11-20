@@ -430,31 +430,34 @@ class ExperimentService(ApplicationService):
         return self.set_status(experiment_id, ExperimentStatus.DRAFT)
 
     async def restart(self, experiment_id: str) -> Experiment:
-        """Reset a terminal experiment to draft while preserving its artifacts."""
-        current = self.get(experiment_id)
-        if current.status not in TERMINAL_EXPERIMENT_STATUSES:
-            raise ExperimentActionRejectedError("Only a SUCCESS or FAIL experiment can be restarted.")
+        """Stop linked work and return a non-draft experiment to a clean draft."""
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            current = self.get(experiment_id)
+            if current.status is ExperimentStatus.DRAFT:
+                raise ExperimentActionRejectedError("Experiment is already a draft.")
 
-        # Stop stale linked work before reopening the experiment lifecycle.
-        await self._stop_active_jobs(experiment_id)
+            # Serialize with dispatch so a new worker cannot start while the old
+            # jobs are stopping and their current evaluation is being cleared.
+            await self._stop_active_jobs(experiment_id)
 
-        previous_status = current.status
-        restarted = Experiment.model_validate(
-            {
-                **current.model_dump(),
-                "status": ExperimentStatus.DRAFT,
-                "metrics": {},
-                "evaluation": None,
-                "updated_at": datetime.now(UTC),
-            }
-        )
-        self._registry.save(restarted)
-        self._publish(ExperimentResultsChanged(restarted.to_dict()))
-        payload = restarted.to_dict()
-        payload["previous_status"] = previous_status.value
-        self._publish(ExperimentStatusChanged(payload))
-        _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
-        return restarted
+            previous_status = current.status
+            restarted = Experiment.model_validate(
+                {
+                    **current.model_dump(),
+                    "status": ExperimentStatus.DRAFT,
+                    "metrics": {},
+                    "evaluation": None,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            self._registry.save(restarted)
+            self._publish(ExperimentResultsChanged(restarted.to_dict()))
+            payload = restarted.to_dict()
+            payload["previous_status"] = previous_status.value
+            self._publish(ExperimentStatusChanged(payload))
+            _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
+            return restarted
 
     async def cancel(self, experiment_id: str) -> Experiment:
         """Stop active experiment work and finish the experiment as failed."""

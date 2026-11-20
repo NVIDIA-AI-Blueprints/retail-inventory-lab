@@ -11,7 +11,7 @@
 | `inventory-arena logs [--tail N] [-f]` | Show recent Arena entries from `arena.log`, or follow new entries. |
 | `inventory-arena edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-arena edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-arena project init [--evaluator inventory-lab\|custom] AGENT_TYPE... [PATH]` | Initialize a project with selected manager MCP configurations and evaluator scripts. |
+| `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with selected manager MCP configurations and Inventory Lab evaluation scripts. |
 | `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
@@ -240,23 +240,21 @@ is not rewritten.
 ## Project Initialization
 
 ```text
-inventory-arena project init [--evaluator inventory-lab|custom] AGENT_TYPE... [PATH]
+inventory-arena project init AGENT_TYPE... [PATH]
 ```
 
 Leading arguments select one or more coding-agent MCP configurations. Supported values
 are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
-and `vscode-copilot`. The path defaults to `.`. The command requires uv and
-Git; Inventory Lab initialization also requires Node.js/npm (`npx`). It creates
-a standalone, non-package Python project with `pyproject.toml`. Inventory Lab
-dependency installation creates `.venv` and `uv.lock`; custom projects create
-these when dependencies are added or a Python command first runs through uv.
+and `vscode-copilot`. The path defaults to `.`. The command requires uv, Git,
+and Node.js/npm (`npx`). It creates a standalone, non-package Python project with
+`pyproject.toml`. Dependency installation creates `.venv` and `uv.lock`.
 It also creates `.arena/.gitkeep`, so an initialized project stays discoverable
 after committing and cloning it, even before it has experiment records.
-The default `--evaluator inventory-lab` installs `inventory-lab` from the
+Initialization installs `inventory-lab` from the
 canonical remote Git repository without installing the generated project,
 parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
-the generated `pyproject.toml`. Inventory Lab projects include the
+the generated `pyproject.toml`. Projects include the
 `inventory-agent-manager`, `inventory-policy-development`, `python-development`,
 `run-slurm-cluster`, and `sequential-decision-analytics` skills under
 `.agents/skills/`. The manager contract and its Arena lifecycle reference live
@@ -264,14 +262,12 @@ in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
 
-Initialization installs `evaluation/run.sh`, the selected evaluator
-adapter, and `evaluation/evaluation_contract.py`. The default adapter is
+Initialization installs `evaluation/run.sh`, the Inventory Lab adapter,
+and `evaluation/evaluation_contract.py`. The adapter is
 `evaluation/evaluate_inventory_lab.py`, with a shared `evaluation/protocol.yaml`.
 Its default protocol has 90 warmup days and 365 measurement days, for a 455-day
-horizon. Use `--evaluator custom` for neutral
-guidance and an `evaluate_custom.py` stub; it skips Inventory Lab dependencies,
-the inventory policy skill, and cuOpt skill installation. Implement the stub
-and configure a metric catalog appropriate to your tool before evaluating.
+horizon. To use another tool, edit the installed `evaluation/` files and
+configure an appropriate metric catalog afterward.
 See [evaluation runners](evaluation-runners.md) for a complete example.
 Customize the runner for your execution environment, or configure
 `evaluation.runner` to invoke another command. Init
@@ -280,7 +276,7 @@ preserves existing evaluation files. `project update` adds missing files under
 the older layout. It does not delete those files or migrate custom commands or
 `evaluation.runner` overrides; update them explicitly when adopting this layout.
 
-Inventory Lab initialization also installs six NVIDIA cuOpt workflow skills directly from
+Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
 `npx --yes skills@latest add NVIDIA/cuopt --skill ... --agent universal --yes`.
 The skills cover installation, multi-objective exploration, numerical optimization
@@ -356,6 +352,19 @@ project guidance, a matched parent or baseline comparison at an appropriate
 budget, using seeds separate from the reserved official protocol and clearly
 labeling bounded checks. The developer
 hands off a frozen candidate and report before official evaluation starts.
+
+The Dashboard uses `POST /api/experiments/{experiment_id}/dispatch` with the
+same role arguments in its JSON body, omitting `experiment_id` from the body.
+Successful requests return an `experiment`, `job`, and `message`. Invalid body
+shapes return HTTP 422; missing experiments return 404, lifecycle conflicts
+return 409, and unavailable worker backends return 503. Dispatch errors include
+corrective details under `detail`.
+
+Board moves to Draft call `POST /api/experiments/{experiment_id}/restart`,
+which stops linked work and clears the current evaluation and metrics while
+preserving files and job history. Moving to Fail calls the corresponding
+`/cancel` endpoint. Moving to the current column does nothing, and Success has
+no manual drop action.
 
 ### Explicit evaluation
 

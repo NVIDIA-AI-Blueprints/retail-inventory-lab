@@ -64,11 +64,9 @@ and the selected Arena MCP configuration:
 The operation is additive and idempotent. It preserves existing guidance,
 skills, Git configuration, and client settings. For new empty repositories it
 creates `main` and commits only when an effective Git identity exists.
-The default `--evaluator inventory-lab` installs the Lab adapter, the remote
-`inventory-lab` dependency, and cuOpt workflow skills. Use
-`inventory-arena project init --evaluator custom codex /path/to/project` for
-neutral guidance and a generic evaluator stub without Lab or cuOpt dependencies.
-Implement the stub and configure the project's metric catalog before evaluating.
+Initialization installs the Lab adapter, the remote `inventory-lab` dependency,
+and cuOpt workflow skills. To use another evaluation tool, edit the installed
+`evaluation/` scripts and configure the project's metric catalog afterward.
 The installed evaluation script is project-owned.
 Init and update preserve an existing script; update adds it if missing.
 

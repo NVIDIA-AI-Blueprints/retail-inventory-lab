@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Dashboard read models composed from owning services."""
+"""Dashboard request and response models composed from owning services."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..experiments import Experiment
+from ..experiments.models import ExperimentSubagent
 from ..inbox import JudgeInboxItem
 from ..subagents import SubagentActivity, SubagentJob
 
@@ -34,6 +35,25 @@ class ExperimentActivity(BaseModel):
     blocked_judge_items: list[JudgeInboxItem]
     plan_markdown: str | None = None
     report_markdown: str | None = None
+
+
+class ExperimentDispatch(BaseModel):
+    """Select a worker with the same role-specific arguments exposed through MCP."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subagent: ExperimentSubagent
+    prompt: str | None = None
+    inputs: dict[str, str] | None = None
+    thread_id: str | None = None
+
+
+class ExperimentDispatchReceipt(BaseModel):
+    """Acknowledge asynchronous work with the persisted experiment and job."""
+
+    experiment: Experiment
+    job: SubagentJob
+    message: str
 
 
 class SubagentJobDetail(BaseModel):

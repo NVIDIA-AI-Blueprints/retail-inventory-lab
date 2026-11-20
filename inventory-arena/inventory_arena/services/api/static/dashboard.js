@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { confirmAction } from "./confirmation.js";
+import { attachExperimentBoard, canMoveExperiment } from "./board.js";
+import { requestDispatch } from "./dispatch.js";
 
 const metrics = window.DashboardMetrics;
 
@@ -77,11 +79,15 @@ const state = {
   lineageGraph: null,
   lineageResizeTimer: null,
   refreshTimer: null,
+  movingExperimentId: null,
 };
+
+let boardControls;
 
 const artifactContent = document.querySelector("#artifact-content");
 const artifactDialog = document.querySelector("#artifact-detail");
 const board = document.querySelector("#kanban-board");
+const boardFeedback = document.querySelector("#board-feedback");
 const connectionDot = document.querySelector("#connection-dot");
 const connectionLabel = document.querySelector("#connection-label");
 const detailContent = document.querySelector("#detail-content");
@@ -266,6 +272,8 @@ function renderExperimentCard(experiment, status) {
     <button
       type="button"
       data-experiment-id="${escapeHtml(experiment.id)}"
+      draggable="${!state.movingExperimentId}"
+      aria-describedby="board-help"
       class="group w-full rounded-lg border border-slate-200 bg-white p-4 text-left shadow-sm transition duration-150 hover:-translate-y-0.5 hover:border-nvidia/70 hover:shadow-md dark:border-white/10 dark:bg-[#1e1e1e] dark:hover:border-nvidia/70"
     >
       <span class="mb-3 flex items-center justify-between gap-3">
@@ -286,6 +294,8 @@ function renderExperimentCard(experiment, status) {
 }
 
 function renderKanban() {
+  // Keep the source card in the DOM while a drag or keyboard move is active.
+  if (boardControls?.isInteracting()) return;
   const experimentsByStatus = state.experiments.reduce((grouped, experiment) => {
     const statusExperiments = grouped.get(experiment.status) ?? [];
     statusExperiments.push(experiment);
@@ -301,7 +311,7 @@ function renderKanban() {
       ? experiments.map((experiment) => renderExperimentCard(experiment, status)).join("")
       : '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-400 dark:border-white/10 dark:text-slate-500">No experiments</p>';
     return `
-      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" aria-labelledby="${escapeHtml(status.status)}-heading">
+      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" ${status.status === "SUCCESS" ? "" : `data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}"`} aria-labelledby="${escapeHtml(status.status)}-heading">
         <header class="mb-3 px-1 pb-1">
           <div class="flex items-center justify-between gap-2">
             <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
@@ -957,19 +967,15 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const canStop = !["SUCCESS", "FAIL"].includes(experiment.status);
-    const canRestart = ["SUCCESS", "FAIL"].includes(experiment.status);
     const canDelete = !experiment.is_running && !experiment.is_judging;
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
-          ${(canStop || canRestart || canDelete) ? `<div class="shrink-0 text-right">
+          ${canDelete ? `<div class="shrink-0 text-right">
             <div class="flex flex-wrap justify-end gap-2">
-              ${canStop ? `<wa-button type="button" variant="danger" size="small" data-stop-experiment-id="${escapeHtml(experiment.id)}">Stop experiment</wa-button>` : ""}
-              ${canRestart ? `<wa-button type="button" variant="brand" size="small" data-restart-experiment-id="${escapeHtml(experiment.id)}">Restart experiment</wa-button>` : ""}
-              ${canDelete ? `<wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>` : ""}
+              <wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>
             </div>
             <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-experiment-action-feedback role="status" aria-live="polite"></p>
           </div>` : ""}
@@ -994,19 +1000,9 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
 }
 
 detailContent.addEventListener("click", (event) => {
-  const restartTarget = event.target.closest("[data-restart-experiment-id]");
-  if (restartTarget) {
-    restartExperiment(restartTarget);
-    return;
-  }
   const deleteTarget = event.target.closest("[data-delete-experiment-id]");
   if (deleteTarget) {
     deleteExperiment(deleteTarget);
-    return;
-  }
-  const stopTarget = event.target.closest("[data-stop-experiment-id]");
-  if (stopTarget) {
-    stopExperiment(stopTarget);
     return;
   }
   const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
@@ -1032,7 +1028,10 @@ async function fetchJson(url, options = undefined) {
   const response = await fetch(url, options);
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail ?? `Request failed: ${response.status}`);
+    const detail = body.detail;
+    const message = typeof detail === "string" ? detail
+      : detail?.error ?? (Array.isArray(detail) ? detail.map((item) => item.msg).join("; ") : null);
+    throw new Error(message ?? `Request failed: ${response.status}`);
   }
   return response.json();
 }
@@ -1055,53 +1054,53 @@ async function resumeJudgeItem(button) {
   }
 }
 
-async function stopExperiment(button) {
-  const experimentId = button.dataset.stopExperimentId;
-  const confirmed = await confirmAction(
-    "Stop experiment?",
-    "All active development and evaluation jobs will be cancelled and the experiment will move to Failed.",
-    "Stop experiment",
-  );
-  if (!confirmed) return;
-
-  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
-  button.disabled = true;
-  button.setAttribute("loading", "");
-  if (feedback) feedback.textContent = "Stopping…";
+/** Apply a board move through Arena's lifecycle and worker dispatch operations. */
+async function moveExperiment(experimentId, targetStatus) {
+  const experiment = state.experiments.find((item) => item.id === experimentId);
+  if (state.movingExperimentId || !canMoveExperiment(experiment, targetStatus)) return;
+  state.movingExperimentId = experimentId;
+  renderKanban();
+  boardFeedback.textContent = "";
   try {
-    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/cancel`), { method: "POST" });
-    if (feedback) feedback.textContent = "Stopped.";
+    if (targetStatus === "DEVELOP" || targetStatus === "EVALUATE") {
+      const dispatched = await requestDispatch(
+        experiment,
+        targetStatus === "DEVELOP" ? "developer" : "evaluator",
+        (payload) => fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/dispatch`), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }),
+      );
+      if (!dispatched) {
+        boardFeedback.textContent = "Move cancelled.";
+        return;
+      }
+    } else {
+      const restarting = targetStatus === "DRAFT";
+      const confirmed = await confirmAction(
+        restarting ? "Restart experiment?" : "Cancel experiment?",
+        restarting
+          ? "Active jobs will stop, recorded metrics and evaluation will be cleared, and the experiment will move to Draft. Associated files will be kept."
+          : "All active development and evaluation jobs will be cancelled and the experiment will move to Failed.",
+        restarting ? "Restart experiment" : "Cancel experiment",
+      );
+      if (!confirmed) {
+        boardFeedback.textContent = "Move cancelled.";
+        return;
+      }
+      boardFeedback.textContent = restarting ? "Restarting…" : "Cancelling…";
+      const action = restarting ? "restart" : "cancel";
+      await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/${action}`), { method: "POST" });
+    }
+    boardFeedback.textContent = "Experiment moved.";
     await refresh();
   } catch (requestError) {
-    button.disabled = false;
-    if (feedback) feedback.textContent = requestError.message;
+    boardFeedback.textContent = requestError.message;
   } finally {
-    button.removeAttribute("loading");
-  }
-}
-
-async function restartExperiment(button) {
-  const experimentId = button.dataset.restartExperimentId;
-  const confirmed = await confirmAction(
-    "Restart experiment?",
-    "It will move to Draft and its recorded metrics will be cleared. Associated files will be kept.",
-    "Restart experiment",
-  );
-  if (!confirmed) return;
-
-  const feedback = button.closest(".shrink-0")?.querySelector("[data-experiment-action-feedback]");
-  button.disabled = true;
-  button.setAttribute("loading", "");
-  if (feedback) feedback.textContent = "Restarting…";
-  try {
-    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/restart`), { method: "POST" });
-    if (feedback) feedback.textContent = "Restarted.";
-    await refresh();
-  } catch (requestError) {
-    button.disabled = false;
-    if (feedback) feedback.textContent = requestError.message;
-  } finally {
-    button.removeAttribute("loading");
+    state.movingExperimentId = null;
+    renderKanban();
+    board.querySelector(`[data-experiment-id="${CSS.escape(experimentId)}"]`)?.focus();
   }
 }
 
@@ -1312,11 +1311,25 @@ function applyTheme(dark) {
   if (["lineage", "evolution"].includes(state.view)) renderLineage();
 }
 
+boardControls = attachExperimentBoard({
+  board,
+  getExperiment: (id) => state.experiments.find((experiment) => experiment.id === id),
+  onMove: moveExperiment,
+  onFeedback: (message) => { boardFeedback.textContent = message; },
+  isBusy: () => Boolean(state.movingExperimentId),
+  onInteractionEnd: (id) => {
+    renderKanban();
+    if (id) board.querySelector(`[data-experiment-id="${CSS.escape(id)}"]`)?.focus();
+  },
+});
+
 for (const container of [board, leaderboardView, lineageView]) {
   container.addEventListener("click", (event) => {
     const target = event.target.closest("[data-experiment-id]");
     if (target) showExperimentDetail(target.dataset.experimentId);
   });
+  // Board cards are native buttons; their default Enter action opens details.
+  if (container === board) continue;
   container.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     const target = event.target.closest("[data-experiment-id]");

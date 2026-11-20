@@ -21,10 +21,8 @@ from .context import require_project_root
 from .project_setup import (
     AGENT_LAUNCH_COMMANDS,
     AGENT_TYPES,
-    EVALUATOR_TYPES,
     configured_harnesses,
     create_project_files,
-    project_evaluator,
     reinstall_project_guidance,
     write_mcp_config,
 )
@@ -58,19 +56,12 @@ def project_group() -> None:
     metavar="AGENT_TYPE... [PATH]",
     nargs=-1,
 )
-@click.option(
-    "--evaluator",
-    type=click.Choice(EVALUATOR_TYPES),
-    default=None,
-    help="Evaluator scaffold (default: inventory-lab, or the existing project's choice).",
-)
-def project_init(arguments: tuple[str, ...], evaluator: str | None) -> None:
+def project_init(arguments: tuple[str, ...]) -> None:
     """Initialize a project for one or more manager harnesses."""
     agent_types, path = _parse_project_init_arguments(arguments)
 
     # Resolve required tools and repository state before creating any files.
     project_root = path.expanduser().resolve()
-    selected_evaluator = project_evaluator(project_root, evaluator)
     existing_git_repository = (project_root / ".git").exists()
     existing_entries = (
         [entry for entry in project_root.iterdir() if entry.name != ".git"] if project_root.exists() else []
@@ -83,7 +74,7 @@ def project_init(arguments: tuple[str, ...], evaluator: str | None) -> None:
         raise click.ClickException("uv is required to initialize a project")
     if not existing_git_repository and git is None:
         raise click.ClickException("git is required to initialize a project")
-    if selected_evaluator == "inventory-lab" and npx is None:
+    if npx is None:
         raise click.ClickException("npx (Node.js and npm) is required to install NVIDIA cuOpt skills")
 
     # Preserve existing contents and create only a missing target directory.
@@ -112,27 +103,24 @@ def project_init(arguments: tuple[str, ...], evaluator: str | None) -> None:
 
     # Ignore uv's environment before installation and materialize the skeleton.
     try:
-        create_project_files(project_root, agent_types, evaluator=selected_evaluator)
+        create_project_files(project_root, agent_types)
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
 
-    if selected_evaluator == "inventory-lab":
-        # Install the default domain's dependency without local project discovery.
-        _run_uv(
-            uv,
-            project_root,
-            "add",
-            "--raw",
-            "--no-workspace",
-            "--no-install-project",
-            "--no-install-workspace",
-            "--no-install-local",
-            _INVENTORY_LAB_REQUIREMENT,
-        )
+    # Install Inventory Lab without local project or workspace discovery.
+    _run_uv(
+        uv,
+        project_root,
+        "add",
+        "--raw",
+        "--no-workspace",
+        "--no-install-project",
+        "--no-install-workspace",
+        "--no-install-local",
+        _INVENTORY_LAB_REQUIREMENT,
+    )
 
-        # Custom domains choose their own dependencies and skills.
-        assert npx is not None
-        _install_cuopt_skills(npx, project_root)
+    _install_cuopt_skills(npx, project_root)
 
     # Stage new projects and commit only when Git has a complete identity.
     if not existing_git_repository and not populated_without_git:
