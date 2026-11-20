@@ -5760,12 +5760,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cagent-client-protocol%7C0.12.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fagent-client-protocol%2F0.12.1%2F sha256=46b7940e7cb43a16933bb7a0c085e389bc6adf522255772091b720a10db808b8 -->
-## agent-client-protocol 0.12.1 (Apache-2.0)
+<!-- notice:start Python%7Cagent-client-protocol%7C1.0.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fagent-client-protocol%2F1.0.0%2F sha256=2b682613955efc16d942539eecb9f933e55a8a27a6207ac82cf6eaf77aefc351 -->
+## agent-client-protocol 1.0.0 (Apache-2.0)
 
-Package: https://pypi.org/project/agent-client-protocol/0.12.1/
+Package: https://pypi.org/project/agent-client-protocol/1.0.0/
 
-License reference: https://files.pythonhosted.org/packages/21/61/0a2186c8ca53cf464767d4c4fb7fd9e23f48ce4547c2fa0d1c83a4d52410/agent_client_protocol-0.12.1-py3-none-any.whl
+License reference: https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl
 
 ### Attribution Statements
 
@@ -5777,9 +5777,9 @@ NA
 
 ### License Text
 
-#### agent_client_protocol-0.12.1.dist-info/licenses/LICENSE
+#### agent_client_protocol-1.0.0.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/agent-client-protocol/0.12.1/ (agent_client_protocol-0.12.1.dist-info/licenses/LICENSE)
+Source: https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl#agent_client_protocol-1.0.0.dist-info/licenses/LICENSE
 
 ````text
 
@@ -13462,12 +13462,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Clanggraph%7C1.2.19%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flanggraph%2F1.2.19%2F sha256=d6397660c963ea523b85e30c0cb9ff5957cff9cef63c39a48ce59446c5e8ac99 -->
-## langgraph 1.2.19 (MIT)
+<!-- notice:start Python%7Clanggraph%7C1.2.22%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flanggraph%2F1.2.22%2F sha256=62102987c3652b12cb4f0222dee96e1615f1a5b1250c070969bcab4028aa422d -->
+## langgraph 1.2.22 (MIT)
 
-Package: https://pypi.org/project/langgraph/1.2.19/
+Package: https://pypi.org/project/langgraph/1.2.22/
 
-License reference: https://pypi.org/pypi/langgraph/1.2.19/json
+License reference: https://pypi.org/pypi/langgraph/1.2.22/json
 
 ### Attribution Statements
 
@@ -13481,9 +13481,9 @@ Copyright (c) 2024 LangChain, Inc.
 
 ### License Text
 
-#### langgraph-1.2.19.dist-info/licenses/LICENSE
+#### langgraph-1.2.22.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/langgraph/1.2.19/ (langgraph-1.2.19.dist-info/licenses/LICENSE)
+Source: https://files.pythonhosted.org/packages/46/7e/52b1f714b976d344f116ccaae44e2abe4a5602ec849ab4174e3df80f0e2c/langgraph-1.2.22-py3-none-any.whl#langgraph-1.2.22.dist-info/licenses/LICENSE
 
 ````text
 MIT License

@@ -20,7 +20,7 @@ dependencies = [
     "fastmcp>=4.1.6,<4.2",
     # FastAPI 0.x reserves compatibility for patch releases.
     "fastapi>=0.163.0,<0.164",
-    "agent-client-protocol>=0.12.1,<0.13",
+    "agent-client-protocol>=1.0.0,<1.1",
     "click>=8.5.0,<9",
     "python-dotenv>=1.2.4,<2",
     "pydantic>=2.14.3,<3",

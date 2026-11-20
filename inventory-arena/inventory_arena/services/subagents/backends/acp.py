@@ -14,16 +14,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
-from acp import PROTOCOL_VERSION, text_block
+from acp import PROTOCOL_VERSION
 from acp.exceptions import RequestError
 from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
     ClientCapabilities,
+    ConnectMcpResponse,
     CreateElicitationResponse,
     CreateTerminalResponse,
     DeniedOutcome,
+    DisconnectMcpResponse,
     ElicitationMode,
     EnvVariable,
     Implementation,
@@ -130,6 +132,38 @@ class _ACPBackendClient:
                 tool_status=status,
             )
 
+    async def connect_mcp(self, server_id: str, **kwargs: object) -> ConnectMcpResponse:
+        """Reject client-hosted MCP connections, which Arena does not advertise."""
+        _ = server_id, kwargs
+        raise RequestError.method_not_found("mcp/connect")
+
+    async def disconnect_mcp(self, connection_id: str, **kwargs: object) -> DisconnectMcpResponse:
+        """Reject disconnect requests for unsupported client-hosted MCP connections."""
+        _ = connection_id, kwargs
+        raise RequestError.method_not_found("mcp/disconnect")
+
+    async def mcp_message(
+        self,
+        connection_id: str,
+        method: str,
+        params: dict[str, object] | None = None,
+        **kwargs: object,
+    ) -> object:
+        """Reject requests routed through unsupported client-hosted MCP connections."""
+        _ = connection_id, method, params, kwargs
+        raise RequestError.method_not_found("mcp/message")
+
+    async def notify_mcp(
+        self,
+        connection_id: str,
+        method: str,
+        params: dict[str, object] | None = None,
+        **kwargs: object,
+    ) -> None:
+        """Reject notifications routed through unsupported client-hosted MCP connections."""
+        _ = connection_id, method, params, kwargs
+        raise RequestError.method_not_found("mcp/message")
+
     async def request_permission(
         self,
         session_id: str,
@@ -156,9 +190,7 @@ class _ACPBackendClient:
                 tool_call_id=tool_call.tool_call_id,
                 tool_status="allowed_once",
             )
-            return RequestPermissionResponse(
-                outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id)
-            )
+            return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id))
 
         self._session_activity.setdefault(session_id, []).append(f"{label}: permission denied")
         self._emit(
@@ -479,7 +511,7 @@ class ACPSubagentBackend:
         self._client.clear_output(thread_id)
         try:
             try:
-                response = await conn.prompt(session_id=thread_id, prompt=[text_block(message)])
+                response = await conn.prompt(session_id=thread_id, prompt=[TextContentBlock(text=message)])
             except RequestError as exc:
                 raise RuntimeError(self._request_error_message("prompt", exc)) from exc
         finally:
