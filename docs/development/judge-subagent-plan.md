@@ -27,6 +27,11 @@ graph. Do not replace them with another judge coordinator or workflow framework.
 Evaluation remains explicit code execution. Keep the project-owned
 `evaluation/run.sh`, its shared constants, the fixed
 `<experiment.run_dir_path>/policy-bundle` handoff, and evaluation provenance.
+The handoff uses real directories and regular files, with no symlinks in its
+project-relative path or contents. Developers export or copy their final assets
+into that portable folder before review; Git and Git LFS track the files.
+Historical receipts from older linked handoffs remain pinned to their stored
+canonical paths and accessible independently of new exports.
 
 ## Decisions and proposed defaults
 

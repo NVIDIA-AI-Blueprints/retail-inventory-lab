@@ -16,7 +16,7 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, EvaluationConfig, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
-from ..evaluation import evaluation_input_hashes, validate_evaluation_result
+from ..evaluation import evaluation_input_hashes, validate_evaluation_result, validate_policy_bundle
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
@@ -42,7 +42,8 @@ _DEVELOPER_REPORT_PROMPT = (
     "Publish the final model and all files required to load it at {policy_bundle_path}. "
     "This fixed policy-bundle directory is the only handoff to official evaluation; "
     "update it to the final candidate before completing development. "
-    "Symlinks are allowed only when their targets remain inside the project."
+    "Use a real policy-bundle directory containing regular files and directories only; "
+    "do not use symlinks for the handoff, its ancestor directories, or any bundled files."
 )
 _CANCELLATION_REPORT = """# Experiment cancelled
 
@@ -227,8 +228,8 @@ class ExperimentService(ApplicationService):
                     for name, path in experiment.evaluation.inputs.items()
                 }
             else:
-                # Preserve the fixed handoff alias so retargeting a project-local
-                # symlink cannot silently keep evaluating its previous target.
+                # Keep historical request paths intact. Current bundle rules
+                # belong to dispatch and execution, not loading saved records.
                 paths = [evaluation[name] for name in ("evaluation_path", "run_dir_path", "result_path", "log_path")]
                 paths.extend(experiment.evaluation.inputs.values())
                 for path in paths:
@@ -562,7 +563,10 @@ class ExperimentService(ApplicationService):
         """
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
-            experiment = self.get(experiment_id)
+            stored_experiment = self._registry.get(experiment_id)
+            if stored_experiment is None:
+                raise ExperimentNotFoundError(experiment_id)
+            experiment = self._normalize_paths(stored_experiment)
             if existing := self._existing_action_job(experiment_id, _EVALUATOR_ROLE, action_id):
                 return existing
             if experiment.status not in {
@@ -587,11 +591,14 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError(
                     f"Final policy bundle is missing: {bundle_path}. Complete development before evaluation."
                 )
+            # Normalizing a saved run path resolves its ancestors. Check the
+            # original path too, before that normalization can hide a link.
+            stored_run_dir = stored_experiment.run_dir_path or run_dir
+            validate_policy_bundle(self._repo_root, stored_run_dir / "policy-bundle")
             declared_inputs = {"policy_bundle": bundle_path}
             request_id = str(uuid4())
-            # Keep history readable if development later retargets the handoff.
-            # Inputs retain their logical alias so changed policy bytes fail
-            # validation, while the receipt records its actual destination.
+            # Persist the receipt destination for this attempt. Later candidate
+            # changes must not rewrite the paths in the earlier job's history.
             result_path = self.artifact_path(bundle_path / "eval" / request_id / "evaluation.json")
             result_path = result_path.relative_to(self._repo_root)
             spec = EvaluationSpec(

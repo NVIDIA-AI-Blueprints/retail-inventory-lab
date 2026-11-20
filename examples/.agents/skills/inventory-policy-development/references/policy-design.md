@@ -70,14 +70,23 @@ device, and observation contract identifier. Actions must be finite,
 nonnegative `torch.float32` requests of shape `(batch, num_actions)` on the
 simulator device. Test export and reload before completing development.
 
-The handoff folder may be a symlink to a directory inside the project. Keep all
-linked assets inside the project; escaping links, directory cycles, and aliases
-to evaluation output are rejected. Arena hashes the evaluator directory and
-candidate files, excluding `policy-bundle/eval/`, cache directories, and Python
+The handoff must be a real directory containing only regular files and real
+subdirectories. Symlinks are rejected in its project-relative path and contents,
+including links to other files inside the project. Export or copy the selected
+candidate into this folder, materializing every nested linked asset before
+handoff. Keep generated evaluation output separate from inference inputs.
+
+Stage the actual exported files with Git and the project's Git LFS rules for
+binary assets. Git records a symlink's target path, not its target contents;
+Git attributes cannot change that behavior. Preserve prior `eval/` results when
+refreshing the candidate, and reload the exported folder to verify portability.
+
+Arena hashes the evaluator directory and candidate files, excluding
+`policy-bundle/eval/`, cache directories, and Python
 bytecode. Do not modify the candidate while evaluation is queued or running.
 Each official attempt retains its receipt and evidence under
 `policy-bundle/eval/<request-id>/`; preserve older attempts when updating policy
-assets. Arena pins each receipt path to its canonical target at dispatch so an
-older receipt remains locatable if the handoff symlink later changes.
+assets. Historical receipts from older linked handoffs remain pinned to their
+persisted canonical paths and remain locatable; new handoffs cannot be links.
 Loading a policy executes local Python code; hash verification does not provide
 an operating-system sandbox.

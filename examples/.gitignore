@@ -52,7 +52,7 @@ htmlcov/
 !/runs/.gitkeep
 !/runs/*/
 /runs/*/*
-!/runs/*/policy-bundle
+!/runs/*/policy-bundle/
 !/runs/*/policy-bundle/**
 
 # Selected small checkpoints are explicit example inputs.

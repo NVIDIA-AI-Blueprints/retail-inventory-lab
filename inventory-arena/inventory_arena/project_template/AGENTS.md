@@ -50,9 +50,11 @@ evaluation, follow the manager skill's delegation boundary for that work.
   `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
   Include `policy.py` defining `load_policy(bundle_dir)` and all inference assets;
   the loaded policy implements `reset(context)` and `act(observation)`.
-  `bundle.json` is optional; legacy manifests remain supported. A folder symlink
-  is allowed when its target and all linked assets stay inside the project.
-  Arena rejects escaping links, directory cycles, and aliases to evaluation output.
+  `bundle.json` is optional; legacy manifests remain supported. Use real
+  directories from the project root through the handoff and regular files
+  inside it; symlinks are rejected even when their targets are in the project.
+  Export or copy the final files, including nested assets, into this portable
+  folder and stage them with the project's Git LFS rules where applicable.
 - The project's root `evaluation/` directory owns shared settings and protocol.
   Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL`
   as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
@@ -68,9 +70,9 @@ evaluation, follow the manager skill's delegation boundary for that work.
   `evaluator/` snapshot under `policy-bundle/eval/<request-id>/`. Effective
   settings are recorded in receipt `metadata.settings`; the snapshot includes
   all launcher constants and protocol bytes. Repeated evaluations preserve older
-  attempts. Use the persisted `evaluation.result_path`; it pins the canonical
-  target even if the handoff symlink later changes. The runner may use SSH,
-  transfers, or Slurm. Development checks do not replace its receipt and
+  attempts. Use the persisted `evaluation.result_path`; historical receipts
+  from older linked handoffs remain pinned to their canonical paths. The runner
+  may use SSH, transfers, or Slurm. Development checks do not replace its receipt and
   successful job.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or

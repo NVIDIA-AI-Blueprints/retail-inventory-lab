@@ -83,7 +83,10 @@ For Arena work, finish the development report with native development results,
 limitations, and reload evidence for the final candidate at
 `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
 A plain `policy.py` with `load_policy(bundle_dir)` and all inference assets is
-sufficient; legacy manifests remain supported. Leave official metrics pending.
+sufficient; legacy manifests remain supported. Export a real directory of
+regular files and real subdirectories, with no symlinks in the handoff path or
+contents. Verify the copied/exported candidate reloads with its nested assets.
+Leave official metrics pending.
 The judge then calls
 `dispatch_experiment(experiment_id=..., subagent="evaluator")` without selecting
 input paths. Developer jobs use that same tool with `subagent="developer"`,

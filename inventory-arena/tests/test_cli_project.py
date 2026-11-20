@@ -444,17 +444,18 @@ def test_project_git_defaults_track_only_final_policy_bundles(tmp_path: Path, so
         "runs/policy/train-42/model.pt",
         "runs/policy/other/policy-bundle/policy.py",
         "runs/other/checkpoints/latest.pt",
+        "runs/not-directory/policy-bundle",
     ]
     for relative_path in [*tracked_paths, *ignored_paths]:
         path = project / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
 
-    # A handoff may itself be a symlink; Git records the link, not its target tree.
+    # Only real bundle directories are portable handoffs; Git records links as links.
     symlink = project / "runs" / "linked" / "policy-bundle"
     symlink.parent.mkdir()
     symlink.symlink_to("../policy/policy-bundle", target_is_directory=True)
-    tracked_paths.append("runs/linked/policy-bundle")
+    ignored_paths.append("runs/linked/policy-bundle")
     ignored = subprocess.run(
         ["git", "check-ignore", "--no-index", "--stdin"],
         cwd=project,

@@ -97,7 +97,10 @@ has 90 warmup days and 365 measurement days, for a 455-day horizon. Each
 developer publishes its final candidate at
 `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
 A plain `policy.py` with `load_policy(bundle_dir)` and all inference assets is
-sufficient; no manifest is required. The judge dispatches evaluation with only
+sufficient; no manifest is required. Export or copy the final assets into a
+real handoff directory, with regular files and no symlinks anywhere in its
+project-relative path or contents. Stage these files using the project's Git
+LFS rules for binary assets. The judge dispatches evaluation with only
 the experiment ID and evaluator role. Scenario, protocol, and runtime settings
 stay shared across the project. Every attempt retains effective settings and
 an evaluator script/protocol snapshot beside its receipt.

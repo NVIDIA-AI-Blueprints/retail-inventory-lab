@@ -23,6 +23,11 @@ the experiment's absolute run directory as its only appended argument. Arena
 infers the final candidate at `<experiment.run_dir_path>/policy-bundle`, hashes
 that folder and the project's root `evaluation/` directory, and validates a
 generic receipt. Prior `policy-bundle/eval/` outputs and caches are excluded.
+The handoff must be a real directory containing regular files and real
+subdirectories. Reject symlinks in its path or contents, including links whose
+targets are inside the project. Export or copy final inference files into the
+handoff so Git and Git LFS can track their contents. Historical receipts remain
+accessible through their persisted canonical paths.
 Project scripts own tool-specific schemas, commands, and remote execution;
 Inventory Lab is the default adapter. Keep Lab imports and CLI construction out
 of Arena services. Do not introduce an evaluator agent or route evaluation through ACP.

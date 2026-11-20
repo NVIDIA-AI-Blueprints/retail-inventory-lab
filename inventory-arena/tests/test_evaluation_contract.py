@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -372,39 +373,54 @@ def test_fixed_policy_hashes_include_nested_eval_data(tmp_path: Path) -> None:
     assert not any("output-alias" in path or "/eval/old/" in path for path in hashes)
 
 
-def test_fixed_policy_hashes_preserve_bundle_and_nested_file_aliases(tmp_path: Path) -> None:
-    """Each logical policy filename is bound to the bytes its alias actually reads."""
+def test_fixed_policy_hashes_include_regular_nested_files(tmp_path: Path) -> None:
+    """A portable bundle binds each regular inference asset to its own bytes."""
     request = _fixed_request(tmp_path)
     bundle = tmp_path / request.inputs["policy_bundle"]
-    actual = tmp_path / "bundles/actual"
-    actual.parent.mkdir()
-    bundle.rename(actual)
-    bundle.symlink_to(actual, target_is_directory=True)
-    (actual / "other-weights.bin").write_bytes(b"other policy weights")
-    alias = actual / "current-weights.bin"
-    alias.symlink_to("weights.bin")
+    assets = bundle / "assets"
+    assets.mkdir()
+    weights = assets / "weights.bin"
+    weights.write_bytes(b"policy weights")
     first = evaluation_input_hashes(
         tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
     )
-    alias.unlink()
-    alias.symlink_to("other-weights.bin")
+    weights.write_bytes(b"other policy weights")
     second = evaluation_input_hashes(
         tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
     )
 
-    key = "runs/candidate/policy-bundle/current-weights.bin"
+    key = "runs/candidate/policy-bundle/assets/weights.bin"
     assert first.keys() == second.keys()
     assert first[key] == hashlib.sha256(b"policy weights").hexdigest()
     assert second[key] == hashlib.sha256(b"other policy weights").hexdigest()
-    assert not any(path.startswith("bundles/") for path in first)
 
 
-@pytest.mark.parametrize("kind", ["directory-cycle", "file-cycle", "outside", "eval-alias"])
-def test_fixed_policy_hashes_reject_unsafe_aliases(tmp_path: Path, kind: str) -> None:
-    """Policy aliases cannot escape containment, loop, or conceal input as output."""
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "bundle", "ancestor", "file", "directory", "dangling", "directory-cycle",
+        "file-cycle", "outside", "eval-alias", "cache", "previous-output",
+    ],
+)
+def test_fixed_policy_hashes_reject_all_bundle_symlinks(tmp_path: Path, kind: str) -> None:
+    """Every bundle path must be Git portable, including caches and prior output."""
     request = _fixed_request(tmp_path)
     bundle = tmp_path / request.inputs["policy_bundle"]
-    if kind == "directory-cycle":
+    if kind in {"bundle", "ancestor"}:
+        linked_path = bundle if kind == "bundle" else bundle.parent
+        actual = tmp_path / "actual"
+        linked_path.rename(actual)
+        linked_path.symlink_to(actual, target_is_directory=True)
+    elif kind == "file":
+        (bundle / "linked-weights.bin").symlink_to("weights.bin")
+    elif kind == "directory":
+        actual = bundle / "assets"
+        actual.mkdir()
+        (actual / "asset.json").write_text("{}", encoding="utf-8")
+        (bundle / "linked-assets").symlink_to(actual, target_is_directory=True)
+    elif kind == "dangling":
+        (bundle / "missing.bin").symlink_to("does-not-exist.bin")
+    elif kind == "directory-cycle":
         (bundle / "loop").symlink_to(bundle, target_is_directory=True)
     elif kind == "file-cycle":
         (bundle / "loop").symlink_to("loop")
@@ -412,10 +428,26 @@ def test_fixed_policy_hashes_reject_unsafe_aliases(tmp_path: Path, kind: str) ->
         outside = tmp_path.parent / f"{tmp_path.name}-outside.bin"
         outside.write_bytes(b"outside")
         (bundle / "escaped.bin").symlink_to(outside)
-    else:
+    elif kind == "eval-alias":
         (bundle / "eval").symlink_to(bundle, target_is_directory=True)
+    else:
+        directory = bundle / (".cache" if kind == "cache" else "eval/old")
+        directory.mkdir(parents=True)
+        (directory / "linked-weights.bin").symlink_to(bundle / "weights.bin")
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="must not contain symlinks"):
+        evaluation_input_hashes(
+            tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
+        )
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="Named pipes require POSIX.")
+def test_fixed_policy_hashes_reject_nonregular_files(tmp_path: Path) -> None:
+    """Named pipes cannot be hashed or committed as reproducible policy assets."""
+    request = _fixed_request(tmp_path)
+    os.mkfifo(tmp_path / request.inputs["policy_bundle"] / "stream")
+
+    with pytest.raises(ValueError, match="requires regular files"):
         evaluation_input_hashes(
             tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
         )
@@ -462,27 +494,18 @@ def test_fixed_policy_paths_reject_output_aliases(tmp_path: Path, alias: str) ->
         else:
             (tmp_path / request.log_path).symlink_to(actual / "evaluation.log")
 
-    with pytest.raises(ValueError, match=r"canonical|alias"):
+    with pytest.raises(ValueError, match=r"canonical|alias|symlinks"):
         validate_evaluation_paths(tmp_path, request)
 
 
-def test_fixed_policy_result_rejects_policy_alias_retarget_after_dispatch(tmp_path: Path) -> None:
-    """Receipt validation catches changed logical policy aliases after dispatch."""
+def test_fixed_policy_result_rejects_bundle_symlink_added_after_dispatch(tmp_path: Path) -> None:
+    """A receipt cannot validate a bundle that gained a link during execution."""
     request = _fixed_request(tmp_path)
     bundle = tmp_path / request.inputs["policy_bundle"]
-    (bundle / "other-weights.bin").write_bytes(b"other policy weights")
-    alias = bundle / "current-weights.bin"
-    alias.symlink_to("weights.bin")
-    payload = request.model_dump()
-    payload["input_hashes"] = evaluation_input_hashes(
-        tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
-    )
-    request = EvaluationRequest.model_validate(payload)
     _write_result(tmp_path, request)
-    alias.unlink()
-    alias.symlink_to("other-weights.bin")
+    (bundle / "current-weights.bin").symlink_to("weights.bin")
 
-    with pytest.raises(ValueError, match="changed"):
+    with pytest.raises(ValueError, match="must not contain symlinks"):
         validate_evaluation_result(tmp_path, request)
 
 
@@ -497,7 +520,7 @@ def test_fixed_policy_hashes_reject_aliases_into_output(tmp_path: Path, location
     directory = tmp_path / "evaluation" if location == "program" else bundle
     (directory / "output-alias").symlink_to(output, target_is_directory=True)
 
-    with pytest.raises(ValueError, match="aliases must not reference evaluation output"):
+    with pytest.raises(ValueError, match=r"aliases must not reference evaluation output|must not contain symlinks"):
         evaluation_input_hashes(
             tmp_path, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path
         )

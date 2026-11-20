@@ -32,14 +32,19 @@ compare inventory policies. Run example commands from `examples/`.
   normally `runs/<slug>/policy-bundle`, with `policy.py` defining
   `load_policy(bundle_dir)` and all inference assets. The loaded policy implements
   `reset(context)` and `act(observation)`; `bundle.json` is optional and legacy
-  manifests remain supported. A folder symlink may point inside this project.
+  manifests remain supported. Use real directories from the project root to
+  the handoff and regular files inside it; symlinks are rejected even when
+  their targets are inside this project. Export or copy all final assets into
+  this folder and use the project's Git LFS rules for tracked binary files.
   The judge uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`
   without choosing paths or passing `prompt`, `thread_id`, or per-experiment
   settings. Each attempt keeps `evaluation.json`, `native/`, `settings.json`,
   and an `evaluator/` snapshot in `policy-bundle/eval/<request-id>/`. Receipt
   `metadata.settings` records effective values; the snapshot preserves launcher
   constants and protocol bytes. Prior attempts and caches are excluded from
-  candidate hashing. Preserve historical results and previous attempts.
+  candidate hashing. Preserve historical results and previous attempts;
+  receipts from older linked handoffs remain accessible at their persisted
+  canonical paths.
 
 Use the existing `uv` environment: run Python with `uv run` and add shared
 dependencies with `uv add`. Keep implementations in `src/`, configurations in

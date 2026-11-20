@@ -52,5 +52,5 @@ htmlcov/
 !/runs/.gitkeep
 !/runs/*/
 /runs/*/*
-!/runs/*/policy-bundle
+!/runs/*/policy-bundle/
 !/runs/*/policy-bundle/**

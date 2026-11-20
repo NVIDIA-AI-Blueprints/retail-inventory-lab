@@ -44,8 +44,11 @@ the project's native evaluator: smoke checks plus a matched parent or baseline
 comparison when applicable under project guidance, at an appropriate budget.
 Use development seeds separate from the official protocol and label bounded
 checks clearly. The developer must complete this evidence before handing off
-the final candidate in the experiment’s `policy-bundle` folder and a report;
-official evaluation does not replace it.
+the final candidate in the experiment's real `policy-bundle` directory and a
+report; official evaluation does not replace it.
+Require regular inference files and real directories throughout the handoff
+path and contents; linked handoffs and linked assets are rejected. Export or
+copy the final files so Git and Git LFS can track their contents.
 After development finishes, the judge dispatches official evaluation through
 Arena's managed code runner, without an evaluator agent. Only that official
 receipt may supply final Arena metrics.

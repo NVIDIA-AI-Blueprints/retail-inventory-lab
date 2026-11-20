@@ -197,9 +197,12 @@ return a nonzero CLI exit status. An existing output is never overwritten.
 
 Developers leave the final model and its inference code at
 `runs/<experiment>/policy-bundle/`. This directory contains `policy.py` and every
-local source, configuration, or checkpoint asset needed for inference. The
-folder itself may be a symlink to a trained model directory within the project.
-An authored `bundle.json` is not required.
+local source, configuration, or checkpoint asset needed for inference. Arena
+requires real directories throughout this handoff's project-relative path and
+contents, with regular files for all assets; symlinks are rejected even within
+the project. Export or copy the final inference files before handing off to
+Arena. The standalone Inventory Lab CLI retains the contained-link behavior
+described below. An authored `bundle.json` is not required.
 
 `policy.py` implements `load_policy(bundle_directory)` and returns an object
 with `reset(context)` and `act(observation)` methods. `close()` is optional. A
@@ -226,9 +229,10 @@ def load_policy(bundle_directory):
 
 The evaluator inventories and hashes every source and asset automatically.
 It excludes top-level `eval/`, `__pycache__`, `.pytest_cache`, `.mypy_cache`,
-`.ruff_cache`, `.cache`, and `.pyc`/`.pyo` bytecode files. File and directory
-symlinks are followed only when their resolved targets stay inside the project
-root. Broken links, directory recursion, and symlink cycles are rejected.
+`.ruff_cache`, `.cache`, and `.pyc`/`.pyo` bytecode files. Outside Arena, the
+standalone CLI follows file and directory symlinks only when their resolved
+targets stay inside the project root. Broken links, directory recursion, and
+symlink cycles are rejected.
 The top-level `eval` path must not be a symlink, and source aliases into that
 generated output subtree are rejected. Changes to a linked asset change the
 policy hash; new official results do not.

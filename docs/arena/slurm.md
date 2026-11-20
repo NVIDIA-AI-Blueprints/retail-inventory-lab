@@ -70,8 +70,11 @@ ARENA_EVALUATION_REQUEST_ID, ARENA_EVALUATION_INPUT_DIGEST, and
 ARENA_EVALUATION_OUTPUT_DIR environment contract,
 and shared evaluation settings and protocol. Stage the evaluation program and
 the run directory's fixed policy-bundle folder with logical project paths intact,
-excluding prior eval/ outputs and caches. Verify staged file hashes, wait for
-the scheduler's terminal result, and collect the complete attempt tree into
+excluding prior eval/ outputs and caches. The handoff and its project-relative
+path must use real directories and regular files, with no symlinks, including
+nested assets. Export or copy the final files before dispatch and stage those
+files; do not rely on transfer-time dereferencing. Verify staged file hashes,
+wait for the scheduler's terminal result, and collect the complete attempt tree into
 policy-bundle/eval/<request-id>/ locally before returning success. Retain
 settings.json, native output, and the evaluator script/protocol snapshot. Handle cancellation of the
 runner's own remote job. If another evaluation location was chosen, preserve

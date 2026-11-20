@@ -74,18 +74,42 @@ def _input_files(
     return files
 
 
+def _real_policy_bundle(root: Path, path: Path) -> Path:
+    """Require a portable handoff that Git can store without following links."""
+    bundle = Path(os.path.abspath(path))
+    if not bundle.is_relative_to(root):
+        raise ValueError(f"Path escapes the project: {path}")
+
+    # Git cannot traverse a linked ancestor any more than a linked handoff.
+    current = root
+    for component in bundle.relative_to(root).parts:
+        current /= component
+        if current.is_symlink():
+            raise ValueError(
+                f"Policy bundle paths must not contain symlinks; copy the final files instead: {current}"
+            )
+
+    if not bundle.is_dir():
+        raise ValueError(f"Publish the final policy folder before evaluation: {bundle}")
+
+    # Check excluded output and cache paths too, so they cannot conceal links.
+    for entry in bundle.rglob("*"):
+        if entry.is_symlink():
+            raise ValueError(
+                f"Policy bundles must not contain symlinks; copy the final files instead: {entry}"
+            )
+        if not entry.is_file() and not entry.is_dir():
+            raise ValueError(
+                f"Policy bundles may contain only regular files and directories: {entry}"
+            )
+    return bundle
+
+
 def input_hashes(
     root: Path, evaluation_path: Path, policy_bundle: Path
 ) -> dict[str, str]:
     """Hash evaluator code and policy assets, excluding generated evaluation output."""
-    bundle = _contained_path(root, policy_bundle)
-    if not bundle.is_dir():
-        raise ValueError(f"Publish the final policy folder before evaluation: {bundle}")
-    output = bundle / "eval"
-    # Output must be a real child directory. A link could hide policy inputs
-    # from hashing or redirect new results into an unrelated directory.
-    if output.is_symlink():
-        raise ValueError("policy-bundle/eval must not be a symlink")
+    bundle = _real_policy_bundle(root, policy_bundle)
     canonical_output = bundle.resolve() / "eval"
     paths = _input_files(evaluation_path, root, frozenset(), canonical_output)
     for child in sorted(bundle.iterdir()):
@@ -120,8 +144,8 @@ def _input_digest(hashes: dict[str, str]) -> str:
 def load_run(run_directory: Path) -> EvaluationRequest:
     """Infer the policy folder and verify Arena's digest before doing any work."""
     root = Path.cwd().resolve()
-    run = _contained_path(root, run_directory)
-    bundle = _contained_path(root, run / "policy-bundle")
+    run = Path(os.path.abspath(run_directory))
+    bundle = _real_policy_bundle(root, run / "policy-bundle")
     evaluation = root / "evaluation"
     if not run.is_dir() or not evaluation.is_dir():
         raise ValueError("Experiment run directory and project evaluation/ must exist")

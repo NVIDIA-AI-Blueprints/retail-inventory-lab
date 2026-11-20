@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from inventory_arena.config import EvaluationConfig, MetricCatalog, MetricDefinition
+from inventory_arena.services.evaluation import EvaluationRequest, evaluation_input_hashes
 from inventory_arena.services.experiments import (
     Experiment,
     ExperimentActionRejectedError,
@@ -20,6 +21,7 @@ from inventory_arena.services.experiments import (
 )
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 
 _RUNNER_SOURCE = '''\
 """Evaluate a numeric candidate using an independent project's scoring rule."""
@@ -118,9 +120,8 @@ async def _wait_for_completion(subagents: SubagentService, run_id: str) -> Subag
 
 
 @pytest.mark.parametrize("failure", [None, "fail_after_receipt", "wrong_inputs"])
-@pytest.mark.parametrize("bundle_alias", [False, True])
 def test_project_evaluator_runs_without_inventory_lab(
-    tmp_path: Path, failure: str | None, bundle_alias: bool,
+    tmp_path: Path, failure: str | None,
 ) -> None:
     """Custom tools consume the fixed policy handoff and produce managed results."""
     runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)", scale=2, failure=failure)
@@ -145,11 +146,6 @@ def test_project_evaluator_runs_without_inventory_lab(
         bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
         bundle.mkdir()
         (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
-        if bundle_alias:
-            stored_bundle = tmp_path / "model-storage/final-model"
-            stored_bundle.parent.mkdir()
-            bundle.rename(stored_bundle)
-            bundle.symlink_to(stored_bundle, target_is_directory=True)
         assert experiment.report_md_path is not None
         report = experiments.artifact_path(experiment.report_md_path)
         report.write_text("# Frozen candidate\n", encoding="utf-8")
@@ -168,8 +164,6 @@ def test_project_evaluator_runs_without_inventory_lab(
             request = spec.model_dump(mode="json")
             assert request["runner"] == runner
             assert request["inputs"] == {"policy_bundle": f"{experiment.run_dir_path}/policy-bundle"}
-            if bundle_alias:
-                assert spec.result_path.parts[:2] == ("model-storage", "final-model")
             assert request["evaluation_path"] == "evaluation"
             assert "config_path" not in request
             assert "argv" not in request
@@ -185,6 +179,96 @@ def test_project_evaluator_runs_without_inventory_lab(
                 assert completed.metrics == {"score": 12}
         finally:
             await subagents.stop_all()
+
+    asyncio.run(run_test())
+
+
+def _fixed_backend_request(root: Path, runner: list[str]) -> EvaluationRequest:
+    """Freeze a small real bundle for direct process boundary checks."""
+    run_dir = Path("runs/candidate")
+    bundle_path = run_dir / "policy-bundle"
+    bundle = root / bundle_path
+    bundle.mkdir(parents=True)
+    (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
+    inputs = {"policy_bundle": bundle_path}
+    return EvaluationRequest(
+        request_id="portable-bundle",
+        run_dir_path=run_dir,
+        inputs=inputs,
+        input_hashes=evaluation_input_hashes(root, Path("evaluation"), inputs, run_dir_path=run_dir),
+        runner=runner,
+        result_path=bundle_path / "eval/portable-bundle/evaluation.json",
+        log_path=run_dir / "evaluation-portable-bundle.log",
+    )
+
+
+@pytest.mark.parametrize("link", ["bundle", "ancestor", "file"])
+def test_evaluator_rejects_bundle_symlink_added_before_process_launch(tmp_path: Path, link: str) -> None:
+    """A frozen request is checked again before any subprocess or output is created."""
+    runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)")
+    request = _fixed_backend_request(tmp_path, runner)
+    bundle = tmp_path / request.inputs["policy_bundle"]
+    if link in {"bundle", "ancestor"}:
+        linked_path = bundle if link == "bundle" else bundle.parent
+        actual = tmp_path / "stored-model"
+        linked_path.rename(actual)
+        linked_path.symlink_to(actual, target_is_directory=True)
+    else:
+        (bundle / "linked-candidate.txt").symlink_to("candidate.txt")
+
+    async def run_test() -> None:
+        """Bypass dispatch to verify the managed process backend owns its checks."""
+        backend = EvaluationProcessBackend()
+        backend.set_workspace_root(tmp_path)
+        thread_id = await backend.new()
+        try:
+            with pytest.raises(ValueError, match="must not contain symlinks"):
+                await backend.prompt(thread_id, request.model_dump_json())
+            assert backend.status().state == "idle"
+            assert not (tmp_path / request.result_path).exists()
+            assert not (tmp_path / request.log_path).exists()
+        finally:
+            await backend.close()
+
+    asyncio.run(run_test())
+
+
+def test_evaluator_still_cancels_owned_process_after_bundle_becomes_symlink(tmp_path: Path) -> None:
+    """Input validation cannot prevent cleanup of an already running evaluator."""
+    runner = _write_runner(tmp_path, "waiting_evaluator.py", "sum(numbers)")
+    script = tmp_path / "evaluation/waiting_evaluator.py"
+    script.write_text(
+        "from pathlib import Path\nimport time\n"
+        "Path('worker-ready').touch()\n"
+        "while True:\n    time.sleep(0.01)\n",
+        encoding="utf-8",
+    )
+    request = _fixed_backend_request(tmp_path, runner)
+
+    async def run_test() -> None:
+        """Introduce a forbidden link during execution and stop the owned process."""
+        backend = EvaluationProcessBackend()
+        backend.set_workspace_root(tmp_path)
+        thread_id = await backend.new()
+        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
+        try:
+            async with asyncio.timeout(5):
+                while not (tmp_path / "worker-ready").exists():
+                    await asyncio.sleep(0.01)
+            bundle = tmp_path / request.inputs["policy_bundle"]
+            actual = tmp_path / "stored-model"
+            bundle.rename(actual)
+            bundle.symlink_to(actual, target_is_directory=True)
+
+            await backend.stop(thread_id)
+
+            result = await task
+            assert result.state == "cancelled"
+            assert await backend.job_status(thread_id) is SubagentJobStatus.CANCELLED
+            assert backend.status().state == "idle"
+        finally:
+            await backend.close()
+            await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(run_test())
 

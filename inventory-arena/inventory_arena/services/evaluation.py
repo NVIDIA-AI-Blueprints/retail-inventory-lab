@@ -97,8 +97,8 @@ class EvaluationRequest(_EvaluationContract):
         bundle = self.run_dir_path / "policy-bundle"
         if self.inputs != {"policy_bundle": bundle}:
             raise ValueError("Evaluation inputs must identify the run directory's policy-bundle.")
-        # Snapshot the canonical receipt location at dispatch. Its bundle may
-        # later be retargeted, so filesystem ownership is checked separately.
+        # Keep persisted receipt locations loadable without checking today's
+        # candidate files. Filesystem ownership is checked before execution.
         if (
             self.result_path.is_absolute()
             or ".." in self.result_path.parts
@@ -140,14 +140,47 @@ def _resolve_input_path(root: Path, path: Path) -> Path:
         raise ValueError(f"Evaluation inputs contain a symlink cycle: {path}") from error
 
 
+def validate_policy_bundle(root: Path, bundle_path: Path) -> Path:
+    """Return a contained, portable bundle made of real directories and files.
+
+    Reject links before resolving the candidate, including its ancestors within
+    the project and links inside excluded caches or prior evaluation output.
+    Git cannot preserve the files behind such links as part of the handoff.
+    This check deliberately runs at dispatch and execution, not model loading,
+    so historical records and owned process cleanup remain accessible.
+    """
+    root = root.expanduser().resolve()
+    bundle = root / bundle_path
+    if not bundle.is_relative_to(root) or ".." in bundle.relative_to(root).parts:
+        raise ValueError(f"Evaluation policy bundle must remain inside the project: {bundle_path}")
+
+    current = root
+    for component in bundle.relative_to(root).parts:
+        current = current / component
+        if current.is_symlink():
+            raise ValueError(f"Evaluation policy bundle must not contain symlinks: {current.relative_to(root)}")
+    if not bundle.is_dir():
+        raise ValueError(f"Evaluation policy bundle must be an existing directory: {bundle_path}")
+
+    pending_directories = [bundle]
+    while pending_directories:
+        directory = pending_directories.pop()
+        for child in directory.iterdir():
+            if child.is_symlink():
+                raise ValueError(f"Evaluation policy bundle must not contain symlinks: {child.relative_to(root)}")
+            if child.is_dir():
+                pending_directories.append(child)
+            elif not child.is_file():
+                raise ValueError(f"Evaluation policy bundle requires regular files: {child.relative_to(root)}")
+    return bundle
+
+
 def _policy_bundle_output(root: Path, inputs: dict[str, Path]) -> Path | None:
     """Identify the excluded output subtree without hiding genuine bundle data."""
     bundle_path = inputs.get("policy_bundle")
     if bundle_path is None:
         return None
-    bundle = _resolve_input_path(root, bundle_path)
-    if not bundle.is_dir():
-        raise ValueError(f"Evaluation policy bundle must be an existing directory: {bundle_path}")
+    bundle = validate_policy_bundle(root, bundle_path)
     output = bundle / "eval"
     if _resolve_input_path(root, output) != output:
         raise ValueError("Evaluation policy-bundle/eval must not alias another directory.")
@@ -157,9 +190,9 @@ def _policy_bundle_output(root: Path, inputs: dict[str, Path]) -> Path | None:
 def validate_evaluation_paths(root: Path, request: EvaluationRequest) -> None:
     """Check project containment and the canonical output location before execution.
 
-    Legacy requests retain their original layout. New requests may reference a
-    contained policy-bundle symlink, but its eval directory and this attempt's
-    output must stay at their canonical locations within that bundle.
+    Legacy requests retain their original layout. New requests require a real
+    policy-bundle directory and regular files. Its eval directory and this
+    attempt's output must stay at their canonical locations within that bundle.
     """
     root = root.expanduser().resolve()
     paths = (
@@ -240,12 +273,11 @@ def evaluation_input_hashes(
 ) -> dict[str, str]:
     """Snapshot the evaluation program and policy bytes without generated output.
 
-    Fixed handoffs retain logical file paths so each policy alias binds the
-    bytes it actually reads, even when its target is also present in the
-    bundle. The top-level eval directory is omitted; aliases into output are
-    rejected so no program or policy can depend on unhashed results. Canonical
-    resolution checks containment and cycles. Legacy requests retain their
-    canonical keys and cache handling so persisted receipts remain verifiable.
+    Fixed handoffs require a real bundle with no symlinks. Program aliases
+    retain their logical file paths, and the top-level bundle eval directory is
+    omitted. Program aliases into output are rejected so evaluation cannot
+    depend on unhashed results. Legacy requests retain their canonical keys,
+    contained aliases, and cache handling for their original input layout.
     """
     root = root.expanduser().resolve()
     evaluation = _resolve_input_path(root, evaluation_path)

@@ -53,9 +53,12 @@ The developer must publish the final candidate at
 `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
 The Inventory Lab adapter needs `policy.py` defining `load_policy(bundle_dir)`
 and all inference assets; `bundle.json` is optional and legacy manifests remain
-supported. A folder symlink is allowed when its target and all linked inputs
-stay inside the project. The root `evaluation/` directory owns shared settings,
-scripts, and protocols; keep settings as constants in `evaluation/run.sh` and
+supported. The handoff and directories in its project-relative path must be real
+directories; its files must be regular files. Symlinks are rejected throughout
+the path and contents, even when targets stay inside the project. Export or
+copy final files into this portable folder and use the project's Git LFS rules
+when tracking binary assets. The root `evaluation/` directory owns shared
+settings, scripts, and protocols; keep settings as constants in `evaluation/run.sh` and
 pass them to the adapter as CLI flags. Do not create a separate evaluator config
 or pass shared settings per experiment.
 
@@ -66,8 +69,8 @@ moves the experiment to EVALUATE and launches a managed code process through
 Arena's built-in evaluator backend. Arena invokes the configured runner from
 the project root with the experiment's absolute run directory as its only
 appended argument. It hashes the whole evaluation directory and candidate files,
-excluding prior `policy-bundle/eval/` outputs and caches. Links escaping the
-project, directory cycles, and input aliases to output are rejected.
+excluding prior `policy-bundle/eval/` outputs and caches. A candidate cannot
+contain links or alias generated evaluation output as an input.
 
 The default `evaluation/run.sh` delegates to the project's tool adapter without
 an agent, model, or developer backend. The process writes evaluation artifacts
@@ -84,9 +87,9 @@ The experiment's `evaluation` field records its evaluation specification.
 default Inventory Lab adapter retains `native/`, `settings.json`, and an
 `evaluator/` snapshot including `run.sh` and the protocol. Its receipt's
 `metadata.settings` records effective settings and the protocol hash; the
-snapshot preserves additional launcher constants. Repeated attempts preserve previous results. If the handoff is a
-symlink, the persisted receipt path pins its canonical target so older results
-remain locatable after retargeting.
+snapshot preserves additional launcher constants. Repeated attempts preserve
+previous results. Receipts from historical linked handoffs remain pinned to
+their persisted canonical paths; new handoffs must use real directories.
 
 The receipt binds metrics and provenance to that attempt; a worker's successful
 job status or report prose does not replace it. `finish_experiment` requires

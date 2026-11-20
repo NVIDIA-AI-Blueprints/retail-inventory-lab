@@ -334,11 +334,11 @@ def test_manual_runner_needs_only_experiment_directory(
     assert loaded.request_id != request.request_id
 
 
-def test_runner_excludes_previous_attempts_and_detects_alias_changes(
+def test_runner_excludes_previous_attempts_and_detects_policy_changes(
     tmp_path: Path,
     adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
 ) -> None:
-    """Past results do not alter the candidate; retargeting a policy asset does."""
+    """Past results do not alter the candidate; changing a regular policy asset does."""
     _adapter, contract, request = adapter_project
     run_dir = tmp_path / request.run_dir_path
     bundle = run_dir / "policy-bundle"
@@ -347,14 +347,56 @@ def test_runner_excludes_previous_attempts_and_detects_alias_changes(
     (previous / "evaluation.json").write_text("{}")
     loaded = contract.load_run(run_dir)
     assert loaded.input_hashes == request.input_hashes
-    (bundle / "one").write_text("one")
-    (bundle / "two").write_text("two")
-    link = bundle / "weights"
-    link.symlink_to("one")
+    weights = bundle / "weights"
+    weights.write_bytes(b"first model")
     frozen = contract.input_hashes(tmp_path, tmp_path / "evaluation", bundle)
-    link.unlink()
-    link.symlink_to("two")
+    weights.write_bytes(b"second model")
     assert contract.input_hashes(tmp_path, tmp_path / "evaluation", bundle) != frozen
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["bundle", "bundle-dangling", "bundle-cycle", "ancestor", "file", "directory", "dangling", "cycle", "output"],
+)
+def test_standalone_runner_rejects_policy_bundle_symlinks(
+    tmp_path: Path,
+    adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
+    location: str,
+) -> None:
+    """Both installed runners require a real, self-contained policy handoff."""
+    _adapter, contract, request = adapter_project
+    run_directory = tmp_path / request.run_dir_path
+    bundle = run_directory / "policy-bundle"
+    if location in {"bundle", "bundle-dangling", "bundle-cycle"}:
+        actual = tmp_path / "actual-bundle"
+        bundle.rename(actual)
+        if location == "bundle-dangling":
+            target = Path("missing-bundle")
+        elif location == "bundle-cycle":
+            target = Path("policy-bundle")
+        else:
+            target = actual
+        bundle.symlink_to(target, target_is_directory=True)
+    elif location == "ancestor":
+        actual = tmp_path / "actual-run"
+        run_directory.rename(actual)
+        run_directory.symlink_to(actual, target_is_directory=True)
+    elif location == "file":
+        (bundle / "linked-policy.py").symlink_to("policy.py")
+    elif location == "directory":
+        (bundle / "assets").mkdir()
+        (bundle / "linked-assets").symlink_to("assets", target_is_directory=True)
+    elif location == "dangling":
+        (bundle / "missing.pt").symlink_to("absent.pt")
+    elif location == "cycle":
+        (bundle / "loop").symlink_to("loop")
+    else:
+        previous = bundle / "eval/previous"
+        previous.mkdir(parents=True)
+        (previous / "linked-policy.py").symlink_to(bundle / "policy.py")
+
+    with pytest.raises(ValueError, match="symlinks"):
+        contract.load_run(run_directory)
 
 
 def test_evaluator_snapshot_preserves_all_hashed_source_types(
@@ -391,5 +433,5 @@ def test_standalone_helper_rejects_output_alias_hidden_by_cache_name(
     bundle = tmp_path / request.run_dir_path / "policy-bundle"
     (bundle / "eval").mkdir()
     (bundle / cache_name).symlink_to("eval", target_is_directory=True)
-    with pytest.raises(ValueError, match="alias generated"):
+    with pytest.raises(ValueError, match="symlinks"):
         contract.input_hashes(tmp_path, tmp_path / "evaluation", bundle)

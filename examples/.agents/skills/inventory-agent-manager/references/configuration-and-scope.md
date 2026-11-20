@@ -48,6 +48,9 @@ to its adapter. No separate evaluator configuration file is required. Dispatch
 uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`; do not pass
 input paths, `prompt`, or `thread_id`. The final candidate is always
 `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
+The handoff must contain regular files and real subdirectories, with no symlink
+components in its path or contents. Export or copy final assets into place;
+Git attributes and Git LFS do not make Git follow a symlink's target.
 Each experiment uses the same project settings and protocol, read from the
 actual `evaluation/run.sh` and protocol files. Developers must run their own
 native development evaluation on separate seeds before handoff. Official
@@ -65,9 +68,10 @@ absolute experiment run directory. It supplies these internal environment values
 There is no external request JSON file. Arena persists its typed specification
 internally. It hashes the entire evaluation directory and fixed policy folder,
 excluding prior top-level `policy-bundle/eval/` outputs, cache directories, and
-Python bytecode. Folder links must stay inside the project; escaping links,
-cycles, and input aliases to evaluation output are rejected. Do not change
-candidate or evaluator files while an evaluation is queued or running.
+Python bytecode. Linked handoffs and linked candidate assets are rejected,
+including project-contained links. Historical receipts remain accessible
+through their persisted canonical paths. Do not change candidate or evaluator
+files while an evaluation is queued or running.
 Configuration changes apply to new dispatches after restarting Arena.
 
 Customize the script for another tool, SSH, file transfers, or Slurm. Preserve

@@ -42,8 +42,10 @@ Explain what was tested and how to reproduce it:
 - For Arena handoff, publish the final candidate at
   `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
   Include `policy.py` with `load_policy(bundle_dir)` and all inference assets,
-  and record reload evidence. Reference the actual shared `evaluation/run.sh`
-  settings and protocol without choosing per-experiment official settings. The
+  as regular files in real directories, with no symlinks in the handoff path
+  or contents, and record reload evidence for that exported copy. Reference the
+  actual shared `evaluation/run.sh` settings and protocol without choosing
+  per-experiment official settings. The
   judge dispatches `dispatch_experiment(experiment_id=..., subagent="evaluator")`
   after development, without selecting an input path. Label official metrics
   pending until that process succeeds and publishes its receipt; the developer

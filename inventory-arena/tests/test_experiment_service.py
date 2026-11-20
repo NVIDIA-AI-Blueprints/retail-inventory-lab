@@ -807,26 +807,27 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
         assert f"Write the full experiment report to {experiment.report_md_path}." in development.prompt
         assert f"{experiment.run_dir_path}/policy-bundle" in development.prompt
         assert "only handoff to official evaluation" in development.prompt
+        assert "do not use symlinks" in development.prompt
 
     asyncio.run(run_test())
 
 
 def _evaluation_inputs(root: Path) -> tuple[str, str]:
     """Create small input files for service-level dispatch tests."""
-    bundle = root / "frozen bundle"
-    bundle.mkdir(exist_ok=True)
-    (bundle / "model.json").write_text("{}", encoding="utf-8")
-    (bundle / "loader.py").write_text("# Frozen candidate\n", encoding="utf-8")
     evaluation = root / "evaluation"
     evaluation.mkdir(exist_ok=True)
     (evaluation / "run.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
     protocol = evaluation / "protocol.yaml"
     protocol.write_text("episode_seeds: [11, 22]\n", encoding="utf-8")
-    for run_directory in (root / "runs").iterdir():
+    bundles = []
+    for run_directory in sorted((root / "runs").iterdir()):
         handoff = run_directory / "policy-bundle"
-        if run_directory.is_dir() and not handoff.exists():
-            handoff.symlink_to(bundle, target_is_directory=True)
-    return bundle.name, protocol.relative_to(root).as_posix()
+        if run_directory.is_dir():
+            handoff.mkdir(exist_ok=True)
+            (handoff / "model.json").write_text("{}", encoding="utf-8")
+            (handoff / "loader.py").write_text("# Frozen candidate\n", encoding="utf-8")
+            bundles.append(handoff)
+    return bundles[0].relative_to(root).as_posix(), protocol.relative_to(root).as_posix()
 
 
 @pytest.mark.parametrize(
@@ -1410,11 +1411,83 @@ def test_evaluation_requires_fixed_policy_bundle_before_mutation(tmp_path: Path)
     asyncio.run(run_test())
 
 
+@pytest.mark.parametrize("link", ["bundle", "ancestor", "file", "directory", "dangling", "cache", "output"])
+def test_evaluation_rejects_policy_bundle_symlinks_before_mutation(tmp_path: Path, link: str) -> None:
+    """A nonportable handoff cannot create an evaluation attempt or change state."""
+
+    async def run_test() -> None:
+        """Add one forbidden link and verify the registry and dispatch stay untouched."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Portable final model", slug="portable-model")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle_path, _ = _evaluation_inputs(tmp_path)
+        bundle = tmp_path / bundle_path
+        if link in {"bundle", "ancestor"}:
+            linked_path = bundle if link == "bundle" else bundle.parent
+            actual = tmp_path / "stored-model"
+            linked_path.rename(actual)
+            linked_path.symlink_to(actual, target_is_directory=True)
+        elif link == "directory":
+            (bundle / "assets").symlink_to(tmp_path / "evaluation", target_is_directory=True)
+        else:
+            directory = bundle
+            if link in {"cache", "output"}:
+                directory = bundle / (".cache" if link == "cache" else "eval/old")
+                directory.mkdir(parents=True)
+            target = "missing.json" if link == "dangling" else bundle / "model.json"
+            (directory / "linked-model.json").symlink_to(target)
+        before = {path.name: path.read_bytes() for path in (tmp_path / "experiments").glob("*.json")}
+
+        with pytest.raises(ValueError, match="must not contain symlinks"):
+            await service.dispatch(experiment.id, "evaluator")
+
+        after = {path.name: path.read_bytes() for path in (tmp_path / "experiments").glob("*.json")}
+        assert before == after
+        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
+        assert service.get(experiment.id).evaluation is None
+        assert not subagents.dispatches
+
+    asyncio.run(run_test())
+
+
+def test_policy_bundle_symlink_does_not_prevent_reading_history_or_cancelling(tmp_path: Path) -> None:
+    """New bundle requirements leave saved jobs and their receipts accessible."""
+
+    async def run_test() -> None:
+        """Keep an old attempt readable after its directory becomes a symlink."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Historical model", slug="historical-model")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        bundle_path, _ = _evaluation_inputs(tmp_path)
+        job = await service.dispatch(experiment.id, "evaluator")
+        _write_evaluation_receipt(service, experiment.id)
+        spec = service.get(experiment.id).evaluation
+        assert spec is not None
+        receipt = service.artifact_path(spec.result_path).read_bytes()
+        bundle = tmp_path / bundle_path
+        actual = tmp_path / "historical-model"
+        bundle.rename(actual)
+        bundle.symlink_to(actual, target_is_directory=True)
+
+        restored = service.get(experiment.id)
+
+        assert restored.evaluation == spec
+        assert service.artifact_path(spec.result_path).read_bytes() == receipt
+        assert EvaluationProcessRequest.model_validate_json(job.prompt).request_id == spec.request_id
+        await service.cancel(experiment.id)
+        assert service.get(experiment.id).status is ExperimentStatus.FAIL
+        assert job.status is SubagentJobStatus.CANCELLED
+
+    asyncio.run(run_test())
+
+
 def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tmp_path: Path) -> None:
     """New evaluation reads the latest fixed handoff rather than a previous input path."""
 
     async def run_test() -> None:
-        """Retarget an allowed handoff symlink after development and inspect its new snapshot."""
+        """Replace the frozen candidate while keeping earlier attempt artifacts."""
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Updated final model", slug="updated-final-model")
@@ -1432,12 +1505,8 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         assert service.get(experiment.id).evaluation is None
         assert experiment.run_dir_path is not None
         handoff = tmp_path / experiment.run_dir_path / "policy-bundle"
-        next_model = tmp_path / "new-training-run"
-        next_model.mkdir()
-        (next_model / "model.json").write_text('{"improved": true}', encoding="utf-8")
-        (next_model / "loader.py").write_text("# New final model\n", encoding="utf-8")
-        handoff.unlink()
-        handoff.symlink_to(next_model, target_is_directory=True)
+        (handoff / "model.json").write_text('{"improved": true}', encoding="utf-8")
+        (handoff / "loader.py").write_text("# New final model\n", encoding="utf-8")
         development.status = SubagentJobStatus.DONE
 
         await service.dispatch(experiment.id, "evaluator")
@@ -1451,8 +1520,8 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         assert service.artifact_path(old_spec.result_path) == old_receipt
         historical_request = EvaluationProcessRequest.model_validate_json(old_job.prompt)
         assert service.artifact_path(historical_request.result_path).read_bytes() == receipt_bytes
-        assert current.result_path.parent.parent.parent == Path("new-training-run")
-        with pytest.raises(ValueError, match="canonical policy bundle output path"):
+        assert current.result_path.parent.parent.parent == experiment.run_dir_path / "policy-bundle"
+        with pytest.raises(ValueError, match="inputs changed"):
             validate_evaluation_result(tmp_path, old_spec)
         assert f"{experiment.run_dir_path}/policy-bundle/model.json" in current.input_hashes
 

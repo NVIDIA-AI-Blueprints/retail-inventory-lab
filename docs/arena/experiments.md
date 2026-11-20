@@ -43,17 +43,19 @@ keep their existing settings; read their actual script and protocol.
 For the Inventory Lab adapter, the final policy folder contains `policy.py`
 exposing `load_policy(bundle_dir)` and all code, weights, and data needed to load
 the candidate. A hand-authored
-manifest is unnecessary; existing staged bundles remain supported. Symlinks
-within the project are allowed, including the handoff directory itself. Links
-outside the project and cycles are rejected.
+manifest is unnecessary; existing staged bundles remain supported. The handoff
+and directories in its project-relative path must be real directories, with
+regular files throughout its contents. Symlinks are rejected, including links
+inside the project. Export or copy the final inference files into this portable
+folder and use the project's Git LFS rules when staging binary assets.
 
 Once the handoff is ready, the judge dispatches evaluation as a managed process.
 Arena passes the experiment's absolute run directory to the configured runner,
 without an evaluator agent, model, or external request JSON file. The adapter
 infers `policy-bundle/` from that directory. Arena hashes the evaluation program
-and policy files, retaining logical project-relative names so a changed symlink
-cannot silently keep selecting the previous file's bytes. Generated top-level
-`policy-bundle/eval/` output, cache directories, and Python bytecode are excluded.
+and policy files, retaining logical project-relative names and the actual file
+bytes. Generated top-level `policy-bundle/eval/` output, cache directories, and
+Python bytecode are excluded.
 Evaluation consumes the final candidate without training, tuning, or changing
 it. It writes results and a receipt without editing the developer's report.
 Candidate changes return to development before another evaluation. Customize
@@ -163,10 +165,11 @@ parent so lineage remains traceable. Finalization preserves the plan.
 
 The experiment record's `evaluation` field preserves the attempt specification;
 `evaluation.result_path` is resolved to its canonical project-relative location
-at dispatch. That stored receipt path remains readable if later development
-retargets a handoff-directory symlink. Each new attempt gets a fresh ID and
-output directory. The receipt records metrics and independently computed hashes
-for the evaluation program and policy assets. The default adapter also records
+at dispatch. Historical receipts from older linked handoffs remain readable at
+their stored canonical paths; new exports must be real folders. Each new attempt
+gets a fresh ID and output directory. The receipt records metrics and
+independently computed hashes for the evaluation program and policy assets.
+The default adapter also records
 effective settings in `settings.json` and receipt metadata, plus the exact
 `run.sh`, protocol, and evaluator code in `evaluator/`. Use these artifacts to
 check which candidate and shared settings produced a result.

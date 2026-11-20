@@ -149,8 +149,10 @@ a candidate, or write outputs into an official attempt directory.
 Finish the report with development measurements, limitations, and the fixed
 handoff at `<experiment.run_dir_path>/policy-bundle`, normally
 `runs/<slug>/policy-bundle`. Include `policy.py` with `load_policy(bundle_dir)`
-and every asset needed for inference; no manifest is required. Reload that
-folder as part of development validation.
+and every asset needed for inference; no manifest is required. Export regular
+files into a real directory, with no symlinks in the handoff path or contents,
+including nested assets. Use the project's Git LFS rules when tracking binary
+files. Reload that folder as part of development validation.
 
 After the developer finishes, the judge calls
 `dispatch_experiment(experiment_id=..., subagent="evaluator")`. No input paths

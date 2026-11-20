@@ -48,9 +48,12 @@ for all experiments; there is no per-experiment evaluator configuration.
 
 The developer publishes the selected policy at `runs/<slug>/policy-bundle`,
 including `policy.py` with `load_policy(bundle_dir)` and its required assets.
-An authored `bundle.json` is optional. The directory or its assets may be
-symlinks whose targets stay inside the project. The judge and manager do not
-choose a checkpoint path. Their evaluation tool input is simply:
+An authored `bundle.json` is optional. Use real directories throughout the
+handoff's project-relative path and contents, with regular files for all
+inference assets. Symlinks are rejected, including project-contained links.
+Export or copy the selected files into the handoff, materializing nested
+assets before dispatch, so Git and Git LFS can track their contents. The judge
+and manager do not choose a checkpoint path. Their evaluation tool input is simply:
 
 ```json
 {
@@ -60,10 +63,10 @@ choose a checkpoint path. Their evaluation tool input is simply:
 ```
 
 Arena hashes the evaluation program and policy files. It excludes the bundle's
-top-level `eval/`, cache directories, and Python bytecode. Aliases into generated
-output, escaping links, and directory cycles fail validation. Each attempt has
-a fresh ID and a stored canonical receipt path, preserving earlier results when
-the policy-folder symlink is retargeted.
+top-level `eval/`, cache directories, and Python bytecode. Candidate links and
+aliases into generated output fail validation. Each attempt has a fresh ID and
+a stored canonical receipt path. Receipts from historical linked handoffs
+remain accessible at those persisted paths; new exports must be real folders.
 
 The default adapter verifies actual input hashes, runs the native evaluator,
 and writes these files inside the attempt directory:
@@ -201,9 +204,11 @@ only after validating the unchanged inputs, receipt, artifacts, and successful
 managed process. Custom runners should retain their effective settings and
 launcher alongside results as this example does.
 
-For SSH or Slurm execution, stage inputs with the same project-relative layout,
-materialize contained symlinks, and verify the staged bytes. Forward attempt
-identity and digest, translate the output environment path for the remote
+For SSH or Slurm execution, stage inputs with the same project-relative layout
+and verify the staged bytes. Export a real policy directory with regular files
+before dispatch; transfer-time dereferencing does not make a linked local
+handoff valid. Forward attempt identity and digest, translate the output
+environment path for the remote
 project root, and collect the complete result tree into Arena's assigned local
 output before returning zero. The launcher owns remote cancellation on
 `SIGTERM`; Arena allows two seconds before killing its local process group and

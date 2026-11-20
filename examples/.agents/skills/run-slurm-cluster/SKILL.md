@@ -114,6 +114,13 @@ files by default while preserving `.env.example`. Add site-specific exclusions
 as needed. For a small partial sync, preserve repository-relative paths with
 `rsync -aR`; never flatten files into the remote repository root.
 
+For Arena's official stage, first export the selected candidate into a real
+`policy-bundle/` directory with regular files and real subdirectories. Symlinks
+in the handoff path or contents are rejected even inside the project; copying
+their targets only during remote transfer does not repair a linked local
+handoff. Follow the explicit bundle-staging contract in
+[cluster-setup.md](references/cluster-setup.md).
+
 `--delete` additionally requires `--confirm-delete`. Inspect the dry run and get
 explicit approval before using both flags.
 

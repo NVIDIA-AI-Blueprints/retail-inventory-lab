@@ -167,7 +167,11 @@ baseline comparison at an appropriate budget, on seeds separate from the officia
 labels bounded checks and hands off the final candidate at
 `<experiment.run_dir_path>/policy-bundle` and a report. For the Inventory Lab
 adapter, a plain `policy.py` with `load_policy(bundle_dir)` is sufficient; legacy
-manifests remain supported. Other tools define their candidate folder contents. After
+manifests remain supported. Other tools define their candidate folder contents.
+The handoff and directories along its project-relative path must be real
+directories with regular files and real subdirectories, without symlinks even
+inside the project. Export or copy the final inference assets into that portable
+folder so Git and Git LFS can track their contents. After
 the developer completes, the judge calls `dispatch_experiment` with
 `subagent="evaluator"`, moving to
 `EVALUATE`. Arena persists the typed request and invokes the configured runner
@@ -178,8 +182,8 @@ retains `evaluation.json`, `native/`, `settings.json`, and an `evaluator/`
 snapshot under `policy-bundle/eval/<request-id>/`. The Lab receipt's
 `metadata.settings` records effective settings and the protocol hash; the
 snapshot retains all launcher constants and protocol bytes. Repeated attempts
-preserve previous results, with receipt paths pinned to canonical targets when
-the handoff is a symlink.
+preserve previous results. Receipts from historical linked handoffs remain
+accessible at their persisted canonical paths; new handoffs must be real folders.
 
 Each completed job enters the judge inbox. The judge may request development or
 evaluation work, finish the experiment successfully once the evaluation receipt

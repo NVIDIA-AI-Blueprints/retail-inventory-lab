@@ -72,6 +72,10 @@ the shared official settings and reserved seeds. Do not choose per-experiment
 official settings or change that shared protocol to accommodate a candidate.
 Publish the final candidate at `<experiment.run_dir_path>/policy-bundle`,
 including `policy.py` with `load_policy(bundle_dir)` and all inference assets.
+Use a real directory with regular files and real subdirectories throughout
+the handoff path and contents. Export or copy the final assets, including any
+nested linked assets, into place; Arena rejects symlinks even within the project.
+Track the actual exported files using the project's Git LFS rules as applicable.
 Record that fixed handoff and reload evidence in the report. The judge dispatches
 `dispatch_experiment(experiment_id=..., subagent="evaluator")`;
 managed developer work uses the same tool with `subagent="developer"`, a

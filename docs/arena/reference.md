@@ -360,9 +360,12 @@ publishes the final candidate at `<run_dir_path>/policy-bundle/` and writes its
 report before official evaluation starts. For Inventory Lab, this folder needs
 `policy.py` exposing `load_policy(bundle_dir)`, plus its code, weights, and other
 required assets. New folders need no authored manifest; legacy staged manifests
-remain supported. Project-contained symlinks are allowed; escaping links and
-cycles are rejected. Development must update this handoff before completing;
-Arena does not infer the newest model from training outputs.
+remain supported. Use real directories throughout the handoff's project-relative
+path and contents, with regular files for every inference asset. Symlinks are
+rejected even when their targets are inside the project. Export or copy the
+selected files into this portable folder and stage them with the project's
+Git LFS rules where applicable. Development must update this handoff before
+completing; Arena does not infer the newest model from training outputs.
 
 The Dashboard uses `POST /api/experiments/{experiment_id}/dispatch` with the
 same role arguments in its JSON body, omitting `experiment_id` from the body.
@@ -393,20 +396,22 @@ candidates still require development before evaluation.
 
 Arena snapshots the entire root `evaluation/` directory and the fixed policy
 folder without interpreting tool-specific settings. Hash keys retain logical
-project-relative filenames, including symlink aliases, and values identify the
-actual bytes read. The top-level `policy-bundle/eval/` output tree is excluded,
+project-relative filenames, and values identify the actual bytes read. The
+top-level `policy-bundle/eval/` output tree is excluded,
 as are `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, and `.cache`
 directories and `.pyc`/`.pyo` files. A nested policy data folder named `eval`
-remains an input. Aliases into generated output, outside the project, or forming
-cycles are rejected.
+remains an input. Candidate symlinks and aliases into generated output are
+rejected. The native Inventory Lab loader's broader alias support does not
+relax Arena's fixed-handoff export requirements.
 
 Evaluation runs as code without an agent, model, or developer backend. It uses
 the frozen candidate and writes artifacts without editing the report. Each
 attempt writes `policy-bundle/eval/<request-id>/evaluation.json`.
 `evaluation.result_path` stores that receipt's canonical project-relative path
-at dispatch, so earlier receipts remain discoverable after a later handoff
-symlink retarget. The evaluation record and linked job retain the internal
-request specification; new runners receive no external request JSON file.
+at dispatch. Historical receipts from older linked handoffs remain discoverable
+at their persisted paths; new exports must use real directories. The evaluation
+record and linked job retain the internal request specification; new runners
+receive no external request JSON file.
 Older persisted request formats remain readable for recovery and provenance.
 
 `finish_experiment` requires a valid receipt and a matching runner job in `DONE`,

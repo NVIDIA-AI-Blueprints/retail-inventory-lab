@@ -148,9 +148,13 @@ The launcher must preserve Arena's execution contract:
   folder, and required runtime/dependency files with logical paths intact.
   Explicitly stage bundles under `runs/`: the general sync helper excludes
   run outputs. Exclude prior top-level `policy-bundle/eval/` outputs and caches.
-  Keep linked assets inside the staged project; reject escaping links, directory
-  cycles, and aliases to output. Use `evaluation_contract.load_run` and
-  `verify_inputs` to verify actual staged hashes before and after evaluation.
+  The policy folder and its project-relative path must be real directories,
+  with regular files and no symlinks anywhere in its contents. Export or copy
+  selected inference assets into that portable handoff before staging; Git and
+  Git LFS track these files, not a linked training directory. Reject linked
+  candidates instead of relying on transfer-time dereferencing. Use
+  `evaluation_contract.load_run` and `verify_inputs` to verify actual staged
+  hashes before and after evaluation.
 - Run the tool-specific adapter inside the allocation with the launcher's fixed
   settings. Do not recursively invoke the SSH/Slurm launcher remotely. Leave
   the attempt directory absent until the adapter creates it. Preserve effective
@@ -162,8 +166,9 @@ The launcher must preserve Arena's execution contract:
   submission acceptance or an empty queue alone does not establish success.
 - Retrieve the complete result tree, including `evaluation.json` and every
   referenced artifact, into the exact local `ARENA_EVALUATION_OUTPUT_DIR` path.
-  Preserve previous attempts. The persisted receipt path pins the canonical
-  target when the policy folder is a symlink.
+  Preserve previous attempts. Historical receipts from older linked handoffs
+  remain accessible at their persisted canonical paths; new exports are real
+  directories.
   Return zero only after successful execution and collection; preserve failures
   as nonzero exits. Keep the real receipt and its output-relative artifact paths.
 - Keep the local launcher alive with `TERM`/`INT` cleanup that cancels only its
