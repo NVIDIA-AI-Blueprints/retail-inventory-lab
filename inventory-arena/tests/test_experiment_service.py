@@ -1346,6 +1346,78 @@ def test_failed_evaluation_dispatch_preserves_experiment_state(tmp_path: Path) -
     assert service.get(experiment.id) == before
 
 
+@pytest.mark.parametrize("continue_development", [False, True])
+def test_failed_development_update_cancels_accepted_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, continue_development: bool,
+) -> None:
+    """Dispatch and continuation preserve prior evidence when the board save fails."""
+    subagents = _FakeSubagents()
+    registry = _experiment_registry(tmp_path / "experiments")
+    service = ExperimentService(registry=registry, repo_root=tmp_path, subagents=subagents)  # type: ignore[arg-type]
+    experiment = service.create(name="Preserve evidence", slug="preserve-evidence")
+
+    def fail_development_save(record: Experiment) -> None:
+        """Fail the board write after the worker was accepted."""
+        if record.status is ExperimentStatus.DEVELOP:
+            raise OSError("experiment write failed")
+        save_experiment(record)
+
+    async def run_test() -> None:
+        """Reject new work without leaving an active job behind."""
+        original = await service.dispatch(experiment.id, "developer", prompt="Train the candidate.")
+        original.status = SubagentJobStatus.INTERRUPTED
+        record_evaluation(service, registry, experiment.id, {"mean_total_cost": 12}, jobs=subagents.jobs)
+        before = service.get(experiment.id)
+        before.metrics = {"mean_total_cost": 12}
+        registry.save(before)
+        monkeypatch.setattr(registry, "save", fail_development_save)
+
+        with pytest.raises(OSError, match="experiment write failed"):
+            if continue_development:
+                await service.continue_job(experiment.id, original.run_id, "Improve the candidate.")
+            else:
+                await service.dispatch(experiment.id, "developer", prompt="Improve the candidate.")
+
+        accepted = list(subagents.jobs.values())[-1]
+        assert accepted.run_id != original.run_id
+        assert accepted.status is SubagentJobStatus.CANCELLED
+        assert subagents.stopped_threads == [(accepted.subagent, accepted.thread_id)]
+        assert service.get(experiment.id) == before
+
+    save_experiment = registry.save
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_dispatch_retains_metadata_edits_during_worker_setup(tmp_path: Path, subagent: str) -> None:
+    """A worker's asynchronous setup cannot overwrite a concurrent metadata edit."""
+
+    class EditingSubagents(_FakeSubagents):
+        """Update experiment metadata while accepting a worker."""
+
+        async def dispatch(self, *args: object, **kwargs: object) -> SubagentJob:
+            """Simulate a rename while an ACP connection is being established."""
+            job = await super().dispatch(*args, **kwargs)  # type: ignore[arg-type]
+            service.update(experiment.id, name="Renamed during setup")
+            return job
+
+    async def run_test() -> None:
+        """Accept the worker after a newer experiment record has been saved."""
+        prompt = "Train the candidate." if subagent == "developer" else None
+        await service.dispatch(experiment.id, subagent, prompt=prompt)  # type: ignore[arg-type]
+
+        current = service.get(experiment.id)
+        assert current.name == "Renamed during setup"
+        expected_status = ExperimentStatus.DEVELOP if subagent == "developer" else ExperimentStatus.EVALUATE
+        assert current.status is expected_status
+
+    service = _service(tmp_path, subagents=EditingSubagents())
+    experiment = service.create(name="Initial name", slug="metadata-edit")
+    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    _evaluation_inputs(tmp_path)
+    asyncio.run(run_test())
+
+
 def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
     """An interrupted job continuation remains linked under the original experiment role."""
 

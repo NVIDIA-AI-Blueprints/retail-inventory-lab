@@ -412,6 +412,16 @@ class SubagentService(ApplicationService):
         # Serialize stopping with dispatches targeting the same thread.
         lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
         async with lock:
+            # A queued invocation must not start while backend cancellation
+            # yields, for example when rolling back an unaccepted dispatch.
+            for job in self._registry.list_all():
+                if (
+                    job.subagent == subagent_name
+                    and job.thread_id == thread_id
+                    and job.status is SubagentJobStatus.PENDING
+                    and not job.submission_started
+                ):
+                    self._task_manager.cancel(job.run_id)
             # Stop backend work before recording its active jobs as cancelled.
             await backend.stop(thread_id)
             cancelled_jobs: list[SubagentJob] = []

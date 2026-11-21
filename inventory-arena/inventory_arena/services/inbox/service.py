@@ -215,7 +215,9 @@ class JudgeInboxService(ApplicationService):
 
     def _schedule_experiment(self, experiment_id: str) -> None:
         """Start one FIFO consumer for an experiment when it is idle."""
-        if self._stopping or experiment_id in self._experiment_tasks:
+        # Recovery events can arrive before startup attaches the judge graph.
+        # Keep them queued for reconciliation instead of recording a failure.
+        if self._graph is None or self._stopping or experiment_id in self._experiment_tasks:
             return
         task = asyncio.create_task(self._drain_experiment(experiment_id))
         self._experiment_tasks[experiment_id] = task

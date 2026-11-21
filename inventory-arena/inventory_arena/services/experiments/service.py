@@ -538,35 +538,36 @@ class ExperimentService(ApplicationService):
             except ValueError as exc:
                 raise ExperimentActionRejectedError(str(exc)) from exc
 
-            # Dispatch returns without yielding after it schedules the job.
-            # Save the receipt pointer and state before its backend can run.
-            if subagent == _EVALUATOR_ROLE:
-                try:
-                    experiment.evaluation = EvaluationRequest.model_validate_json(job.prompt)
-                    experiment.metrics = {}
-                    self._registry.save(experiment)
-                    self.set_status(experiment_id, _SUBAGENT_STATUSES[subagent])
-                    self._publish(ExperimentResultsChanged(self.get(experiment_id).to_dict()))
-                except Exception:
-                    # The pending task has not run. Stop it before yielding if
-                    # the accepted attempt cannot be linked to the experiment.
-                    if job.thread_id is not None:
-                        await subagents.stop_thread(job.subagent, job.thread_id)
-                    raise
-            else:
-                self.set_status(experiment_id, _SUBAGENT_STATUSES[subagent])
-                self._clear_evaluation(experiment_id)
+            await self._record_dispatch(experiment_id, job, _SUBAGENT_STATUSES[subagent])
             _LOGGER.info("Dispatched %s job %s for experiment %s.", subagent, job.run_id, experiment_id)
             return job
 
-    def _clear_evaluation(self, experiment_id: str) -> None:
-        """Invalidate evaluation evidence when development changes the candidate."""
-        current = self.get(experiment_id)
-        if current.evaluation is not None or current.metrics:
-            current.evaluation = None
-            current.metrics = {}
-            self._registry.save(current)
-            self._publish(ExperimentResultsChanged(current.to_dict()))
+    async def _record_dispatch(self, experiment_id: str, job: SubagentJob, status: ExperimentStatus) -> None:
+        """Save the accepted worker's column and evaluation evidence together."""
+        # Dispatch has scheduled the worker without yielding. Persist its board
+        # state in one write before the event loop can start execution.
+        try:
+            experiment = self.get(experiment_id)
+            updated = Experiment.model_validate({
+                **experiment.model_dump(),
+                "status": status,
+                "evaluation": (
+                    EvaluationRequest.model_validate_json(job.prompt) if status is ExperimentStatus.EVALUATE else None
+                ),
+                "metrics": {},
+                "updated_at": datetime.now(UTC),
+            })
+            self._registry.save(updated)
+        except Exception:
+            # Stop accepted work when its experiment update could not be saved.
+            if job.thread_id is not None:
+                await self._require_subagents().stop_thread(job.subagent, job.thread_id)
+            raise
+        self._publish(ExperimentResultsChanged(updated.to_dict()))
+        if experiment.status is not status:
+            payload = updated.to_dict()
+            payload["previous_status"] = experiment.status.value
+            self._publish(ExperimentStatusChanged(payload))
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
         """Require current generic results and successful runner completion."""
@@ -641,8 +642,7 @@ class ExperimentService(ApplicationService):
                 },
             )
             if role == _DEVELOPER_ROLE:
-                self.set_status(experiment_id, ExperimentStatus.DEVELOP)
-                self._clear_evaluation(experiment_id)
+                await self._record_dispatch(experiment_id, job, ExperimentStatus.DEVELOP)
             return job
 
     def _publish(

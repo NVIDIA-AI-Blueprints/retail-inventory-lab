@@ -106,6 +106,48 @@ def test_judge_readiness_requires_graph_and_completed_startup(tmp_path: Path) ->
     asyncio.run(run())
 
 
+def test_recovered_completion_waits_for_judge_configuration(tmp_path: Path) -> None:
+    """Startup completions remain queued until the judge can review them."""
+
+    async def scenario() -> None:
+        event_bus = EventBus()
+        service = JudgeInboxService.from_config(
+            experiments=_FakeExperiments(),  # type: ignore[arg-type]
+            event_bus=event_bus,
+            max_concurrent=1,
+            registry_path=tmp_path / "inbox",
+        )
+        try:
+            _job_end("recovered-run").publish(event_bus)
+            await wait_for_callbacks(event_bus)
+            await _wait_for_inbox(service)
+
+            queued = service.get("recovered-run")
+            assert queued is not None
+            assert queued.consumed_at is None
+            assert queued.block is None
+            assert queued.error is None
+            assert not service.is_judging("experiment-1")
+
+            graph = _FakeJudgeGraph("finish")
+            graph.inbox = service
+            service.set_graph(graph)  # type: ignore[arg-type]
+            await service.start()
+            await _wait_for_inbox(service)
+
+            completed = service.get("recovered-run")
+            assert completed is not None and completed.consumed_at is not None
+            assert completed.output == "finish response"
+            assert completed.block is None
+            assert completed.error is None
+            assert service.list_blocked() == []
+            assert graph.thread_ids == ["judge:experiment-1:recovered-run:0"]
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_judge_inbox_ignores_legacy_structured_decision_fields() -> None:
     """Legacy structured-output state validates but is omitted when resaved."""
     item = JudgeInboxItem.model_validate(

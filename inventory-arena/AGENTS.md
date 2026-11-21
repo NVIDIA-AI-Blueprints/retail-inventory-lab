@@ -58,7 +58,10 @@ this context in the job metadata; each backend's `invoke(job)` builds its own
 instructions or executes its saved request. The experiment service owns
 lifecycle changes and evidence persistence. Dispatch must return without an
 await after scheduling so the experiment service can save the accepted job's
-evaluation pointer and status before the backend starts.
+evaluation pointer, metrics, and status together before the backend starts.
+Cancel pending work if that save fails. After a restart, interrupt unsubmitted
+experiment jobs so the judge can decide whether to retry; their saved jobs may
+predate the experiment update. Queue completion events until the judge is ready.
 
 ## Local Development
 

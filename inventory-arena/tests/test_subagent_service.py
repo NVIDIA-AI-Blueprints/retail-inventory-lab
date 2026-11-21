@@ -342,6 +342,7 @@ def _save_job(
     status: SubagentJobStatus = SubagentJobStatus.PENDING,
     launch_metadata: dict[str, object] | None = None,
     remote_job_id: str | None = None,
+    submission_started: bool = True,
 ) -> SubagentJob:
     """Save a job fixture directly through the persistence adapter."""
     job = SubagentJob(
@@ -351,6 +352,7 @@ def _save_job(
         status=status,
         launch_metadata=launch_metadata or {},
         remote_job_id=remote_job_id,
+        submission_started=submission_started,
     )
     registry.save(job)
     return job
@@ -923,6 +925,135 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         assert backend.remote_status_requests == []
 
     asyncio.run(run_reconcile())
+
+
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_recovery_interrupts_unsubmitted_experiment_jobs(tmp_path: Path, subagent: str) -> None:
+    """A restart cannot replay work whose experiment update may be incomplete."""
+
+    async def run_test() -> None:
+        """Publish the interrupted job for judge recovery without invoking it."""
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen(JobEnd.topic, events.append)
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            subagent=subagent,
+            thread_id="unsubmitted-thread",
+            launch_metadata={"experiment_id": "experiment-1", "experiment_job_role": subagent},
+            submission_started=False,
+        )
+        backend = _FakeBackend()
+        service = SubagentService(backends={subagent: backend}, registry=registry, event_bus=event_bus)
+
+        await service.reconcile()
+        await wait_for_callbacks(event_bus)
+
+        interrupted = service.get_job(job.run_id)
+        assert interrupted.status is SubagentJobStatus.INTERRUPTED
+        assert "board state" in (interrupted.response or "")
+        assert "judge" in (interrupted.response or "")
+        assert backend.prompts == []
+        assert len(events) == 1
+        assert events[0].payload["run_id"] == job.run_id
+        assert events[0].payload["status"] == "INTERRUPTED"
+
+    asyncio.run(run_test())
+
+
+def test_recovery_redispatches_unsubmitted_standalone_job(tmp_path: Path) -> None:
+    """Standalone work keeps its backend's normal pending-job recovery."""
+
+    async def run_test() -> None:
+        """Recover a saved task that has no experiment board state to update."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(registry, thread_id="standalone-thread", submission_started=False)
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+        await _wait_for_job(service, job.run_id)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.prompts == [("standalone-thread", job.prompt)]
+
+    asyncio.run(run_test())
+
+
+def test_recovery_preserves_owned_pending_experiment_job(tmp_path: Path) -> None:
+    """Reconciliation leaves a newly scheduled experiment task with its owner."""
+
+    async def run_test() -> None:
+        """Reconcile before the live runner has submitted its accepted task."""
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch(
+            "developer", "Implement the plan.", launch_metadata={"experiment_id": "experiment-1"},
+        )
+        assert not job.submission_started
+
+        await service.reconcile()
+        await _wait_for_job(service, job.run_id)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.prompts == [("thread-1", "Implement the plan.")]
+
+    asyncio.run(run_test())
+
+
+def test_recovery_delegates_submitted_experiment_job_to_backend(tmp_path: Path) -> None:
+    """Submission history keeps ACP's existing restart classification intact."""
+
+    async def run_test() -> None:
+        """A pending status does not erase the durable submission boundary."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            thread_id="submitted-thread",
+            launch_metadata={"experiment_id": "experiment-1"},
+            submission_started=True,
+        )
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=ACPSubagentConfig(type="acp", command="agent", resumable=True),
+            description="Developer",
+        )
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+
+        interrupted = service.get_job(job.run_id)
+        assert interrupted.status is SubagentJobStatus.INTERRUPTED
+        assert "ACP process stopped during the turn" in (interrupted.response or "")
+
+    asyncio.run(run_test())
+
+
+def test_recovery_preserves_remote_experiment_job_identity(tmp_path: Path) -> None:
+    """A saved remote job is recovered rather than interrupted before inspection."""
+
+    async def run_test() -> None:
+        """Use the backend's persisted remote identity even for pending work."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            thread_id="remote-thread",
+            launch_metadata={"experiment_id": "experiment-1"},
+            remote_job_id="remote-1",
+            submission_started=False,
+        )
+        backend = _RecoverableRemoteBackend()
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.restored_jobs == [("remote-thread", "remote-1")]
+        assert backend.remote_result_requests == [("remote-thread", "remote-1")]
+        assert backend.prompts == []
+
+    asyncio.run(run_test())
 
 
 def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:

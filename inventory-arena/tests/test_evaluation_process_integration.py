@@ -239,9 +239,8 @@ def test_evaluator_invocation_observes_persisted_experiment_attempt(tmp_path: Pa
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("failed_save", ["pointer", "status"])
 def test_failed_attempt_persistence_cancels_evaluation_before_invocation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_save: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A scheduled evaluator cannot execute without its experiment receipt pointer."""
     runner = _write_runner(tmp_path, "cancelled_evaluator.py", "sum(numbers)")
@@ -257,16 +256,14 @@ def test_failed_attempt_persistence_cancels_evaluation_before_invocation(
 
     def fail_attempt_save(record: Experiment) -> None:
         """Leave the job store writable while failing the experiment update."""
-        if record.evaluation is not None and (
-            failed_save == "pointer" or record.status is ExperimentStatus.EVALUATE
-        ):
-            raise OSError(f"evaluation {failed_save} write failed")
+        if record.status is ExperimentStatus.EVALUATE:
+            raise OSError("experiment write failed")
         save_experiment(record)
 
     async def run_test() -> None:
         """Allow scheduled tasks to run after the failed dispatch is handled."""
         try:
-            with pytest.raises(OSError, match=f"evaluation {failed_save} write failed"):
+            with pytest.raises(OSError, match="experiment write failed"):
                 await experiments.dispatch(experiment.id, "evaluator")
             await asyncio.sleep(0)
 
@@ -274,12 +271,7 @@ def test_failed_attempt_persistence_cancels_evaluation_before_invocation(
             assert len(jobs) == 1
             assert jobs[0].status is SubagentJobStatus.CANCELLED
             assert invoked_run_ids == []
-            current = experiments.get(experiment.id)
-            assert current.status is ExperimentStatus.DEVELOP
-            if failed_save == "pointer":
-                assert current.evaluation is None
-            else:
-                assert current.evaluation == EvaluationRequest.model_validate_json(jobs[0].prompt)
+            assert experiments.get(experiment.id) == before
             assert not (bundle / "eval").exists()
             assert not list(bundle.parent.glob("evaluation-*.log"))
         finally:
@@ -295,6 +287,7 @@ def test_failed_attempt_persistence_cancels_evaluation_before_invocation(
     experiments = ExperimentService(registry=registry, repo_root=tmp_path, subagents=subagents)
     experiment = experiments.create(name="Cancelled evaluation", slug="cancelled-evaluation")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    before = experiments.get(experiment.id)
     assert experiment.run_dir_path is not None
     bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
     bundle.mkdir()
