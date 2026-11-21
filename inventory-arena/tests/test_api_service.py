@@ -751,6 +751,27 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
     assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
 
 
+def test_api_dispatch_does_not_treat_unexpected_errors_as_conflicts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unexpected service failures retain their server-error status."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    service._subagents.dispatch = AsyncMock(  # type: ignore[method-assign]
+        side_effect=KeyError("unexpected internal lookup"),
+    )
+
+    with TestClient(service.app, raise_server_exceptions=False) as client:
+        response = client.post(
+            f"/api/experiments/{experiment.id}/dispatch",
+            json={"subagent": "developer", "message": "Implement."},
+        )
+
+    assert response.status_code == 500
+    assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+    assert not service._judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
+
+
 def test_api_messages_persist_without_dispatch_and_deduplicate_retries(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

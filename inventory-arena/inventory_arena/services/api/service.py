@@ -21,14 +21,20 @@ from fastmcp import FastMCP
 from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
-from ..errors import OperationError
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..messages import ConversationMessage
-from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
+from ..subagents import (
+    SubagentJobStatus,
+    SubagentNotConnectedError,
+    SubagentPermissionError,
+    SubagentService,
+    SubagentThreadBusyError,
+)
+from .errors import error_details
 from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
@@ -288,14 +294,17 @@ class APIService(ApplicationService):
                     message_id=arguments.message_id,
                     thread_id=arguments.thread_id,
                 )
-            except OperationError as exc:
-                if isinstance(exc.__cause__, ExperimentNotFoundError):
+            except (ExperimentNotFoundError, ValueError, SubagentNotConnectedError, SubagentThreadBusyError) as exc:
+                if isinstance(exc, ExperimentNotFoundError):
                     status_code = status.HTTP_404_NOT_FOUND
-                elif isinstance(exc.__cause__, SubagentNotConnectedError):
+                elif isinstance(exc, SubagentNotConnectedError):
                     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
                 else:
                     status_code = status.HTTP_409_CONFLICT
-                raise HTTPException(status_code=status_code, detail=exc.details) from exc
+                details = error_details(
+                    exc, "dispatch_experiment", {"experiment_id": experiment_id, **arguments.model_dump()},
+                )
+                raise HTTPException(status_code=status_code, detail=details) from exc
             return ExperimentDispatchReceipt.model_validate_json(receipt)
 
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)

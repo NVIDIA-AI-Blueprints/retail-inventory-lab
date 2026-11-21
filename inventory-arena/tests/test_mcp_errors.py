@@ -17,12 +17,12 @@ from langchain_core.runnables import RunnableLambda
 
 from inventory_arena.agent import judge
 from inventory_arena.services.api.mcp import build_judge_mcp_server, build_mcp_server
-from inventory_arena.services.errors import OperationError
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.experiments.service import ExperimentNotFoundError
+from inventory_arena.services.experiments.service import ExperimentNotFoundError, ExperimentParentRequiredError
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_arena.services.subagents import SubagentThreadBusyError
 
 _CASES = [
     ("list_experiments", {}, "experiments", "list_all", False),
@@ -200,17 +200,68 @@ def test_query_error_field_is_data_not_a_tool_failure() -> None:
     asyncio.run(run())
 
 
-def test_operation_rejection_preserves_cause_and_recovery_details() -> None:
-    """Operations raise transport-neutral failures with the original cause."""
+def test_operations_propagate_original_service_rejections() -> None:
+    """Shared operations leave the original exception for each transport to handle."""
     experiments, subagents = MagicMock(), MagicMock()
     cause = ValueError("Missing required metrics.")
     experiments.finalize.side_effect = cause
     operations = ExperimentOperations(experiments, subagents)
 
-    with pytest.raises(OperationError) as raised:
+    with pytest.raises(ValueError) as raised:
         asyncio.run(operations.finish_experiment("experiment-1", {}))
 
-    assert raised.value.__cause__ is cause
-    assert raised.value.details["experiment_id"] == "experiment-1"
-    assert raised.value.details["error"] == str(cause)
-    assert raised.value.details["suggested_action"]
+    assert raised.value is cause
+
+
+def test_mcp_formats_service_rejection_with_recovery_details() -> None:
+    """MCP adds actionable context directly to the original service failure."""
+    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
+    experiments.finalize.side_effect = ValueError("Missing required metrics.")
+
+    async def run() -> None:
+        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
+            result = await client.call_tool(
+                "finish_experiment", {"experiment_id": "experiment-1", "metrics": {}}, raise_on_error=False,
+            )
+        assert result.is_error
+        details = json.loads(result.content[0].text)
+        assert details["error"] == "Missing required metrics."
+        assert details["experiment_id"] == "experiment-1"
+        assert details["finalized"] is False
+        assert details["suggested_action"]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments", "error", "expected"),
+    [
+        (
+            "create_experiment", {"name": "Child", "slug": "child"},
+            ExperimentParentRequiredError(["parent-1", "parent-2"]),
+            {"created": False, "slug": "child", "available_parent_ids": ["parent-1", "parent-2"]},
+        ),
+        (
+            "dispatch_experiment", {"experiment_id": "experiment-1", "subagent": "developer"},
+            SubagentThreadBusyError("developer", "thread-1", ("active-run",)),
+            {"scheduled": False, "thread_id": "thread-1", "active_run_ids": ["active-run"]},
+        ),
+    ],
+)
+def test_mcp_preserves_domain_recovery_fields(tool, arguments, error, expected) -> None:
+    """Original domain exceptions retain the identifiers needed to correct a call."""
+    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
+    if tool == "dispatch_experiment":
+        experiments.dispatch = AsyncMock(side_effect=error)
+    else:
+        experiments.create.side_effect = error
+
+    async def run() -> None:
+        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
+            result = await client.call_tool(tool, arguments, raise_on_error=False)
+        assert result.is_error
+        details = json.loads(result.content[0].text)
+        assert {key: details[key] for key in expected} == expected
+        assert details["suggested_action"]
+
+    asyncio.run(run())
