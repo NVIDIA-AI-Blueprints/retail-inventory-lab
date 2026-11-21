@@ -1,42 +1,14 @@
 # Plan: Experiment conversation and live agent steering
 
-Status: partially implemented. The shared conversation and Dashboard chat view
-are being added before the managed judge migration, following the updated user
-request. The existing judge still reviews completed workers and chooses
-transitions. Moving it into a managed subagent remains in
-[Judge subagent and automatic experiment progression](judge-subagent-plan.md).
-
-## Implemented baseline
-
-- Each experiment stores an ordered conversation of user messages, worker final
-  responses, and judge replies, labelled with their actual authors.
-- `dispatch_experiment` accepts an optional `message` to append before dispatch.
-  It passes a saved conversation snapshot and experiment paths to the worker.
-  Both developer and judge receive the public experiment history.
-- Evaluation accepts the same history and ignores it. The configured project
-  scripts, fixed candidate, and shared settings continue to control execution.
-- The Dashboard shows the conversation, lets users add messages, and represents
-  running workers with labelled pending messages and spinners. Worker messages
-  open the existing run detail view.
-- ACP output preserves the last distinct assistant message when the adapter
-  supplies message IDs, while keeping intermediate updates in run activity.
-  Adapters that omit message IDs retain accumulated assistant text; no final
-  boundary is inferred from prose. Response caching preserves the final text.
-
-`ExperimentService` owns the conversation and board state. `SubagentService`
-owns workers and their saved inputs and results. Messages are stored with the
-experiment using the existing registry; no additional chat service or message
-registry is required. A message has an ID, author, content, creation time, and
-an optional linked run ID. Stable completion IDs prevent duplicate final replies.
-Running placeholders come from job state rather than permanent chat messages.
-
-The user can add a message while work is running, but that alone does not inject
-it into the active ACP turn. Dispatch snapshots remain unchanged; the next
-worker receives the updated history. Live steering is future work below.
+Status: remaining work only. Shared conversations, worker history snapshots,
+the Dashboard chat view, and formatted evaluation replies are implemented.
+Messages added during a run currently reach the next invocation; live delivery
+is still pending. The existing judge still chooses transitions through its
+inbox service.
 
 ## Remaining work and order
 
-1. Finish the managed judge migration in its own plan. Preserve shared public
+1. Finish the [managed judge migration](judge-subagent-plan.md). Preserve shared public
    history while keeping unrelated manager conversations and private run
    activity separate. The judge will review evaluated policies for reward
    hacking before promoting successful results.
@@ -151,20 +123,6 @@ drafts, keyboard access, safe text rendering, and scroll position. Only follow
 new replies automatically when the user is already reading the latest message.
 
 ## Acceptance checks
-
-For the current baseline:
-
-- User, worker, and judge entries retain their actual author and original text.
-- Developer and judge inputs include the experiment conversation; the evaluator
-  accepts it without using its prose to construct execution arguments.
-- Duplicate completion events do not duplicate final messages. Cached responses
-  retain their content, and historical gaps are not filled with invented text.
-- Running jobs show a pending message that resolves after completion, failure,
-  cancellation, or interruption. Selecting a worker message opens that run.
-- Adding a message during work preserves it for the next dispatch without
-  claiming live delivery to the current turn.
-
-For future steering and log work:
 
 - Confirm capability and adapter behavior before enabling steering. Test missing
   support, unsupported methods, uncertain delivery, repeated requests, ordered

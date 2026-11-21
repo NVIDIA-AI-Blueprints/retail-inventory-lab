@@ -8,7 +8,8 @@ first validation case, rather than baking that paper's model into the skill.
 
 ## Scope and ownership
 
-- Add the skill under `agent/src/project_template/.agents/skills/`, with a
+- Add the skill under
+  `inventory-arena/inventory_arena/project_template/.agents/skills/`, with a
   trigger that covers requests to recreate, reproduce, or adapt a published
   inventory experiment. Keep the skill focused on paper analysis and experiment
   design; link to `inventory-policy-development` for implementation and
