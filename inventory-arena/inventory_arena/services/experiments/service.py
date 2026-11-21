@@ -383,7 +383,7 @@ class ExperimentService(ApplicationService):
         return [
             ExperimentStatusDetail(
                 status=status,
-                label="Evaluation" if status is ExperimentStatus.EVALUATE else status.value.title(),
+                label=status.value.title(),
                 description=status.description,
                 terminal=status in TERMINAL_EXPERIMENT_STATUSES,
                 tone=status.tone,
