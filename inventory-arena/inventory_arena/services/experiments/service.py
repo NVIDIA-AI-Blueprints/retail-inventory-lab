@@ -25,6 +25,12 @@ from ..subagents.backends.evaluation.contract import (
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
 from ..subagents.models import SubagentJob, SubagentJobStatus
+from .errors import (
+    ExperimentActionRejectedError,
+    ExperimentNotFoundError,
+    ExperimentParentRequiredError,
+    InvalidExperimentTransitionError,
+)
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -58,36 +64,6 @@ TERMINAL_EXPERIMENT_STATUSES = frozenset({ExperimentStatus.SUCCESS, ExperimentSt
 ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
     source: _ALL_EXPERIMENT_STATUSES - {source} for source in ExperimentStatus
 }
-
-
-class ExperimentActionRejectedError(ValueError):
-    """Raised when experiment state rejects a requested lifecycle action."""
-
-
-class InvalidExperimentTransitionError(ExperimentActionRejectedError):
-    """Raised when an experiment lifecycle transition is not allowed."""
-
-    def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
-        self.experiment_id: str = experiment_id
-        self.current: ExperimentStatus = current
-        self.requested: ExperimentStatus = requested
-        super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
-
-
-class ExperimentNotFoundError(KeyError):
-    """Raised when an experiment ID is not present in the registry."""
-
-    def __init__(self, experiment_id: str) -> None:
-        self.experiment_id: str = experiment_id
-        super().__init__(experiment_id)
-
-
-class ExperimentParentRequiredError(ValueError):
-    """Raised when a noninitial experiment omits its parent."""
-
-    def __init__(self, available_parent_ids: list[str]) -> None:
-        self.available_parent_ids: tuple[str, ...] = tuple(available_parent_ids)
-        super().__init__("A parent experiment is required after the first experiment.")
 
 
 class ExperimentService(ApplicationService):

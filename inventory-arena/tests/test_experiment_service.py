@@ -23,12 +23,12 @@ from inventory_arena.services.experiments import (
     ExperimentParentRequiredError,
     ExperimentService,
     ExperimentStatus,
-    Stop,
 )
 from inventory_arena.services.experiments.events import (
     ExperimentResultsChanged,
     ExperimentStatusChanged,
     ExperimentUpdated,
+    Stop,
 )
 from inventory_arena.services.experiments.service import (
     ALLOWED_TRANSITIONS,

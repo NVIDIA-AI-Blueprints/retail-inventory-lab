@@ -18,9 +18,9 @@ from langchain_core.runnables import RunnableLambda
 from inventory_arena.agent import judge
 from inventory_arena.services.api.mcp import build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments.errors import ExperimentNotFoundError
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.experiments.service import ExperimentNotFoundError
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.subagents import SubagentThreadBusyError
 
