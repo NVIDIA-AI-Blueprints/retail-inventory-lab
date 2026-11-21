@@ -772,15 +772,10 @@ function renderArtifactActions(activity) {
     ["plan", "Plan", activity.plan_markdown],
     ["report", "Report", activity.report_markdown],
   ].filter(([, , markdown]) => markdown);
-  if (!actions.length) return "";
-  return `
-    <section class="mt-8">
-      <h2 class="mb-3 border-b border-slate-200 pb-2 text-sm font-semibold dark:border-white/10">Documents</h2>
-      <div class="flex flex-wrap gap-2">${actions.map(([kind, label]) => `
-        <wa-button type="button" variant="neutral" size="small" data-artifact-kind="${kind}">
-          View ${label.toLowerCase()}
-        </wa-button>`).join("")}</div>
-    </section>`;
+  return actions.map(([kind, label]) => `
+    <wa-button type="button" variant="neutral" size="small" data-artifact-kind="${kind}">
+      View ${label.toLowerCase()}
+    </wa-button>`).join("");
 }
 
 async function showArtifact(kind) {
@@ -897,23 +892,6 @@ function renderConversationComposer(experiment) {
       <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">${canDispatch ? "Each run receives the experiment conversation." : "New messages are saved for the next run."}</p>
       <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
     </form>`;
-}
-
-function renderJobs(title, jobs) {
-  if (!jobs.length) return "";
-  const newestFirst = [...jobs].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
-  return `
-    <section class="mt-7">
-      <h3 class="mb-3 text-sm font-semibold">${escapeHtml(title)}</h3>
-      <div class="space-y-2">${newestFirst.map((job) => `
-        <button type="button" data-job-run-id="${escapeHtml(job.run_id)}" class="subagent-job-card group w-full flex-col items-stretch rounded-lg border border-slate-200 p-3 text-left transition hover:border-nvidia/70 hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia dark:border-white/10 dark:hover:border-nvidia/70 dark:hover:bg-white/[0.04]" aria-label="View details for ${escapeHtml(jobRoleLabel(job))} job ${escapeHtml(job.run_id)}">
-          <div class="flex min-w-0 items-center gap-2">
-            <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
-            <span class="status-pill shrink-0 ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
-          </div>
-          <p class="mt-1 line-clamp-2 text-left text-sm leading-4 text-slate-600 dark:text-slate-300">${escapeHtml(job.messages?.at(-1)?.content ?? job.prompt ?? "")}</p>
-        </button>`).join("")}</div>
-    </section>`;
 }
 
 function judgeState(judge) {
@@ -1081,29 +1059,19 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
-          ${canDelete ? `<div class="shrink-0 text-right">
+          <div class="text-right">
             <div class="flex flex-wrap justify-end gap-2">
-              <wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>
+              ${renderArtifactActions(activity)}
+              ${canDelete ? `<wa-button type="button" variant="danger" appearance="outlined" size="small" data-delete-experiment-id="${escapeHtml(experiment.id)}">Delete experiment</wa-button>` : ""}
             </div>
-            <p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-experiment-action-feedback role="status" aria-live="polite"></p>
-          </div>` : ""}
+            ${canDelete ? '<p class="mt-1 min-h-4 text-xs text-red-600 dark:text-red-400" data-experiment-action-feedback role="status" aria-live="polite"></p>' : ""}
+          </div>
         </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
         ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
         ${renderConversation(activity)}
         ${renderConversationComposer(experiment)}
         <div class="mt-6 grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
-        ${renderArtifactActions(activity)}
-        <details class="mt-7 rounded-lg border border-slate-200 p-3 dark:border-white/10">
-          <summary class="cursor-pointer text-sm font-medium">Experiment details and runs</summary>
-          <dl class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-            <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.created_at))}</dd></div>
-            <div><dt class="text-xs text-slate-400">Updated</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.updated_at))}</dd></div>
-            <div class="sm:col-span-2"><dt class="text-xs text-slate-400">Parent experiment</dt><dd class="mt-1 font-mono text-xs">${escapeHtml(experiment.parent_id ?? "None")}</dd></div>
-          </dl>
-          ${renderJobs("Development jobs", activity.developer_jobs ?? [])}
-          ${renderJobs("Evaluation jobs", activity.evaluator_jobs ?? [])}
-        </details>
       </article>`;
     updateConversationMessageLimits();
     const conversationLog = detailContent.querySelector("[data-conversation-log]");

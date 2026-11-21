@@ -154,13 +154,12 @@ test("conversation shows active evaluation and preserves run details", async () 
 
   await context.showExperimentDetail(experiment.id);
 
-  assert.match(context.detailContent.innerHTML, /Development jobs/);
-  assert.match(context.detailContent.innerHTML, /Evaluation jobs/);
+  assert.doesNotMatch(context.detailContent.innerHTML, /Experiment details and runs|Development jobs|Evaluation jobs/);
   assert.match(context.detailContent.innerHTML, /data-job-run-id="evaluation\/run 1"/);
   assert.match(context.detailContent.innerHTML, /View Evaluation run details/);
   assert.match(context.detailContent.innerHTML, /conversation-message__spinner/);
   assert.match(context.detailContent.innerHTML, /Working…/);
-  assert.equal((context.detailContent.innerHTML.match(/data-job-run-id=/g) ?? []).length, 3);
+  assert.equal((context.detailContent.innerHTML.match(/data-job-run-id=/g) ?? []).length, 1);
   assert.match(context.detailContent.innerHTML, /data-delete-experiment-id="experiment-1"/);
   assert.doesNotMatch(context.detailContent.innerHTML, /data-(?:stop|restart)-experiment-id/);
 
