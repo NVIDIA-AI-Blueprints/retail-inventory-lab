@@ -17,12 +17,12 @@ from typing_extensions import override
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..messages import ConversationMessage
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
 from ..subagents.models import SubagentJob, SubagentJobStatus
+from .conversation import ConversationMessage
 from .errors import (
     ExperimentActionRejectedError,
     ExperimentNotFoundError,

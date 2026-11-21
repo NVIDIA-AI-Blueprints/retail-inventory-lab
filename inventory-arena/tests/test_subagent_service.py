@@ -16,7 +16,7 @@ import pytest
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
-from inventory_arena.services.messages import ConversationMessage
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     ACPSubagentBackend,

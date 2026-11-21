@@ -23,10 +23,10 @@ from typing_extensions import override
 from ...config import APIConfig, MetricDefinition
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments.conversation import ConversationMessage
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
-from ..messages import ConversationMessage
 from ..subagents import (
     SubagentJobStatus,
     SubagentNotConnectedError,

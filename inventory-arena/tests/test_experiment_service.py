@@ -24,6 +24,7 @@ from inventory_arena.services.experiments import (
     ExperimentService,
     ExperimentStatus,
 )
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.events import (
     ExperimentResultsChanged,
     ExperimentStatusChanged,
@@ -36,7 +37,6 @@ from inventory_arena.services.experiments.service import (
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
     JUDGE_ACTION_ID_METADATA_KEY,
 )
-from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend

@@ -25,9 +25,9 @@ from inventory_arena.services.api.events import Stop
 from inventory_arena.services.api.service import APIService, _EmbeddedUvicornServer
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentStatus
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeBlock, JudgeInboxItem
-from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     SubagentActivity,

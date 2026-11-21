@@ -19,7 +19,7 @@ from typing_extensions import override
 from ...config import REPO_ROOT, SUBAGENT_STORE, EvaluationConfig, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
-from ..messages import ConversationMessage
+from ..experiments.conversation import ConversationMessage
 from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..messages import ConversationMessage
+from ..experiments.conversation import ConversationMessage
 
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 ExperimentJobRole: TypeAlias = Literal["developer", "evaluator"]

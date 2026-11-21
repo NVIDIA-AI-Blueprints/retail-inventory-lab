@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Public conversation messages shared by experiments and their workers."""
+"""Conversation messages owned by experiments and passed to their workers."""
 
 from __future__ import annotations
 

@@ -14,9 +14,9 @@ from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
-from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 
 

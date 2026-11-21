@@ -21,10 +21,10 @@ from inventory_arena.config import ACPSubagentConfig
 from inventory_arena.services.api.mcp import JUDGE_LIFECYCLE_TOOL_NAMES, build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentSubagent
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
-from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     ACPSubagentBackend,

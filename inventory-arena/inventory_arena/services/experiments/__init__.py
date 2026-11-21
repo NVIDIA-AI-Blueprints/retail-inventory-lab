@@ -3,21 +3,40 @@
 
 """Experiment service package for Inventory Agent."""
 
-from .errors import (
-    ExperimentActionRejectedError,
-    ExperimentNotFoundError,
-    ExperimentParentRequiredError,
-    InvalidExperimentTransitionError,
-)
-from .models import (
-    Experiment,
-    ExperimentStatus,
-    ExperimentStatusDetail,
-    ExperimentSubagent,
-)
-from .service import ExperimentService
+from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .conversation import ConversationMessage
+    from .errors import (
+        ExperimentActionRejectedError,
+        ExperimentNotFoundError,
+        ExperimentParentRequiredError,
+        InvalidExperimentTransitionError,
+    )
+    from .models import (
+        Experiment,
+        ExperimentStatus,
+        ExperimentStatusDetail,
+        ExperimentSubagent,
+    )
+    from .service import ExperimentService
+
+_EXPORT_MODULES = {
+    "ConversationMessage": ".conversation",
+    "Experiment": ".models",
+    "ExperimentActionRejectedError": ".errors",
+    "ExperimentNotFoundError": ".errors",
+    "ExperimentParentRequiredError": ".errors",
+    "ExperimentService": ".service",
+    "ExperimentStatus": ".models",
+    "ExperimentStatusDetail": ".models",
+    "ExperimentSubagent": ".models",
+    "InvalidExperimentTransitionError": ".errors",
+}
 
 __all__ = [
+    "ConversationMessage",
     "Experiment",
     "ExperimentActionRejectedError",
     "ExperimentNotFoundError",
@@ -28,3 +47,15 @@ __all__ = [
     "ExperimentSubagent",
     "InvalidExperimentTransitionError",
 ]
+
+
+def __getattr__(name: str) -> object:
+    """Load public exports without starting service imports for a message model."""
+    module_name = _EXPORT_MODULES.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    # Worker models use the conversation type. Eager service imports here would
+    # load the worker package again before those models have finished importing.
+    value: object = getattr(import_module(module_name, __name__), name)
+    globals()[name] = value
+    return value

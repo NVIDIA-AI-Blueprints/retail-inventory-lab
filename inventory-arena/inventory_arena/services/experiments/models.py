@@ -14,8 +14,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from ..messages import ConversationMessage
 from ..subagents.backends.evaluation.contract import EvaluationRequest
+from .conversation import ConversationMessage as ConversationMessage
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
