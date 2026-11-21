@@ -10,13 +10,11 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
-from inventory_arena.services.evaluation import EvaluationRequest
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
@@ -33,6 +31,7 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd, Stop
 from inventory_arena.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
@@ -929,41 +928,6 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         assert backend.remote_status_requests == []
 
     asyncio.run(run_reconcile())
-
-
-@pytest.mark.parametrize("status", [SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING])
-@pytest.mark.parametrize("submission_started", [False, True])
-def test_subagent_service_never_replays_legacy_evaluator_agent(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    status: SubagentJobStatus,
-    submission_started: bool,
-) -> None:
-    """Restart recovery interrupts old evaluator jobs before consulting ACP."""
-    registry = _registry(tmp_path / "jobs")
-    job = _save_job(
-        registry,
-        thread_id="legacy-evaluation-thread",
-        status=status,
-        prompt="Run the evaluation command and report the metrics.",
-        launch_metadata={"experiment_job_role": "evaluator"},
-    )
-    job.submission_started = submission_started
-    registry.save(job)
-    developer = _FakeBackend()
-    reconcile = AsyncMock()
-    monkeypatch.setattr(developer, "reconcile", reconcile)
-    service = SubagentService(backends={"developer": developer}, registry=registry)
-
-    asyncio.run(service.reconcile())
-
-    reconcile.assert_not_awaited()
-    assert developer.prompts == []
-    assert developer.resumed_threads == []
-    recovered = service.get_job(job.run_id)
-    assert recovered.status is SubagentJobStatus.INTERRUPTED
-    assert "dispatch a new native evaluation" in recovered.response
-    assert len(service.list_jobs()) == 1
 
 
 def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:

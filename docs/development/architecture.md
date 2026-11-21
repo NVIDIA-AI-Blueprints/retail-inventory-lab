@@ -111,6 +111,10 @@ excluding prior results and caches, then validates a generic receipt. Inventory
 Lab is the default adapter; project scripts own tool-specific settings and
 commands. See the [runner contract](../arena/reference.md#evaluation-runner).
 
+The implementation lives in `services/subagents/backends/evaluation/`:
+`backend.py` manages execution, while `contract.py` defines request/result
+models, input hashing, and result validation.
+
 Evaluation uses no model or ACP session. The subagent service owns execution,
 logs, cancellation, and recovery for both kinds of jobs. The runner starts
 locally and owns any SSH/Slurm execution, remote cleanup, and result collection;

@@ -16,11 +16,15 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, EvaluationConfig, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
-from ..evaluation import evaluation_input_hashes, validate_evaluation_result, validate_policy_bundle
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
+from ..subagents.backends.evaluation.contract import (
+    EvaluationRequest,
+    evaluation_input_hashes,
+    validate_evaluation_result,
+    validate_policy_bundle,
+)
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
-from .evaluation import EvaluationSpec
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -601,7 +605,7 @@ class ExperimentService(ApplicationService):
             # changes must not rewrite the paths in the earlier job's history.
             result_path = self.artifact_path(bundle_path / "eval" / request_id / "evaluation.json")
             result_path = result_path.relative_to(self._repo_root)
-            spec = EvaluationSpec(
+            spec = EvaluationRequest(
                 request_id=request_id,
                 run_dir_path=run_dir,
                 evaluation_path=evaluation_path,
@@ -640,7 +644,7 @@ class ExperimentService(ApplicationService):
             self._registry.save(current)
             self._publish(ExperimentResultsChanged(current.to_dict()))
 
-    def _evaluation_task(self, spec: EvaluationSpec) -> str:
+    def _evaluation_task(self, spec: EvaluationRequest) -> str:
         """Serialize the exact process request without natural-language instructions."""
         return spec.model_dump_json()
 
@@ -771,7 +775,7 @@ class ExperimentService(ApplicationService):
         *,
         thread_id: str | None = None,
         action_id: str | None = None,
-        evaluation: EvaluationSpec | None = None,
+        evaluation: EvaluationRequest | None = None,
     ) -> SubagentJob:
         """Dispatch experiment work with durable routing metadata."""
         metadata: dict[str, object] = {

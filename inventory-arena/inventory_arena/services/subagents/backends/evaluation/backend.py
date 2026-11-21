@@ -30,11 +30,9 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ....helpers import resolve_project_path
-from ...evaluation import EvaluationRequest as EvaluationProcessRequest
-from ...evaluation import evaluation_input_hashes, validate_evaluation_paths, validate_evaluation_result
-from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus
-from .protocol import (
+from .....helpers import resolve_project_path
+from ...models import SubagentActivityKind, SubagentJob, SubagentJobStatus
+from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentOperationNotSupported,
@@ -42,6 +40,12 @@ from .protocol import (
     SubagentReconciliationAction,
     SubagentStatus,
     SubagentTurnResult,
+)
+from .contract import (
+    EvaluationRequest,
+    evaluation_input_hashes,
+    validate_evaluation_paths,
+    validate_evaluation_result,
 )
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
@@ -64,7 +68,7 @@ class _ProcessRecord(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    request: EvaluationProcessRequest
+    request: EvaluationRequest
     phase: Literal["launching", "running", "exited", "cancelled", "failed"] = "launching"
     identity: _ProcessIdentity | None = None
     return_code: int | None = None
@@ -118,7 +122,7 @@ class EvaluationProcessBackend:
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Validate and execute a JSON request as a managed process group."""
-        request = EvaluationProcessRequest.model_validate_json(message)
+        request = EvaluationRequest.model_validate_json(message)
         self._validate_request(request)
         actual_hashes = evaluation_input_hashes(
             self._workspace_root, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path,
@@ -198,7 +202,7 @@ class EvaluationProcessBackend:
         if job.thread_id is not None:
             try:
                 record = self._read_record(job.thread_id)
-                expected = EvaluationProcessRequest.model_validate_json(job.prompt)
+                expected = EvaluationRequest.model_validate_json(job.prompt)
                 if record.request != expected:
                     raise ValueError("Saved process request does not match the managed job.")
             except (OSError, ValueError) as error:
@@ -312,7 +316,7 @@ class EvaluationProcessBackend:
         """Set the optional callback for command start and completion events."""
         self._activity_sink = sink
 
-    def _validate_request(self, request: EvaluationProcessRequest) -> None:
+    def _validate_request(self, request: EvaluationRequest) -> None:
         """Validate fixed handoff ownership or the persisted legacy boundary."""
         validate_evaluation_paths(self._workspace_root, request)
         output = resolve_project_path(self._workspace_root, request.result_path.parent)

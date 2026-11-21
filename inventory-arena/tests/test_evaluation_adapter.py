@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from inventory_arena.cli.project_setup import create_project_files
-from inventory_arena.services.evaluation import (
+from inventory_arena.services.subagents.backends.evaluation.contract import (
     EvaluationRequest,
     evaluation_input_hashes,
     validate_evaluation_result,

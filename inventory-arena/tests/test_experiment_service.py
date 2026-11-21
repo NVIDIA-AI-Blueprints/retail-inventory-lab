@@ -14,7 +14,6 @@ from pydantic import ValidationError
 
 from evaluation_test_utils import record_evaluation
 from inventory_arena.config import EvaluationConfig
-from inventory_arena.services.evaluation import validate_evaluation_result
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import (
     Experiment,
@@ -38,7 +37,10 @@ from inventory_arena.services.experiments.service import (
 )
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
-from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessRequest
+from inventory_arena.services.subagents.backends.evaluation.contract import (
+    EvaluationRequest,
+    validate_evaluation_result,
+)
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -950,7 +952,7 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path, evalu
         assert job.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
         assert job.launch_metadata["evaluation_result_path"] == current.evaluation.result_path.as_posix()
         assert subagents.dispatches[-1]["thread_id"] is None
-        request = EvaluationProcessRequest.model_validate_json(job.prompt)
+        request = EvaluationRequest.model_validate_json(job.prompt)
         assert request.evaluation_path == Path("evaluation")
         assert request.inputs == {"policy_bundle": experiment.run_dir_path / "policy-bundle"}
         assert request.run_dir_path == experiment.run_dir_path
@@ -1003,7 +1005,7 @@ def test_evaluation_runner_configuration_is_snapshotted_in_persisted_request(tmp
             experiment.id, "evaluator",
         )
 
-        request = EvaluationProcessRequest.model_validate_json(job.prompt)
+        request = EvaluationRequest.model_validate_json(job.prompt)
         assert request.runner == ["bash", "scripts/site.sh"]
         reloaded = _service(tmp_path).get(experiment.id)
         assert reloaded.evaluation is not None
@@ -1475,7 +1477,7 @@ def test_policy_bundle_symlink_does_not_prevent_reading_history_or_cancelling(tm
 
         assert restored.evaluation == spec
         assert service.artifact_path(spec.result_path).read_bytes() == receipt
-        assert EvaluationProcessRequest.model_validate_json(job.prompt).request_id == spec.request_id
+        assert EvaluationRequest.model_validate_json(job.prompt).request_id == spec.request_id
         await service.cancel(experiment.id)
         assert service.get(experiment.id).status is ExperimentStatus.FAIL
         assert job.status is SubagentJobStatus.CANCELLED
@@ -1518,7 +1520,7 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         assert not service.artifact_path(current.result_path).exists()
         assert old_receipt.read_bytes() == receipt_bytes
         assert service.artifact_path(old_spec.result_path) == old_receipt
-        historical_request = EvaluationProcessRequest.model_validate_json(old_job.prompt)
+        historical_request = EvaluationRequest.model_validate_json(old_job.prompt)
         assert service.artifact_path(historical_request.result_path).read_bytes() == receipt_bytes
         assert current.result_path.parent.parent.parent == experiment.run_dir_path / "policy-bundle"
         with pytest.raises(ValueError, match="inputs changed"):

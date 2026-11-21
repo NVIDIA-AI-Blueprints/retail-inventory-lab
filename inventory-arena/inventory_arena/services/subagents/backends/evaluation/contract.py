@@ -23,7 +23,7 @@ from pydantic import (
     model_validator,
 )
 
-from ..helpers import resolve_project_path
+from .....helpers import resolve_project_path
 
 
 def _json_number(value: object) -> float:

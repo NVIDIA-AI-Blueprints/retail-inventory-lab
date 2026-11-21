@@ -15,9 +15,9 @@ from typing import Any
 
 import pytest
 
-import inventory_arena.services.subagents.backends.evaluation as evaluation_module
-from inventory_arena.services.evaluation import evaluation_input_hashes
-from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend, EvaluationProcessRequest
+import inventory_arena.services.subagents.backends.evaluation.backend as evaluation_module
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest, evaluation_input_hashes
 from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction
 from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
@@ -73,7 +73,7 @@ raise SystemExit(7 if mode == 'nonzero' else 0)
 """
 
 
-def _request(root: Path, mode: str = "success", *, runner: list[str] | None = None) -> EvaluationProcessRequest:
+def _request(root: Path, mode: str = "success", *, runner: list[str] | None = None) -> EvaluationRequest:
     """Freeze a complete toy evaluation program and its declared dataset."""
     evaluation = root / "evaluation"
     evaluation.mkdir(exist_ok=True)
@@ -86,7 +86,7 @@ def _request(root: Path, mode: str = "success", *, runner: list[str] | None = No
     if not script.exists():
         script.write_text(_RUNNER_SOURCE, encoding="utf-8")
     inputs = {"dataset": Path("input.txt")}
-    return EvaluationProcessRequest(
+    return EvaluationRequest(
         evaluation_path=Path("evaluation"),
         inputs=inputs,
         input_hashes=evaluation_input_hashes(root, Path("evaluation"), inputs),
@@ -285,7 +285,7 @@ def test_evaluation_backend_rejects_unsafe_request_before_launch(
     async def run() -> None:
         """Assert validation rejects the request before any child can start."""
         with pytest.raises(ValueError):
-            await backend.prompt(await backend.new(), EvaluationProcessRequest(**request).model_dump_json())
+            await backend.prompt(await backend.new(), EvaluationRequest(**request).model_dump_json())
 
     asyncio.run(run())
     assert calls == []

@@ -7,10 +7,6 @@ Arena is the agent orchestration component of the
 policy discovery through experiment services, managed developer workers, an
 automated judge, a Dashboard, and MCP tools for external managers.
 
-Evaluation uses project scripts with a run-directory input and result receipt.
-Inventory Lab is the default adapter; custom projects can use another tool
-without changing Arena's services. See [evaluation runners](../docs/arena/evaluation-runners.md).
-
 - [Get started with Arena](../docs/arena/getting-started.md)
 - [Run experiments](../docs/arena/experiments.md)
 - [Operate Arena](../docs/arena/operations.md)

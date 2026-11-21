@@ -8,12 +8,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from inventory_arena.services.evaluation import evaluation_input_hashes
 from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
-from inventory_arena.services.experiments.evaluation import EvaluationSpec
 from inventory_arena.services.experiments.models import MetricValue
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
+from inventory_arena.services.subagents.backends.evaluation.contract import (
+    EvaluationRequest,
+    evaluation_input_hashes,
+)
 
 
 def record_evaluation(
@@ -23,7 +25,7 @@ def record_evaluation(
     metrics: dict[str, MetricValue],
     *,
     jobs: dict[str, SubagentJob],
-) -> EvaluationSpec:
+) -> EvaluationRequest:
     """Seed completed evaluation evidence without running a simulator or worker.
 
     API and metric integration tests exercise consumers of completed evaluations.
@@ -40,7 +42,7 @@ def record_evaluation(
     service.artifact_path(candidate).write_text("candidate\n", encoding="utf-8")
     (evaluation / "run.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
     result_path = experiment.run_dir_path / "fixture-evaluation" / "evaluation.json"
-    spec = EvaluationSpec(
+    spec = EvaluationRequest(
         request_id=f"fixture-{experiment_id}",
         evaluation_path=evaluation_path,
         inputs={"candidate": candidate},

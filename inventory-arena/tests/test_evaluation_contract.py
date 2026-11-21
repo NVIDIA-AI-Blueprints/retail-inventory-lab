@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from inventory_arena.services.evaluation import (
+from inventory_arena.services.subagents.backends.evaluation.contract import (
     EvaluationRequest,
     EvaluationResult,
     evaluation_input_hashes,
@@ -21,7 +21,6 @@ from inventory_arena.services.evaluation import (
     validate_evaluation_paths,
     validate_evaluation_result,
 )
-from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessRequest
 
 
 def _request(root: Path) -> EvaluationRequest:
@@ -73,7 +72,6 @@ def test_evaluation_contract_is_generic_and_validates_complete_result(tmp_path: 
 
     result = validate_evaluation_result(tmp_path, request)
 
-    assert EvaluationProcessRequest is EvaluationRequest
     assert request.schema_version == 1
     assert request.evaluation_path == Path("evaluation")
     assert request.request_path == Path("runs/evaluation-1.request.json")

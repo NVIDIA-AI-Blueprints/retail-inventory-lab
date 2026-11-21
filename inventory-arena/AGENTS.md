@@ -19,7 +19,9 @@ External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
 as managed ACP subprocesses. Evaluation runs through the built-in process
 backend in `SubagentService`, which launches the configured project runner with
-the experiment's absolute run directory as its only appended argument. Arena
+the experiment's absolute run directory as its only appended argument. Its
+backend, request/result models, and validation live together in
+`services/subagents/backends/evaluation/`. Arena
 infers the final candidate at `<experiment.run_dir_path>/policy-bundle`, hashes
 that folder and the project's root `evaluation/` directory, and validates a
 generic receipt. Prior `policy-bundle/eval/` outputs and caches are excluded.

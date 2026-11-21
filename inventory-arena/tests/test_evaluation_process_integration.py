@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 
 from inventory_arena.config import EvaluationConfig, MetricCatalog, MetricDefinition
-from inventory_arena.services.evaluation import EvaluationRequest, evaluation_input_hashes
 from inventory_arena.services.experiments import (
     Experiment,
     ExperimentActionRejectedError,
@@ -22,6 +21,7 @@ from inventory_arena.services.experiments import (
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest, evaluation_input_hashes
 
 _RUNNER_SOURCE = '''\
 """Evaluate a numeric candidate using an independent project's scoring rule."""
