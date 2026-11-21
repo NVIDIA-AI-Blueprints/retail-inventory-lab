@@ -82,12 +82,11 @@ class _FakeSubagentService:
         if subagent_name == "evaluator":
             if thread_id is not None:
                 raise ValueError("Evaluator dispatch does not accept a thread_id.")
-            assert run_dir is not None
-            request = self._evaluation_backend.prepare_request(run_dir)
+            assert run_dir is not None and src_dir is not None
+            request = self._evaluation_backend.prepare_request(run_dir, src_dir)
             task = request.model_dump_json()
             metadata.update(
                 evaluation_request_id=request.request_id,
-                evaluation_result_path=request.result_path.as_posix(),
                 evaluation_log_path=request.log_path.as_posix(),
             )
         job = SubagentJob(
@@ -668,9 +667,8 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
         assert judge_inbox.cleared_thread_ids == ["developer-thread", "developer-thread"]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
     else:
-        assert payload["experiment"]["evaluation"]["inputs"] == {
-            "policy_bundle": f"{experiment.run_dir_path}/policy-bundle",
-        }
+        assert payload["experiment"]["evaluation"]["run_dir_path"] == str(experiment.run_dir_path)
+        assert payload["experiment"]["evaluation"]["src_dir_path"] == str(experiment.src_dir_path)
         assert judge_inbox.cleared_experiment_ids == [experiment.id, experiment.id]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
 
@@ -913,7 +911,10 @@ def test_api_restart_stops_active_workers_and_returns_clean_draft(
     service, _ = _api_service(tmp_path, monkeypatch)
     experiment = service._experiments.list_all()[0]
     assert experiment.evaluation is not None
-    previous_receipt = service._experiments.artifact_path(experiment.evaluation.result_path)
+    assert experiment.run_dir_path is not None
+    previous_receipt = service._experiments.artifact_path(
+        experiment.run_dir_path / "fixture-evaluation/evaluation.json",
+    )
     receipt_bytes = previous_receipt.read_bytes()
     # Seed the fixture before TestClient starts its event loop.
     experiment.status = active_status

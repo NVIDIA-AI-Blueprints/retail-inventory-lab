@@ -127,22 +127,21 @@ the developer's cluster connection is already configured.
 Inspect the existing launcher and its adapter before editing. Preserve unrelated
 customizations and the shared scenario, horizon, protocol, reserved seeds,
 batching, and policy seed unless the user requested changes to them. Keep
-site-specific launcher helpers in `evaluation/` so Arena hashes their code;
+site-specific launcher helpers in `evaluation/` so the project adapter hashes their code;
 write generated job scripts, logs, and staging state outside hashed input trees.
 
 The launcher must preserve Arena's execution contract:
 
-- Arena starts it from the project root with one final positional argument:
-  the absolute experiment run directory. The final candidate is always its
-  `policy-bundle/` child. Map the run directory to the staged remote project;
+- Arena starts it from the project root with two final positional arguments:
+  the absolute experiment run directory, then the absolute source directory. The final candidate is always its
+  `policy-bundle/` child for the default adapter. Map both directories to the staged remote project;
   do not pass a local absolute path to a different filesystem. There is no
   external request JSON file.
-- Preserve `ARENA_EVALUATION_REQUEST_ID` and
-  `ARENA_EVALUATION_INPUT_DIGEST`. The latter is SHA-256 of sorted, compact JSON
-  mapping logical project-relative input paths to their SHA-256 file hashes.
-  Map `ARENA_EVALUATION_OUTPUT_DIR` to the remote attempt directory under
-  `policy-bundle/eval/<request-id>/`. Run the adapter from the remote project
-  root so logical input paths and hashes remain identical.
+- Preserve `ARENA_EVALUATION_REQUEST_ID`. Map `ARENA_RUN_DIR` and `ARENA_SRC_DIR`
+  to the remote run and source directories as well as mapping the positional
+  arguments. Run the adapter from the remote project root. The script owns
+  input hashes and selects its output directory, by default
+  `policy-bundle/eval/<request-id>/`.
 - Use shared storage only after verifying its mapping on compute nodes.
   Otherwise stage the complete `evaluation/` directory, the fixed policy
   folder, and required runtime/dependency files with logical paths intact.
@@ -165,12 +164,13 @@ The launcher must preserve Arena's execution contract:
   until completion. Wait for that job's terminal state and successful exit;
   submission acceptance or an empty queue alone does not establish success.
 - Retrieve the complete result tree, including `evaluation.json` and every
-  referenced artifact, into the exact local `ARENA_EVALUATION_OUTPUT_DIR` path.
-  Preserve previous attempts. Historical receipts from older linked handoffs
-  remain accessible at their persisted canonical paths; new exports are real
-  directories.
-  Return zero only after successful execution and collection; preserve failures
-  as nonzero exits. Keep the real receipt and its output-relative artifact paths.
+  referenced artifact, into the corresponding local attempt directory.
+  Preserve previous attempts. Return zero only after successful execution and
+  collection; preserve failures as nonzero exits. Print one final result JSON
+  object to stdout, containing `status: complete`, the supplied `request_id`,
+  and finite numeric `metrics`. Send SSH/Slurm progress, diagnostics, and errors
+  to stderr so they cannot corrupt the final JSON message. Preserve the real
+  receipt and its output-relative artifact paths.
 - Keep the local launcher alive with `TERM`/`INT` cleanup that cancels only its
   own recorded Slurm job and stops its local children. Arena owns the local
   process group and allows two seconds before forced termination; use bounded

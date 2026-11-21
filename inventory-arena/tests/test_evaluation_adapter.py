@@ -19,11 +19,14 @@ import pytest
 import yaml
 
 from inventory_arena.cli.project_setup import create_project_files
-from inventory_arena.services.subagents.backends.evaluation.contract import (
-    EvaluationRequest,
-    evaluation_input_hashes,
-    validate_evaluation_result,
-)
+from inventory_arena.project_template.evaluation.evaluation_contract import EvaluationRequest
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationResult
+
+
+def _read_result(request: EvaluationRequest) -> EvaluationResult:
+    """Read the receipt written by the project script, without backend validation."""
+    return EvaluationResult.model_validate_json((request.output_directory / "evaluation.json").read_text())
+
 
 _EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
 
@@ -57,12 +60,15 @@ def test_default_runner_owns_all_native_settings_and_protocol(
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", f"{binary_directory}{os.pathsep}{os.environ['PATH']}")
 
-    subprocess.run(["bash", "evaluation/run.sh", str(tmp_path / "runs" / "attempt")], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["bash", "evaluation/run.sh", str(tmp_path / "runs/attempt"), str(tmp_path / "src/attempt")],
+        cwd=tmp_path, check=True,
+    )
 
     command = json.loads((tmp_path / "runner-arguments.json").read_text())
     assert command[:3] == ["run", "python", "evaluation/evaluate_inventory_lab.py"]
-    assert command[-1:] == [str(tmp_path / "runs" / "attempt")]
-    assert dict(zip(command[3:-1:2], command[4:-1:2], strict=True)) == {
+    assert command[-2:] == [str(tmp_path / "runs" / "attempt"), str(tmp_path / "src" / "attempt")]
+    assert dict(zip(command[3:-2:2], command[4:-2:2], strict=True)) == {
         "--scenario": "constrained_economic_sku_classes",
         "--horizon": "545" if evaluator_project == "examples" else "455",
         "--device": "cuda" if evaluator_project == "examples" else "cpu",
@@ -111,24 +117,8 @@ def adapter_project(
     bundle.mkdir(parents=True)
     (bundle / "policy.py").write_text("def load_policy(bundle_dir): pass\n", encoding="utf-8")
     (tmp_path / "evaluation" / "protocol.yaml").write_text("episode_seeds: [11]\n", encoding="utf-8")
-    run_dir = Path("runs/attempt")
-    inputs = {"policy_bundle": run_dir / "policy-bundle"}
-    request = EvaluationRequest(
-        request_id="adapter-test",
-        evaluation_path=Path("evaluation"),
-        inputs=inputs,
-        input_hashes=evaluation_input_hashes(tmp_path, Path("evaluation"), inputs, run_dir_path=run_dir),
-        run_dir_path=run_dir,
-        runner=["bash", "evaluation/run.sh"],
-        result_path=run_dir / "policy-bundle/eval/adapter-test/evaluation.json",
-        log_path=run_dir / "evaluation-adapter-test.log",
-    )
-    monkeypatch.setenv("ARENA_EVALUATION_REQUEST_ID", request.request_id)
-    digest = hashlib.sha256(
-        json.dumps(request.input_hashes, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-    monkeypatch.setenv("ARENA_EVALUATION_INPUT_DIGEST", digest)
-    monkeypatch.setenv("ARENA_EVALUATION_OUTPUT_DIR", str(tmp_path / request.result_path.parent))
+    monkeypatch.setenv("ARENA_EVALUATION_REQUEST_ID", "adapter-test")
+    request = contract.load_run(tmp_path / "runs/attempt")
     return adapter, contract, request
 
 
@@ -143,9 +133,10 @@ def _install_native_evaluator(
     commands: list[list[str]] = []
     bundle_hash = adapter._bundle_identity(adapter.load_run(root / "runs" / "attempt"))
 
-    def run(command: list[str], *, check: bool) -> None:
+    def run(command: list[str], *, check: bool, stdout: object) -> None:
         """Publish a native receipt or a selected realistic failure after execution."""
         assert check
+        assert stdout is sys.stderr
         assert command[:5] == ["uv", "run", "python", "-m", "inventory_lab.evaluation"]
         commands.append(command)
         options = dict(zip(command[5::2], command[6::2], strict=True))
@@ -188,7 +179,7 @@ def _install_native_evaluator(
 def _run_adapter(adapter: ModuleType, root: Path, request: EvaluationRequest) -> None:
     """Invoke the adapter with the same explicit settings boundary as run.sh."""
     adapter.evaluate(
-        root / request.run_dir_path,
+        request.run_directory,
         protocol_path=root / "evaluation" / "protocol.yaml",
         settings={"scenario": "example", "horizon": 3, "device": "cpu", "num_envs": 1, "policy_seed": 0},
     )
@@ -198,15 +189,19 @@ def test_inventory_lab_adapter_publishes_generic_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The default adapter preserves native evidence and satisfies Arena's generic validator."""
+    """The default adapter preserves native evidence and returns its recorded metrics and hashes."""
     adapter, _contract, request = adapter_project
     commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
 
     _run_adapter(adapter, tmp_path, request)
 
     assert len(commands) == 1
-    result = validate_evaluation_result(tmp_path, request)
+    result = _read_result(request)
+    assert json.loads(capsys.readouterr().out) == json.loads(
+        (request.output_directory / "evaluation.json").read_text(),
+    )
     assert result.metrics == {"mean_total_cost": 12.5}
     assert result.input_hashes == request.input_hashes
     assert result.artifacts == {
@@ -215,7 +210,7 @@ def test_inventory_lab_adapter_publishes_generic_result(
         "settings": Path("settings.json"),
     }
     assert result.metadata["evaluator"] == "inventory-lab"
-    output = tmp_path / request.result_path.parent
+    output = request.output_directory
     settings = json.loads((output / "settings.json").read_text())
     assert settings == result.metadata["settings"]
     assert settings == {
@@ -258,24 +253,25 @@ def test_inventory_lab_adapter_rejects_incomplete_or_mismatched_native_results(
     with pytest.raises((ValueError, subprocess.CalledProcessError)):
         _run_adapter(adapter, tmp_path, request)
 
-    assert not (tmp_path / request.result_path).exists()
+    assert not (request.output_directory / "evaluation.json").exists()
 
 
-def test_adapter_rejects_changed_inputs_before_launch(
+def test_adapter_snapshots_inputs_when_execution_starts(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
 ) -> None:
-    """The runner verifies actual files before allowing native computation to begin."""
-    adapter, _contract, request = adapter_project
+    """The project script owns the snapshot; dispatch does not freeze its inputs."""
+    adapter, contract, request = adapter_project
     commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
-    (tmp_path / "evaluation" / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
+    (tmp_path / "evaluation/protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
 
-    with pytest.raises(ValueError, match="dispatched input hashes"):
-        _run_adapter(adapter, tmp_path, request)
+    _run_adapter(adapter, tmp_path, request)
 
-    assert commands == []
-    assert not (tmp_path / request.result_path.parent).exists()
+    assert len(commands) == 1
+    assert _read_result(request).input_hashes == contract.input_hashes(
+        tmp_path, tmp_path / "evaluation", request.policy_bundle,
+    )
 
 
 def test_adapter_requires_protocol_within_frozen_evaluator_folder(
@@ -291,13 +287,13 @@ def test_adapter_requires_protocol_within_frozen_evaluator_folder(
 
     with pytest.raises(ValueError, match="within the evaluator directory"):
         adapter.evaluate(
-            tmp_path / request.run_dir_path,
+            request.run_directory,
             protocol_path=outside_protocol,
             settings={"scenario": "example", "horizon": 3, "device": "cpu", "num_envs": 1, "policy_seed": 0},
         )
 
     assert commands == []
-    assert not (tmp_path / request.result_path.parent).exists()
+    assert not (request.output_directory).exists()
 
 
 @pytest.mark.parametrize("invalid", [True, float("nan"), 10**1000, "12.5"])
@@ -308,13 +304,13 @@ def test_standalone_contract_rejects_invalid_metrics(
 ) -> None:
     """The reusable helper enforces finite JSON numbers without silent coercion."""
     _adapter, contract, request = adapter_project
-    loaded = contract.load_run(tmp_path / request.run_dir_path)
+    loaded = contract.load_run(request.run_directory)
     loaded.output_directory.mkdir(parents=True)
 
     with pytest.raises(ValueError, match="finite numeric"):
         contract.publish_result(loaded, metrics={"score": invalid}, artifacts={})
 
-    assert not (tmp_path / request.result_path).exists()
+    assert not (request.output_directory / "evaluation.json").exists()
 
 
 def test_manual_runner_needs_only_experiment_directory(
@@ -324,9 +320,8 @@ def test_manual_runner_needs_only_experiment_directory(
 ) -> None:
     """Standalone use creates an attempt without an Arena request file or environment."""
     _adapter, contract, request = adapter_project
-    for name in ("ARENA_EVALUATION_REQUEST_ID", "ARENA_EVALUATION_INPUT_DIGEST", "ARENA_EVALUATION_OUTPUT_DIR"):
-        monkeypatch.delenv(name)
-    loaded = contract.load_run(tmp_path / request.run_dir_path)
+    monkeypatch.delenv("ARENA_EVALUATION_REQUEST_ID")
+    loaded = contract.load_run(request.run_directory)
     assert loaded.policy_bundle == tmp_path / "runs/attempt/policy-bundle"
     assert loaded.output_directory.parent == loaded.policy_bundle / "eval"
     assert loaded.request_id != request.request_id
@@ -338,7 +333,7 @@ def test_runner_excludes_previous_attempts_and_detects_policy_changes(
 ) -> None:
     """Past results do not alter the candidate; changing a regular policy asset does."""
     _adapter, contract, request = adapter_project
-    run_dir = tmp_path / request.run_dir_path
+    run_dir = request.run_directory
     bundle = run_dir / "policy-bundle"
     previous = bundle / "eval/previous"
     previous.mkdir(parents=True)
@@ -363,7 +358,7 @@ def test_standalone_runner_rejects_policy_bundle_symlinks(
 ) -> None:
     """Both installed runners require a real, self-contained policy handoff."""
     _adapter, contract, request = adapter_project
-    run_directory = tmp_path / request.run_dir_path
+    run_directory = request.run_directory
     bundle = run_directory / "policy-bundle"
     if location in {"bundle", "bundle-dangling", "bundle-cycle"}:
         actual = tmp_path / "actual-bundle"
@@ -408,29 +403,20 @@ def test_adapter_records_hashes_for_cache_like_evaluator_inputs(
     (evaluation / ".cache").write_text("a real evaluator input")
     (evaluation / "assets.pyc").mkdir()
     (evaluation / "assets.pyc" / "data.json").write_text("{}")
-    hashes = evaluation_input_hashes(
-        tmp_path,
-        Path("evaluation"),
-        request.inputs,
-        run_dir_path=request.run_dir_path,
-    )
+    hashes = contract.input_hashes(tmp_path, evaluation, request.policy_bundle)
     assert hashes["evaluation/.cache"] == hashlib.sha256(
         b"a real evaluator input"
     ).hexdigest()
     assert hashes["evaluation/assets.pyc/data.json"] == hashlib.sha256(
         b"{}"
     ).hexdigest()
-    request = request.model_copy(update={"input_hashes": hashes})
-    monkeypatch.setenv(
-        "ARENA_EVALUATION_INPUT_DIGEST", contract._input_digest(hashes)
-    )
     _install_native_evaluator(adapter, tmp_path, monkeypatch)
 
     _run_adapter(adapter, tmp_path, request)
 
-    result = validate_evaluation_result(tmp_path, request)
+    result = _read_result(request)
     assert result.input_hashes == hashes
-    assert not (tmp_path / request.result_path.parent / "evaluator").exists()
+    assert not (request.output_directory / "evaluator").exists()
 
 
 @pytest.mark.parametrize("cache_name", [".cache", "__pycache__"])
@@ -441,7 +427,7 @@ def test_standalone_helper_rejects_output_alias_hidden_by_cache_name(
 ) -> None:
     """Cache pruning cannot conceal a policy dependency on generated evaluation output."""
     _adapter, contract, request = adapter_project
-    bundle = tmp_path / request.run_dir_path / "policy-bundle"
+    bundle = request.run_directory / "policy-bundle"
     (bundle / "eval").mkdir()
     (bundle / cache_name).symlink_to("eval", target_is_directory=True)
     with pytest.raises(ValueError, match="symlinks"):

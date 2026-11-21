@@ -81,7 +81,7 @@ binary assets. Git records a symlink's target path, not its target contents;
 Git attributes cannot change that behavior. Preserve prior `eval/` results when
 refreshing the candidate, and reload the exported folder to verify portability.
 
-Arena hashes the evaluator directory and candidate files, excluding
+The default project adapter hashes the evaluator directory and candidate files, excluding
 `policy-bundle/eval/`, cache directories, and Python
 bytecode. Do not modify the candidate while evaluation is queued or running.
 Each official attempt retains its receipt and evidence under

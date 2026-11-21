@@ -84,7 +84,7 @@ For Arena's explicit evaluation stage, the developer owns this report and must
 include development results before the frozen handoff. Arena's official process
 writes its receipt independently. The report may leave official evaluation
 pending; that is separate from missing development measurements. Copying official
-numbers into the report is optional. When adding official metrics, link `evaluation.result_path` from the experiment record and use that
+numbers into the report is optional. When adding official metrics, link the `result_path` in the completed evaluator job's JSON final response and use that
 receipt's `metrics` mapping with full numeric values and units. Link its
 `settings.json` when discussing effective settings;
 receipt `metadata.settings` records the scenario, horizon, device, environment

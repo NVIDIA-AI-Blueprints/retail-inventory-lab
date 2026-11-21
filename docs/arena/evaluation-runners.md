@@ -11,7 +11,7 @@ and preserves existing scripts and settings.
 | `evaluation/run.sh` | Launches evaluation and holds shared settings such as scenario, horizon, device, environment count, policy seed, and protocol path. |
 | `evaluation/protocol.yaml` | Defines the Inventory Lab evaluation protocol, including warmup, measurement, episodes, seeds, and metrics. |
 | `evaluation/evaluate_inventory_lab.py` | Runs Inventory Lab, validates its results, and records metrics and effective settings. |
-| `evaluation/evaluation_contract.py` | Provides helpers to locate the candidate, verify inputs, and write Arena's result receipt. |
+| `evaluation/evaluation_contract.py` | Provides helpers to locate the candidate, verify inputs, and save and print the result JSON. |
 
 ## Customize Evaluation
 
@@ -29,8 +29,10 @@ and preserves existing scripts and settings.
 - If metric names or units change, update `experiments.metric_catalog` in
   Arena's active configuration and restart Arena.
 
-The launcher receives one absolute experiment run directory. Preserve this
-interface and the result requirements when customizing execution; see the
+The launcher receives the absolute experiment run and source directories, in
+that order, also exposed as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. It owns input
+validation, hashing, and output layout. Print the final result JSON to stdout
+and send progress to stderr; see the
 [runner contract](reference.md#evaluation-runner) for details.
 
 ## Candidate and Results
@@ -41,7 +43,7 @@ For Inventory Lab, it contains `policy.py` and its inference assets; see the
 files into the handoff; symlinks in its path or contents are rejected.
 Official evaluation executes separately from the developer's own checks.
 Its backend accepts the experiment conversation alongside the run metadata,
-but the evaluation script uses only the frozen candidate and project settings.
+but the script uses the supplied paths and project settings as needed.
 
 Each Inventory Lab attempt writes to
 `runs/<slug>/policy-bundle/eval/<request-id>/`:

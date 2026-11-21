@@ -27,8 +27,8 @@ message is saved to the conversation automatically.
 Before taking action, call `list_experiment_metrics` to obtain the configured
 metric keys and validation rules, and use `read_file` to read the experiment plan at
 `plan_md_path` when that path is present and the resulting experiment report at
-`report_md_path`. Read the completed job metadata and the evaluation receipt at
-`evaluation.result_path` when that receipt exists. Verify that the requested
+`report_md_path`. Read the completed job metadata and its JSON final response;
+`result_path` in that response points to the persisted evaluation receipt. Verify that the requested
 work was completed and the report documents the resulting evidence.
 Development results, smoke tests, and reported numbers
 alone do not complete the explicit evaluation stage.
@@ -87,7 +87,7 @@ the existing thread cannot be resumed.
 ## Explicit Evaluation
 
 Call `dispatch_experiment` with `experiment_id` and `subagent="evaluator"`.
-Arena infers the final candidate from `<experiment.run_dir_path>/policy-bundle`,
+The default project runner selects the final candidate from `<experiment.run_dir_path>/policy-bundle`,
 for example `runs/<slug>/policy-bundle`. Do not select an input path or supply
 scenario, horizon, runtime, or protocol settings per experiment. Read the actual
 `evaluation/run.sh` and protocol in the project's root `evaluation/` directory
@@ -99,12 +99,12 @@ installed Inventory Lab adapter, a plain `policy.py` defining
 supported. Its loaded policy implements `reset(context)` and `act(observation)`.
 Other tools define their own folder contents and artifact shapes. Use real
 directories and regular files throughout the handoff's project-relative path
-and contents; symlinks are rejected. Arena hashes the whole evaluation directory
-and candidate files without interpreting their tool-specific schemas; prior
-`policy-bundle/eval/` outputs and caches are excluded.
+and contents; the default runner rejects symlinks. The project runner validates
+and hashes its own inputs; the backend does not interpret candidate files.
 
 Arena's built-in evaluation process executes the configured project runner with
-one absolute argument: the experiment run directory. Project initialization
+two absolute arguments: the experiment run and source directories, in that order.
+They are also exposed as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. Project initialization
 installs `evaluation/run.sh`; its project adapter owns the evaluation command.
 Shared project settings live as constants in that script and are passed to its
 adapter as command-line flags. The script may implement SSH, file staging, or
@@ -121,8 +121,9 @@ Its receipt's `metadata.settings` records the effective scenario, horizon,
 device, environment count, policy seed, protocol path, and protocol SHA-256.
 Repeated attempts preserve previous results. The process does not author the
 developer's report. Do not infer evaluation success from job status alone: read
-the receipt at `evaluation.result_path` and check its request ID, input hashes, configured
-metrics, settings, and referenced evidence. A valid receipt and a matching
+the completed evaluator job's JSON final response and check its request ID,
+input hashes, configured metrics, settings, and referenced evidence. Its optional
+`result_path` points to the saved receipt. A valid receipt and a matching
 successful evaluation job are both required for finalization.
 
 ## Blocking and Recovery

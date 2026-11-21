@@ -162,9 +162,10 @@ work uses the same tool with `subagent="developer"` and optional `message` and
 the evaluation backend ignores it. The developer does not dispatch official
 evaluation or finalize the experiment.
 
-Arena hashes the whole evaluation directory and fixed policy folder, excluding
-prior `eval/` outputs and caches. Its deterministic worker invokes the project
-runner with the absolute experiment run directory. The default Inventory Lab
+The project adapter hashes the evaluation directory and policy folder,
+excluding prior `eval/` outputs and caches. Arena invokes the project runner
+with absolute experiment run and source directories; the script owns input
+validation and hashing. The default Inventory Lab
 adapter executes the native evaluator and publishes a generic receipt with
 actual input hashes. Each attempt under `policy-bundle/eval/<request-id>/`
 contains `evaluation.json`, `native/`, and `settings.json`. Effective settings
@@ -173,6 +174,6 @@ and the protocol hash appear in both `settings.json` and receipt
 Repeated evaluations retain previous attempts.
 
 The runner may use SSH or Slurm and must collect complete output locally before
-returning zero. Official metrics come from this successful process's receipt at
-`evaluation.result_path`, independently of the developer's runtime and report.
+returning zero. Official metrics come from the completed evaluator job's JSON
+final response (`result_path` identifies the saved receipt), independently of the developer's runtime and report.
 Leave them pending until available; never fabricate or overwrite a receipt.

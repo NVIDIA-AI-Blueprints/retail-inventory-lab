@@ -116,7 +116,8 @@ plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
 src/<slug>/              # Policy code and reproduction scripts
 src/<slug>/README.md     # Final experiment report
 runs/<slug>/
-  evaluation-<request-id>.log  # Runner stdout and stderr
+  evaluation-<request-id>.log          # Runner stderr
+  evaluation-<request-id>.response.txt # Final JSON from stdout
   policy-bundle/              # Final policy handoff
     policy.py                 # load_policy(bundle_dir)
     weights.pt                # Optional model assets

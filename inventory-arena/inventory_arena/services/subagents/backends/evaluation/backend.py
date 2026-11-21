@@ -1,21 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Execute a project evaluation runner as a managed process.
+"""Run a project script with experiment paths and capture its final response.
 
-Each thread owns one process group and a small durable launch record. Submitted
-work is never replayed automatically after restart. A matching successful
-receipt is accepted only when the record also contains exit code zero. Configured
-runners receive the fixed experiment run directory, with attempt provenance in
-their environment. Arena passes arguments directly without an agent. Persisted
-legacy requests retain their original request/output argument contract.
+Each invocation owns a process group and a durable launch record. The script
+owns input validation, hashing, output layout, and evaluation semantics. Stdout
+becomes the final worker message; stderr is retained in the execution log.
+Submitted work is never replayed automatically after restart.
 """
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 import os
 import re
 import signal
@@ -42,13 +38,7 @@ from ..protocol import (
     SubagentStatus,
     SubagentTurnResult,
 )
-from .contract import (
-    EvaluationRequest,
-    evaluation_input_hashes,
-    validate_evaluation_paths,
-    validate_evaluation_result,
-    validate_policy_bundle,
-)
+from .contract import EvaluationRequest
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
@@ -116,40 +106,17 @@ class EvaluationProcessBackend:
         """Keep evaluator artifacts in their explicit project locations."""
         return None
 
-    def prepare_request(self, run_dir_path: Path) -> EvaluationRequest:
-        """Describe a fresh evaluation attempt without writing or launching it.
-
-        Validate the final candidate and bind the current input hashes to a
-        unique receipt location. Preserve the supplied path until symlink
-        checks finish, then store project-relative paths in the request.
-        """
-        evaluation_path = Path("evaluation")
-        if not resolve_project_path(self._workspace_root, evaluation_path).is_dir():
-            raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
-        raw_bundle = run_dir_path / "policy-bundle"
-        if not (self._workspace_root / raw_bundle).is_dir():
-            raise ValueError(
-                f"Final policy bundle is missing: {raw_bundle}. Complete development before evaluation."
-            )
-        # Resolving the run path first would conceal symlink ancestors.
-        validate_policy_bundle(self._workspace_root, raw_bundle)
-        run_dir = resolve_project_path(self._workspace_root, run_dir_path).relative_to(self._workspace_root)
-        bundle_path = run_dir / "policy-bundle"
-        declared_inputs = {"policy_bundle": bundle_path}
+    def prepare_request(self, run_dir_path: Path, src_dir_path: Path) -> EvaluationRequest:
+        """Snapshot execution paths without inspecting the project's inputs."""
+        # Preserve directory aliases so the script can apply its own path rules.
+        run_dir = Path(os.path.abspath(self._workspace_root / run_dir_path)).relative_to(self._workspace_root)
+        src_dir = Path(os.path.abspath(self._workspace_root / src_dir_path)).relative_to(self._workspace_root)
         request_id = str(uuid4())
-        result_path = resolve_project_path(
-            self._workspace_root, bundle_path / "eval" / request_id / "evaluation.json",
-        ).relative_to(self._workspace_root)
         request = EvaluationRequest(
             request_id=request_id,
             run_dir_path=run_dir,
-            evaluation_path=evaluation_path,
-            inputs=declared_inputs,
-            input_hashes=evaluation_input_hashes(
-                self._workspace_root, evaluation_path, declared_inputs, run_dir_path=run_dir,
-            ),
+            src_dir_path=src_dir,
             runner=list(self._runner),
-            result_path=result_path,
             log_path=run_dir / f"evaluation-{request_id}.log",
         )
         self._validate_request(request)
@@ -177,11 +144,6 @@ class EvaluationProcessBackend:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationRequest.model_validate_json(message)
         self._validate_request(request)
-        actual_hashes = evaluation_input_hashes(
-            self._workspace_root, request.evaluation_path, request.inputs, run_dir_path=request.run_dir_path,
-        )
-        if actual_hashes != request.input_hashes:
-            raise ValueError("Evaluation inputs changed before the runner was launched.")
         state_path = self._state_path(thread_id)
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
@@ -193,6 +155,8 @@ class EvaluationProcessBackend:
         record = _ProcessRecord(request=request)
         try:
             async with self._lock(thread_id):
+                # Persist intent before spawning so restart recovery can detect
+                # an attempted launch even if the process ID was never saved.
                 self._write_record(thread_id, record)
                 if thread_id in self._cancelled_threads or self._closed:
                     return self._cancelled_result(thread_id, record)
@@ -203,6 +167,8 @@ class EvaluationProcessBackend:
             if thread_id in self._cancelled_threads:
                 return self._cancelled_result(thread_id, record)
             record.phase = "exited"
+            # Save the exit code before publishing stdout as the final message.
+            # Recovery can finish this handoff without executing the script twice.
             self._write_record(thread_id, record)
             result = self._completed_result(thread_id, record)
             self._results[thread_id] = result
@@ -227,6 +193,8 @@ class EvaluationProcessBackend:
             process = self._processes.get(thread_id)
             try:
                 if process is not None:
+                    # A finished script may leave children behind. Keep ownership
+                    # until its entire process group has been cleaned up.
                     cleanup = asyncio.create_task(_stop_process_group(process, record.identity))
                     try:
                         await asyncio.shield(cleanup)
@@ -245,6 +213,7 @@ class EvaluationProcessBackend:
             has_record = job.thread_id is not None and self._state_path(job.thread_id).exists()
         except ValueError:
             has_record = True
+        # Only work with no evidence of submission is safe to launch again.
         if job.status is SubagentJobStatus.PENDING and not job.submission_started and not has_record:
             return SubagentReconciliation(
                 action=SubagentReconciliationAction.REDISPATCH,
@@ -254,6 +223,8 @@ class EvaluationProcessBackend:
         reason = "Evaluation command was interrupted after submission and will not be replayed automatically."
         if job.thread_id is not None:
             try:
+                # Match the durable sidecar to this job before trusting its PID
+                # or saved exit code. The script's input files are irrelevant here.
                 record = self._read_record(job.thread_id)
                 expected = EvaluationRequest.model_validate_json(job.prompt)
                 if record.request != expected:
@@ -261,23 +232,23 @@ class EvaluationProcessBackend:
             except (OSError, ValueError) as error:
                 reason += f" Process ownership could not be verified: {error}"
             else:
+                # Signal an orphan only when its saved process identity still
+                # matches; a reused PID must never receive another job's signal.
                 cleanup_detail = await _stop_orphan_group(record.identity) if record.identity is not None else None
                 if cleanup_detail is not None:
                     reason += f" {cleanup_detail}"
                 if record.phase == "exited":
+                    # A recorded zero exit and captured stdout can complete the
+                    # service handoff without rerunning any project code.
                     result = self._completed_result(job.thread_id, record)
                     if result.state == "completed":
-                        if cleanup_detail is not None:
-                            result = SubagentTurnResult(
-                                thread_id=result.thread_id,
-                                state=result.state,
-                                output=f"{result.output} {cleanup_detail}",
-                            )
+                        # Keep recovery notices in the reason, leaving the
+                        # script's final response intact (it may be JSON).
                         self._results[job.thread_id] = result
                         return SubagentReconciliation(
                             action=SubagentReconciliationAction.COMPLETE,
                             reason=(
-                                "Evaluation exited successfully and published its matching complete receipt."
+                                "Evaluation process exited successfully; its captured response was recovered."
                                 + (f" {cleanup_detail}" if cleanup_detail is not None else "")
                             ),
                             thread_id=job.thread_id,
@@ -285,6 +256,7 @@ class EvaluationProcessBackend:
                         )
                 if record.phase == "launching" or (record.phase == "running" and record.identity is None):
                     reason += " Launch ownership is unavailable; any surviving process requires manual cleanup."
+                # Preserve an interrupted attempt for review and a fresh dispatch.
                 record.phase = "cancelled"
                 self._write_record(job.thread_id, record)
         return SubagentReconciliation(
@@ -370,68 +342,36 @@ class EvaluationProcessBackend:
         self._activity_sink = sink
 
     def _validate_request(self, request: EvaluationRequest) -> None:
-        """Validate fixed handoff ownership or the persisted legacy boundary."""
-        validate_evaluation_paths(self._workspace_root, request)
-        output = resolve_project_path(self._workspace_root, request.result_path.parent)
-        result_path = resolve_project_path(self._workspace_root, request.result_path)
-        log_path = resolve_project_path(self._workspace_root, request.log_path)
-        if result_path.name != "evaluation.json":
-            raise ValueError("Evaluation result_path must name evaluation.json.")
-        if not result_path.is_relative_to(output):
-            raise ValueError("Evaluation result must remain inside its output directory.")
-        artifacts = [output, log_path]
-        if request.run_dir_path is None:
-            artifacts.append(resolve_project_path(self._workspace_root, request.request_path))
-        elif not resolve_project_path(self._workspace_root, request.run_dir_path).is_dir():
-            raise ValueError("Evaluation run directory must already exist.")
-        for index, artifact in enumerate(artifacts):
-            for other in artifacts[index + 1 :]:
-                if artifact.is_relative_to(other) or other.is_relative_to(artifact):
-                    raise ValueError("Evaluation output, log, and legacy request artifacts must have separate paths.")
-        for name, path in [("evaluation", request.evaluation_path), *request.inputs.items()]:
-            source = resolve_project_path(self._workspace_root, path)
-            # New receipts intentionally live below policy-bundle/eval. Its
-            # exact ownership is checked above and that subtree is not hashed.
-            checked = [log_path] if request.run_dir_path is not None and name == "policy_bundle" else artifacts
-            if any(source.is_relative_to(artifact) or artifact.is_relative_to(source) for artifact in checked):
-                raise ValueError("Evaluation inputs must be separate from output, log, and request artifacts.")
+        """Keep execution paths and captured output inside the project."""
+        for path in (request.run_dir_path, request.src_dir_path, request.log_path, request.response_path):
+            resolve_project_path(self._workspace_root, path)
 
     async def _launch(self, thread_id: str, record: _ProcessRecord) -> None:
         """Launch under the thread lock and retain ownership during cancellation."""
         request = record.request
-        output = resolve_project_path(self._workspace_root, request.result_path.parent)
-        if output.exists():
-            raise FileExistsError(f"Evaluation output directory already exists: {output}")
-        environment = None
-        if request.run_dir_path is None:
-            # Requests persisted before the fixed handoff keep their launch
-            # contract so recovery never silently changes an old attempt.
-            request_path = resolve_project_path(self._workspace_root, request.request_path)
-            request_path.parent.mkdir(parents=True, exist_ok=True)
-            with request_path.open("x", encoding="utf-8") as request_file:
-                request_file.write(request.model_dump_json(indent=2) + "\n")
-            argv = [*request.runner, str(request_path), str(output)]
-        else:
-            run_directory = resolve_project_path(self._workspace_root, request.run_dir_path)
-            argv = [*request.runner, str(run_directory)]
-            canonical_hashes = json.dumps(request.input_hashes, sort_keys=True, separators=(",", ":"))
-            environment = {
-                **os.environ,
-                "ARENA_EVALUATION_REQUEST_ID": request.request_id,
-                "ARENA_EVALUATION_INPUT_DIGEST": hashlib.sha256(canonical_hashes.encode("utf-8")).hexdigest(),
-                "ARENA_EVALUATION_OUTPUT_DIR": str(output),
-            }
+        run_directory = Path(os.path.abspath(self._workspace_root / request.run_dir_path))
+        src_directory = Path(os.path.abspath(self._workspace_root / request.src_dir_path))
+        argv = [*request.runner, str(run_directory), str(src_directory)]
+        environment = {
+            **os.environ,
+            "ARENA_RUN_DIR": str(run_directory),
+            "ARENA_SRC_DIR": str(src_directory),
+            "ARENA_EVALUATION_REQUEST_ID": request.request_id,
+        }
         log_path = resolve_project_path(self._workspace_root, request.log_path)
+        response_path = resolve_project_path(self._workspace_root, request.response_path)
+        if log_path.exists() or response_path.exists():
+            raise FileExistsError("Process log or response already exists.")
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("xb") as log_file:
+        with log_path.open("xb") as log_file, response_path.open("xb") as response_file:
             launch = asyncio.create_task(
                 asyncio.create_subprocess_exec(
                     *argv,
                     cwd=self._workspace_root,
                     env=environment,
                     stdin=asyncio.subprocess.DEVNULL,
-                    stdout=log_file,
-                    stderr=asyncio.subprocess.STDOUT,
+                    stdout=response_file,
+                    stderr=log_file,
                     start_new_session=True,
                 )
             )
@@ -452,24 +392,26 @@ class EvaluationProcessBackend:
         self._write_record(thread_id, record)
 
     def _completed_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
-        """Require both a successful process exit and a matching complete receipt."""
+        """Use the exit code for process success and return stdout unchanged."""
         request = record.request
-        artifacts = f"Receipt: {request.result_path.as_posix()}. Log: {request.log_path.as_posix()}."
         if record.return_code != 0:
             return SubagentTurnResult(
                 thread_id=thread_id,
                 state="failed",
-                output=f"Evaluation command exited with code {record.return_code}. {artifacts}",
+                output=f"Evaluation command exited with code {record.return_code}. Log: {request.log_path.as_posix()}.",
             )
+        response_path = resolve_project_path(self._workspace_root, request.response_path)
         try:
-            validate_evaluation_result(self._workspace_root, request)
-        except (OSError, ValueError) as error:
+            output = response_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as error:
             return SubagentTurnResult(
-                thread_id=thread_id,
-                state="failed",
-                output=f"Evaluation did not produce a valid complete receipt: {error}. {artifacts}",
+                thread_id=thread_id, state="failed", output=f"Cannot read process response: {error}",
             )
-        return SubagentTurnResult(thread_id=thread_id, state="completed", output=f"Evaluation completed. {artifacts}")
+        return SubagentTurnResult(
+            thread_id=thread_id,
+            state="completed",
+            output=output,
+        )
 
     def _cancelled_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
         """Persist cancellation before any asynchronous process cleanup."""
@@ -511,9 +453,8 @@ class EvaluationProcessBackend:
     def _read_record(self, thread_id: str) -> _ProcessRecord:
         """Read ownership without letting changed inputs prevent process cleanup.
 
-        Only the contained sidecar path is accessed here. Launch and result
-        validation enforce request paths separately; cleanup verifies the saved
-        process identity before sending a signal.
+        Only the contained sidecar path is accessed here. Cleanup verifies the
+        saved process identity before sending a signal.
         """
         return _ProcessRecord.model_validate_json(self._state_path(thread_id).read_text(encoding="utf-8"))
 

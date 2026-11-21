@@ -464,14 +464,12 @@ def test_evaluator_dispatch_accepts_history_and_saves_process_request(
     """Conversation messages never replace the evaluator's exact saved request."""
     request = EvaluationRequest(
         request_id="evaluation-1",
-        evaluation_path=Path("evaluation"),
-        inputs={"candidate": Path("runs/model/policy-bundle")},
-        input_hashes={"evaluation/run.sh": "1" * 64},
+        run_dir_path=Path("runs/model"),
+        src_dir_path=Path("src/model"),
         runner=["bash", "evaluation/run.sh"],
-        result_path=Path("runs/model/policy-bundle/eval/evaluation-1/evaluation.json"),
         log_path=Path("runs/model/evaluation-1.log"),
     )
-    monkeypatch.setattr(EvaluationProcessBackend, "prepare_request", lambda self, run_dir: request)
+    monkeypatch.setattr(EvaluationProcessBackend, "prepare_request", lambda self, run_dir, src_dir: request)
 
     async def invoke(backend: EvaluationProcessBackend, job: SubagentJob) -> SubagentTurnResult:
         """Return without launching a process while checking its persisted work."""
@@ -490,7 +488,9 @@ def test_evaluator_dispatch_accepts_history_and_saves_process_request(
         )
         messages = [ConversationMessage(author="judge", content="Evaluate the exported candidate.")]
 
-        job = await service.dispatch("evaluator", messages=messages, run_dir=Path("runs/model"))
+        job = await service.dispatch(
+            "evaluator", messages=messages, run_dir=Path("runs/model"), src_dir=Path("src/model"),
+        )
         await _wait_for_job(service, job.run_id)
 
         assert job.messages == messages
@@ -1521,11 +1521,9 @@ def test_subagent_service_passes_evaluation_request_without_agent_instructions(t
         )
         task = EvaluationRequest(
             request_id="evaluation-1",
-            evaluation_path=Path("evaluation"),
-            inputs={"candidate": Path("candidate.bin")},
-            input_hashes={"evaluation/run.sh": "1" * 64, "candidate.bin": "2" * 64},
+            run_dir_path=Path("runs/model"),
+            src_dir_path=Path("src/model"),
             runner=["bash", "evaluation/run.sh"],
-            result_path=Path("runs/evaluation-1/evaluation.json"),
             log_path=Path("runs/evaluation-1.log"),
         ).model_dump_json()
 

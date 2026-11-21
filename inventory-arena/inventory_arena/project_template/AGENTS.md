@@ -64,18 +64,19 @@ evaluation, follow the manager skill's delegation boundary for that work.
   Workers and the judge receive that history; evaluation ignores its prose.
   Do not select input paths or pass `thread_id`, scenario, protocol, or runtime
   settings for evaluation.
-- Arena hashes the whole evaluation directory and fixed candidate folder,
-  excluding prior `policy-bundle/eval/` outputs and caches. The runner receives
-  the absolute experiment run directory as its only argument, with internal
-  attempt identity, digest, and output-directory environment values. Each
-  attempt retains `evaluation.json`, `native/`, and `settings.json` under
-  `policy-bundle/eval/<request-id>/`. Effective settings and the protocol hash
-  are recorded in receipt `metadata.settings`; input hashes identify the policy
-  and evaluation files. Repeated evaluations preserve older
-  attempts. Use the persisted `evaluation.result_path`; historical receipts
-  from older linked handoffs remain pinned to their canonical paths. The runner
-  may use SSH, transfers, or Slurm. Development checks do not replace its receipt and
-  successful job.
+- The runner receives absolute run and source directories as its two arguments,
+  also exposed as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. The supplied
+  `ARENA_EVALUATION_REQUEST_ID` identifies the attempt. The script owns candidate
+  validation, input hashes, settings, and output layout. The default adapter
+  hashes evaluation and policy files, excluding previous eval outputs and caches,
+  and retains `evaluation.json`, `native/`, and `settings.json` under
+  `policy-bundle/eval/<request-id>/`. It saves and prints the result JSON to
+  stdout; progress and diagnostics go to stderr. The JSON contains
+  `status: complete`, the supplied `request_id`, and finite numeric `metrics`.
+  Read the completed evaluator job's final response; its `result_path` links to
+  the saved receipt. The runner may use SSH, transfers, or Slurm and must collect
+  results before returning zero. Development checks do not replace its result
+  and successful job.
 - Require reproducible commands, configurations, seeds, baselines, bundle
   reload evidence, failures, and comparable cost and service results. Failed or
   non-substantive output is not evidence.
@@ -104,8 +105,8 @@ empty projects. Run project commands within that directory or its descendants.
 and settings, including older files outside `evaluation/`. Migrate custom
 commands and any `evaluation.runner` override explicitly when adopting this layout.
 Existing project-owned scripts are preserved by init and update. Adapt an older
-two-argument launcher to the single run-directory argument and internal
-environment explicitly; refreshing guidance does not migrate custom scripts.
+launcher to the run/source directory arguments and documented environment
+explicitly; refreshing guidance does not migrate custom scripts.
 
 For an Arena experiment with slug `<slug>`:
 

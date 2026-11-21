@@ -79,16 +79,17 @@ example, to move from port `57341` to `57342`:
 An interrupted evaluation requires a fresh dispatch with a new request ID and
 output directory under `policy-bundle/eval/<request-id>/`, preserving earlier
 attempts. Dispatch uses only the experiment ID and `subagent="evaluator"`;
-Arena infers `<experiment.run_dir_path>/policy-bundle`. Evaluation processes
+The default runner selects `<experiment.run_dir_path>/policy-bundle`. Evaluation processes
 cannot be continued. Arena only retries pending work automatically when it
 has not begun launching the runner. Active experiment work must finish or
 stop before another job can continue. Evaluation executes the configured runner
 as code and has no agent permission prompts. The runner must handle any remote
 authentication noninteractively.
 
-Each attempt writes process output to
-`runs/<slug>/evaluation-<request-id>.log`. Arena accepts completion only after a
-zero exit code and a complete receipt for that request. Cancellation and shutdown
+Each attempt writes stderr to `runs/<slug>/evaluation-<request-id>.log` and
+stdout to `runs/<slug>/evaluation-<request-id>.response.txt`. Stdout becomes the
+job's final message. A zero exit completes the process; finalizing the experiment
+also requires the matching result JSON and metrics in that final message. Cancellation and shutdown
 stop the owned local process group. A custom SSH or Slurm runner must handle
 `SIGTERM` and cancel or clean up its remote work within the two-second grace
 period before Arena forcibly kills the local group. Arena does not

@@ -42,7 +42,6 @@ from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import (
     EvaluationRequest,
-    validate_evaluation_result,
 )
 
 
@@ -101,12 +100,11 @@ class _FakeSubagents:
         if subagent_name == "evaluator":
             if prompt is not None or thread_id is not None:
                 raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
-            assert run_dir is not None
-            request = self._evaluation_backend.prepare_request(run_dir)
+            assert run_dir is not None and src_dir is not None
+            request = self._evaluation_backend.prepare_request(run_dir, src_dir)
             task = request.model_dump_json()
             metadata.update(
                 evaluation_request_id=request.request_id,
-                evaluation_result_path=request.result_path.as_posix(),
                 evaluation_log_path=request.log_path.as_posix(),
             )
         elif messages is None and (prompt is None or not prompt.strip()):
@@ -389,7 +387,7 @@ def test_restart_stops_active_work_and_clears_current_evaluation(
             _write_evaluation_receipt(service, experiment.id)
             current = service.get(experiment.id)
             assert current.evaluation is not None
-            receipt_path = service.artifact_path(current.evaluation.result_path)
+            receipt_path = _receipt_path(service, current.evaluation)
             receipt_bytes = receipt_path.read_bytes()
 
         restarted = await service.restart(experiment.id)
@@ -915,6 +913,11 @@ def test_dispatch_rejects_invalid_worker_arguments_before_mutation(
     asyncio.run(run_test())
 
 
+def _receipt_path(service: ExperimentService, spec: EvaluationRequest) -> Path:
+    """Locate the result file chosen by this test's project runner."""
+    return service.artifact_path(spec.run_dir_path / "policy-bundle/eval" / spec.request_id / "evaluation.json")
+
+
 def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) -> dict[str, float]:
     """Persist a tool-independent evaluation result for service validation."""
     spec = service.get(experiment_id).evaluation
@@ -930,12 +933,13 @@ def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) ->
         "status": "complete",
         "request_id": spec.request_id,
         "schema_version": 1,
-        "input_hashes": spec.input_hashes,
         "metrics": metrics,
     }
-    result_path = service.artifact_path(spec.result_path)
+    result_path = _receipt_path(service, spec)
     result_path.parent.mkdir(parents=True)
     result_path.write_text(json.dumps(receipt), encoding="utf-8")
+    for job in service._require_subagents().list_jobs(launch_metadata={"evaluation_request_id": spec.request_id}):
+        job.response = json.dumps(receipt)
     return metrics
 
 
@@ -1001,28 +1005,17 @@ def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path, evalu
         assert job.experiment_role == "evaluator"
         assert job.subagent == "evaluator"
         assert job.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
-        assert job.launch_metadata["evaluation_result_path"] == current.evaluation.result_path.as_posix()
         assert subagents.dispatches[-1]["thread_id"] is None
         request = EvaluationRequest.model_validate_json(job.prompt)
-        assert request.evaluation_path == Path("evaluation")
-        assert request.inputs == {"policy_bundle": experiment.run_dir_path / "policy-bundle"}
         assert request.run_dir_path == experiment.run_dir_path
-        assert request.input_hashes == current.evaluation.input_hashes
-        assert "evaluation/run.sh" in request.input_hashes
-        assert not any(path.startswith("shared-evaluation/") for path in request.input_hashes)
+        assert request.src_dir_path == experiment.src_dir_path
         assert request.request_id == current.evaluation.request_id
-        assert request.result_path == current.evaluation.result_path
         assert request.log_path == current.evaluation.log_path
         assert request.log_path == experiment.run_dir_path / f"evaluation-{request.request_id}.log"
-        expected_result = (
-            tmp_path / experiment.run_dir_path / "policy-bundle/eval" / request.request_id / "evaluation.json"
-        )
-        assert request.result_path == expected_result.resolve().relative_to(tmp_path)
         assert request.runner == current.evaluation.runner == ["bash", "evaluation/run.sh"]
         assert subagents.dispatches[-1]["subagent_name"] == "evaluator"
         assert set(json.loads(job.prompt)) == {
-            "schema_version", "evaluation_path", "run_dir_path", "inputs", "input_hashes",
-            "result_path", "log_path", "request_id", "runner",
+            "run_dir_path", "src_dir_path", "log_path", "request_id", "runner",
         }
 
         replay = await service.dispatch(
@@ -1064,76 +1057,33 @@ def test_evaluation_runner_configuration_is_snapshotted_in_persisted_request(tmp
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize(
-    "mutation", ["missing", "request", "metrics", "policy", "protocol", "runner", "hashes", "artifact"],
-)
-def test_success_requires_current_complete_evaluation(tmp_path: Path, mutation: str) -> None:
-    """Missing, mismatched, or stale evidence cannot promote an experiment."""
+@pytest.mark.parametrize("mutation", ["missing", "request", "metrics", "failed_job"])
+def test_success_requires_completed_job_and_matching_result(tmp_path: Path, mutation: str) -> None:
+    """Only the latest completed evaluation may supply official metrics."""
 
     async def run_test() -> None:
-        """Alter one evidence field and verify that promotion is rejected."""
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Frozen policy", slug="frozen-policy")
+        experiment = service.create(name="Evaluated policy", slug="evaluated-policy")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        bundle, protocol = _evaluation_inputs(tmp_path)
-        await service.dispatch(
-            experiment.id, "evaluator",
-        )
+        evaluation = await service.dispatch(experiment.id, "evaluator")
         metrics = _write_evaluation_receipt(service, experiment.id)
-        current = service.get(experiment.id)
-        assert current.evaluation is not None
-        assert current.report_md_path is not None
-        service.artifact_path(current.report_md_path).write_text("# Evaluated policy\n", encoding="utf-8")
-        receipt_path = service.artifact_path(current.evaluation.result_path)
+        evaluation.status = SubagentJobStatus.DONE
+        assert experiment.report_md_path is not None
+        service.artifact_path(experiment.report_md_path).write_text("# Evaluated policy\n")
         if mutation == "missing":
-            receipt_path.unlink()
-        elif mutation in {"request", "hashes", "artifact"}:
-            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
-            if mutation == "request":
-                receipt["request_id"] = "older-attempt"
-            elif mutation == "hashes":
-                receipt["input_hashes"] = {}
-            else:
-                receipt["artifacts"] = {"missing": "does-not-exist.txt"}
-            receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+            evaluation.response = ""
+        elif mutation == "request":
+            receipt = json.loads(evaluation.response)
+            receipt["request_id"] = "older-attempt"
+            evaluation.response = json.dumps(receipt)
         elif mutation == "metrics":
             metrics["mean_total_cost"] += 1
-        elif mutation == "policy":
-            (tmp_path / bundle / "loader.py").write_text("# Changed candidate\n", encoding="utf-8")
-        elif mutation == "runner":
-            (tmp_path / "evaluation/run.sh").write_text("#!/bin/bash\nexit 1\n", encoding="utf-8")
         else:
-            (tmp_path / protocol).write_text("episode_seeds: [33, 44]\n", encoding="utf-8")
+            evaluation.status = SubagentJobStatus.FAIL
 
         with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
             service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
-        assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
-        assert service.get(experiment.id).metrics == {}
-
-    asyncio.run(run_test())
-
-
-@pytest.mark.parametrize("evaluation_kind", ["missing", "file"])
-def test_evaluation_dispatch_requires_project_directory(tmp_path: Path, evaluation_kind: str) -> None:
-    """Missing or malformed project setup cannot create a durable evaluation attempt."""
-
-    async def run_test() -> None:
-        """Reject dispatch before changing the experiment or launching a worker."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Project setup", slug="project-setup")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        if evaluation_kind == "file":
-            (tmp_path / "evaluation").write_text("misplaced config\n", encoding="utf-8")
-
-        with pytest.raises(ValueError, match="evaluation directory is missing"):
-            await service.dispatch(experiment.id, "evaluator")
-
-        current = service.get(experiment.id)
-        assert current.status is ExperimentStatus.DEVELOP
-        assert current.evaluation is None
-        assert not subagents.dispatches
 
     asyncio.run(run_test())
 
@@ -1196,7 +1146,7 @@ def test_finished_experiment_can_be_evaluated_again_without_development(
         completed = service.finalize(experiment.id, status=terminal_status, metrics=metrics)
         previous_spec = completed.evaluation
         assert previous_spec is not None
-        previous_receipt = service.artifact_path(previous_spec.result_path)
+        previous_receipt = _receipt_path(service, previous_spec)
         receipt_bytes = previous_receipt.read_bytes()
 
         replay = await service.dispatch(
@@ -1217,10 +1167,9 @@ def test_finished_experiment_can_be_evaluated_again_without_development(
         assert current.metrics == {}
         assert current.evaluation is not None
         assert current.evaluation.request_id != previous_spec.request_id
-        assert current.evaluation.result_path != previous_spec.result_path
-        assert current.evaluation.inputs == previous_spec.inputs
-        assert current.evaluation.input_hashes == previous_spec.input_hashes
-        assert not service.artifact_path(current.evaluation.result_path).exists()
+        assert current.evaluation.log_path != previous_spec.log_path
+        assert current.evaluation.run_dir_path == previous_spec.run_dir_path
+        assert not _receipt_path(service, current.evaluation).exists()
         assert previous_receipt.read_bytes() == receipt_bytes
         assert report.read_text(encoding="utf-8") == "# Frozen candidate evaluation\n"
         assert subagents.list_jobs() == [previous_job, current_job]
@@ -1546,66 +1495,20 @@ def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
 
 
 
-def test_evaluation_requires_fixed_policy_bundle_before_mutation(tmp_path: Path) -> None:
-    """An older arbitrary candidate cannot replace the missing fixed handoff."""
+def test_dispatch_leaves_candidate_validation_to_runner(tmp_path: Path) -> None:
+    """Missing tool-specific candidate files cannot prevent generic process dispatch."""
 
     async def run_test() -> None:
-        """Reject missing handoff while retaining experiment evidence and job history."""
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Missing final model", slug="missing-final-model")
+        experiment = service.create(name="Custom evaluator", slug="custom-evaluator")
         service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        evaluation = tmp_path / "evaluation"
-        evaluation.mkdir()
-        (evaluation / "run.sh").write_text("exit 0\n", encoding="utf-8")
-        (tmp_path / "older-model.bin").write_bytes(b"An existing but unselected candidate")
-        original = service.get(experiment.id)
 
-        with pytest.raises(ExperimentActionRejectedError, match="Final policy bundle is missing"):
-            await service.dispatch(experiment.id, "evaluator")
+        job = await service.dispatch(experiment.id, "evaluator")
 
-        assert service.get(experiment.id) == original
-        assert not subagents.dispatches
-
-    asyncio.run(run_test())
-
-
-@pytest.mark.parametrize("link", ["bundle", "ancestor", "file", "directory", "dangling", "cache", "output"])
-def test_evaluation_rejects_policy_bundle_symlinks_before_mutation(tmp_path: Path, link: str) -> None:
-    """A nonportable handoff cannot create an evaluation attempt or change state."""
-
-    async def run_test() -> None:
-        """Add one forbidden link and verify the registry and dispatch stay untouched."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Portable final model", slug="portable-model")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        bundle_path, _ = _evaluation_inputs(tmp_path)
-        bundle = tmp_path / bundle_path
-        if link in {"bundle", "ancestor"}:
-            linked_path = bundle if link == "bundle" else bundle.parent
-            actual = tmp_path / "stored-model"
-            linked_path.rename(actual)
-            linked_path.symlink_to(actual, target_is_directory=True)
-        elif link == "directory":
-            (bundle / "assets").symlink_to(tmp_path / "evaluation", target_is_directory=True)
-        else:
-            directory = bundle
-            if link in {"cache", "output"}:
-                directory = bundle / (".cache" if link == "cache" else "eval/old")
-                directory.mkdir(parents=True)
-            target = "missing.json" if link == "dangling" else bundle / "model.json"
-            (directory / "linked-model.json").symlink_to(target)
-        before = {path.name: path.read_bytes() for path in (tmp_path / "experiments").glob("*.json")}
-
-        with pytest.raises(ValueError, match="must not contain symlinks"):
-            await service.dispatch(experiment.id, "evaluator")
-
-        after = {path.name: path.read_bytes() for path in (tmp_path / "experiments").glob("*.json")}
-        assert before == after
-        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-        assert service.get(experiment.id).evaluation is None
-        assert not subagents.dispatches
+        assert job.experiment_role == "evaluator"
+        assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
+        assert not (tmp_path / experiment.run_dir_path / "policy-bundle").exists()
 
     asyncio.run(run_test())
 
@@ -1624,7 +1527,7 @@ def test_policy_bundle_symlink_does_not_prevent_reading_history_or_cancelling(tm
         _write_evaluation_receipt(service, experiment.id)
         spec = service.get(experiment.id).evaluation
         assert spec is not None
-        receipt = service.artifact_path(spec.result_path).read_bytes()
+        receipt = _receipt_path(service, spec).read_bytes()
         bundle = tmp_path / bundle_path
         actual = tmp_path / "historical-model"
         bundle.rename(actual)
@@ -1633,7 +1536,7 @@ def test_policy_bundle_symlink_does_not_prevent_reading_history_or_cancelling(tm
         restored = service.get(experiment.id)
 
         assert restored.evaluation == spec
-        assert service.artifact_path(spec.result_path).read_bytes() == receipt
+        assert _receipt_path(service, spec).read_bytes() == receipt
         assert EvaluationRequest.model_validate_json(job.prompt).request_id == spec.request_id
         await service.cancel(experiment.id)
         assert service.get(experiment.id).status is ExperimentStatus.FAIL
@@ -1656,7 +1559,7 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         old_spec = service.get(experiment.id).evaluation
         assert old_spec is not None
         _write_evaluation_receipt(service, experiment.id)
-        old_receipt = service.artifact_path(old_spec.result_path)
+        old_receipt = _receipt_path(service, old_spec)
         receipt_bytes = old_receipt.read_bytes()
         old_job.status = SubagentJobStatus.DONE
 
@@ -1671,17 +1574,14 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         await service.dispatch(experiment.id, "evaluator")
         current = service.get(experiment.id).evaluation
         assert current is not None
-        assert current.inputs == old_spec.inputs == {"policy_bundle": experiment.run_dir_path / "policy-bundle"}
-        assert current.input_hashes != old_spec.input_hashes
+        assert current.run_dir_path == old_spec.run_dir_path == experiment.run_dir_path
         assert current.request_id != old_spec.request_id
-        assert not service.artifact_path(current.result_path).exists()
+        assert not _receipt_path(service, current).exists()
         assert old_receipt.read_bytes() == receipt_bytes
-        assert service.artifact_path(old_spec.result_path) == old_receipt
+        assert _receipt_path(service, old_spec) == old_receipt
         historical_request = EvaluationRequest.model_validate_json(old_job.prompt)
-        assert service.artifact_path(historical_request.result_path).read_bytes() == receipt_bytes
-        assert current.result_path.parent.parent.parent == experiment.run_dir_path / "policy-bundle"
-        with pytest.raises(ValueError, match="inputs changed"):
-            validate_evaluation_result(tmp_path, old_spec)
-        assert f"{experiment.run_dir_path}/policy-bundle/model.json" in current.input_hashes
+        assert _receipt_path(service, historical_request).read_bytes() == receipt_bytes
+        assert old_job.response is not None
+        assert json.loads(old_job.response)["request_id"] == old_spec.request_id
 
     asyncio.run(run_test())

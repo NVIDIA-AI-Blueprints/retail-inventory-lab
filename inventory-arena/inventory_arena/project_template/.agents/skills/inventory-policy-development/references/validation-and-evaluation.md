@@ -95,7 +95,7 @@ conversation shared with workers and the judge; evaluation ignores its prose.
 Dispatch and finalization remain
 manager/judge work.
 
-The official worker is a deterministic process. Arena hashes the whole root
+The official worker is a deterministic process. The default adapter hashes the root
 `evaluation/` directory and fixed policy folder, excluding prior `eval/` outputs
 and caches. The project runner uses its shared settings and collects the complete
 results; the default Lab adapter writes native artifacts and the generic receipt.
@@ -103,7 +103,7 @@ Developer runtime settings are not inherited. Do not choose per-experiment
 official settings, run the reserved protocol yourself, create a substitute
 official receipt, or finalize the experiment.
 
-Read the successful process receipt at `evaluation.result_path` when official
+Read the completed evaluator job's JSON response and its `result_path` receipt when official
 results are available. Each attempt keeps `settings.json` and `native/` beside
 the receipt under `policy-bundle/eval/<request-id>/`. The receipt's
 `metadata.settings` records the effective values and protocol hash; input

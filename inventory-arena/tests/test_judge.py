@@ -103,7 +103,7 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert "`inputs`" not in prompt
     assert "`<experiment.run_dir_path>/policy-bundle`" in prompt
     assert "`metadata.settings`" in prompt
-    assert "interpreting their tool-specific schemas" in prompt
+    assert "the backend does not interpret candidate files" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt

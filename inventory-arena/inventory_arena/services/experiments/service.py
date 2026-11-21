@@ -20,7 +20,7 @@ from ..messages import ConversationMessage
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import (
     EvaluationRequest,
-    validate_evaluation_result,
+    EvaluationResult,
 )
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
@@ -269,23 +269,8 @@ class ExperimentService(ApplicationService):
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
         if experiment.evaluation is not None:
             evaluation = experiment.evaluation.model_dump()
-            if experiment.evaluation.run_dir_path is None:
-                for name in ("evaluation_path", "result_path", "log_path"):
-                    resolved = resolve_project_path(self._repo_root, evaluation[name])
-                    evaluation[name] = resolved.relative_to(self._repo_root)
-                evaluation["inputs"] = {
-                    name: resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
-                    for name, path in experiment.evaluation.inputs.items()
-                }
-            else:
-                # Keep historical request paths intact. Current bundle rules
-                # belong to dispatch and execution, not loading saved records.
-                paths = [evaluation[name] for name in ("evaluation_path", "run_dir_path", "result_path", "log_path")]
-                paths.extend(experiment.evaluation.inputs.values())
-                for path in paths:
-                    resolve_project_path(self._repo_root, path)
-            for path in experiment.evaluation.input_hashes:
-                resolve_project_path(self._repo_root, path)
+            for name in ("run_dir_path", "src_dir_path", "log_path"):
+                evaluation[name] = resolve_project_path(self._repo_root, evaluation[name]).relative_to(self._repo_root)
             data["evaluation"] = evaluation
         return Experiment.model_validate(data)
 
@@ -651,14 +636,11 @@ class ExperimentService(ApplicationService):
             self._publish(ExperimentStatusChanged(payload))
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
-        """Require current generic results and successful runner completion."""
+        """Require metrics from the completed evaluation worker's final message."""
         spec = experiment.evaluation
         if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
             raise ExperimentActionRejectedError("Successful experiments require an explicit evaluation step.")
         try:
-            receipt = validate_evaluation_result(self._repo_root, spec)
-            if any(key not in receipt.metrics or receipt.metrics[key] != value for key, value in metrics.items()):
-                raise ValueError("Final metrics must match the persisted evaluation receipt.")
             if self._subagents is None:
                 raise ValueError("Evaluation completion requires the owning job service.")
             subagents = self._subagents
@@ -668,14 +650,20 @@ class ExperimentService(ApplicationService):
                 EXPERIMENT_ID_METADATA_KEY: experiment.id,
                 "evaluation_request_id": spec.request_id,
             })
-            if not any(
-                job.subagent == _EVALUATOR_ROLE
+            completed = next((
+                job for job in jobs
+                if job.subagent == _EVALUATOR_ROLE
                 and job.experiment_role == _EVALUATOR_ROLE
                 and job.status is SubagentJobStatus.DONE
-                for job in jobs
-            ):
+            ), None)
+            if completed is None:
                 raise ValueError("Evaluation runner must finish successfully before finalization.")
-        except (OSError, ValueError, TypeError) as exc:
+            receipt = EvaluationResult.model_validate_json(completed.response or "")
+            if receipt.request_id != spec.request_id:
+                raise ValueError("Evaluation result belongs to another request.")
+            if any(key not in receipt.metrics or receipt.metrics[key] != value for key, value in metrics.items()):
+                raise ValueError("Final metrics must match the evaluation worker's result.")
+        except ValueError as exc:
             raise ExperimentActionRejectedError(f"Invalid evaluation evidence: {exc}") from exc
 
     async def continue_job(

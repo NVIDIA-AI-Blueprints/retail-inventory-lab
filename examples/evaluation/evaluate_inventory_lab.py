@@ -8,7 +8,8 @@ command with the shared settings supplied by ``run.sh``. Check that the results
 match the policy, protocol, and settings used for this attempt.
 
 Write effective settings to ``settings.json`` and validated metrics, input
-hashes, and result paths to ``evaluation.json``. Detailed Inventory Lab results
+hashes, and result paths to ``evaluation.json``. Print that JSON to stdout as
+the final message; send native command progress and diagnostics to stderr. Detailed Inventory Lab results
 go in ``native/``. All outputs are stored under
 ``<run_directory>/policy-bundle/eval/<attempt-id>/``.
 
@@ -22,6 +23,7 @@ import argparse
 import hashlib
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -142,8 +144,7 @@ def evaluate(
     command = _native_command(request, protocol_path, settings)
     bundle_hash = _bundle_identity(request)
     protocol_hash = hashlib.sha256(protocol_path.read_bytes()).hexdigest()
-    # Recheck after loading configuration and provenance so a changed input can
-    # never silently become the basis for a new request identity.
+    # Keep one input snapshot throughout configuration, execution, and publication.
     verify_inputs(request)
     request.output_directory.mkdir(parents=True, exist_ok=False)
     recorded_settings = {
@@ -155,7 +156,7 @@ def evaluate(
         json.dumps(recorded_settings, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
     verify_inputs(request)
-    subprocess.run(command, check=True)
+    subprocess.run(command, check=True, stdout=sys.stderr)
 
     native_directory = (request.output_directory / "native").resolve()
     receipt = json.loads(
@@ -221,6 +222,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--policy-seed", type=int, required=True)
     parser.add_argument("--protocol", type=Path, required=True)
     parser.add_argument("run_directory", type=Path)
+    parser.add_argument(
+        "src_directory",
+        type=Path,
+        help="Experiment source directory; unused by this adapter.",
+    )
     arguments = parser.parse_args(argv)
     evaluate(
         arguments.run_directory,

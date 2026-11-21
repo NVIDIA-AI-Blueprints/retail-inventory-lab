@@ -19,28 +19,25 @@ conversations.
 External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer agents run
 as managed ACP subprocesses. Evaluation runs through the built-in process
-backend in `SubagentService`, which launches the configured project runner with
-the experiment's absolute run directory as its only appended argument. Its
-backend, request/result models, and validation live together in
-`services/subagents/backends/evaluation/`. Arena
-infers the final candidate at `<experiment.run_dir_path>/policy-bundle`, hashes
-that folder and the project's root `evaluation/` directory, and validates a
-generic receipt. Prior `policy-bundle/eval/` outputs and caches are excluded.
-The handoff must be a real directory containing regular files and real
-subdirectories. Reject symlinks in its path or contents, including links whose
-targets are inside the project. Export or copy final inference files into the
-handoff so Git and Git LFS can track their contents. Historical receipts remain
-accessible through their persisted canonical paths.
-Project scripts own tool-specific schemas, commands, and remote execution;
-Inventory Lab is the default adapter. Keep Lab imports and CLI construction out
-of Arena services. Do not introduce an evaluator agent or route evaluation through ACP.
-Keep shared evaluation settings in `evaluation/run.sh`; dispatch supplies only
-the experiment ID and `subagent="evaluator"`. The launcher receives attempt
-identity, input digest, and output path through internal environment variables.
-The default Inventory Lab adapter retains effective settings, native results,
-and a receipt with input hashes under `policy-bundle/eval/<request-id>/` for each
-attempt. Other tools own their candidate contents and artifact schemas. Do not accept
-per-experiment candidate paths, scenario, protocol, or runtime settings.
+backend in `SubagentService`, which launches the configured project runner from
+its project root with absolute run and source directories as its two appended
+arguments. They are also available as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`;
+`ARENA_EVALUATION_REQUEST_ID` identifies the attempt. The backend owns process
+execution, cancellation, logging, and recovery. Stdout is the final worker
+message; stderr is its log. It must not inspect, validate, or hash tool inputs.
+
+Project scripts own candidate layouts, input validation and hashes, shared
+settings, result files, and remote execution. The default Inventory Lab scripts
+use `<experiment.run_dir_path>/policy-bundle`, require real files and directories
+without symlinks, and exclude prior eval outputs and caches from input hashes.
+They retain effective settings, detailed results, and `evaluation.json` under
+`policy-bundle/eval/<request-id>/`, and print that JSON as their final response.
+Custom tools can use other input and output layouts. Keep Lab imports and CLI
+construction out of Arena services. Do not introduce an evaluator agent or
+route evaluation through ACP. Dispatch supplies the experiment ID and
+`subagent="evaluator"`; shared settings belong in `evaluation/run.sh`.
+The experiment service checks the completed job's JSON response and metric
+values, leaving input validation and provenance to the project runner.
 
 Each experiment owns a public conversation containing user messages, worker
 final responses, and judge replies. Pass a saved copy of that history to each

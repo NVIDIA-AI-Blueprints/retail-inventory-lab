@@ -66,7 +66,7 @@ def test_evaluator_continuation_requires_fresh_dispatch(
         spec = service.get(experiment.id).evaluation
         assert spec is not None
         if changed_input == "output":
-            service.artifact_path(spec.result_path.parent).mkdir(parents=True)
+            service.artifact_path(spec.run_dir_path / "policy-bundle/eval" / spec.request_id).mkdir(parents=True)
         elif changed_input == "bundle":
             (tmp_path / bundle / "loader.py").write_text("# Modified policy\n", encoding="utf-8")
         elif changed_input == "protocol":
@@ -107,7 +107,7 @@ def test_interrupted_evaluator_can_be_replaced_by_fresh_dispatch(tmp_path: Path)
         assert current.evaluation is not None
         assert previous_spec is not None
         assert current.evaluation.request_id != previous_spec.request_id
-        assert current.evaluation.result_path != previous_spec.result_path
+        assert current.evaluation.log_path != previous_spec.log_path
         assert replacement.parent_run_id is None
         assert replacement.subagent == "evaluator"
         assert replacement.experiment_role == "evaluator"

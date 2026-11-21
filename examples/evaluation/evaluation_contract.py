@@ -147,12 +147,6 @@ def input_hashes(
     return actual
 
 
-def _input_digest(hashes: dict[str, str]) -> str:
-    """Represent arbitrarily large input inventories with a small environment value."""
-    canonical = json.dumps(hashes, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def load_run(run_directory: Path) -> EvaluationRequest:
     """Locate the final policy and validate inputs for an evaluation attempt.
 
@@ -167,30 +161,13 @@ def load_run(run_directory: Path) -> EvaluationRequest:
     evaluation = root / "evaluation"
     if not run.is_dir() or not evaluation.is_dir():
         raise ValueError("Experiment run directory and project evaluation/ must exist")
-    environment = [
-        os.environ.get(name)
-        for name in (
-            "ARENA_EVALUATION_REQUEST_ID",
-            "ARENA_EVALUATION_INPUT_DIGEST",
-            "ARENA_EVALUATION_OUTPUT_DIR",
-        )
-    ]
-    if any(value is not None for value in environment) and not all(environment):
-        raise ValueError("Arena evaluation environment is incomplete")
-    request_id = environment[0] or str(uuid.uuid4())
+    request_id = os.environ.get("ARENA_EVALUATION_REQUEST_ID") or str(uuid.uuid4())
     if Path(request_id).name != request_id or request_id in {".", ".."}:
         raise ValueError("Evaluation request ID must be one path component")
     output = _contained_path(root, bundle / "eval" / request_id)
-    if (
-        environment[2] is not None
-        and Path(environment[2]).resolve() != output.resolve()
-    ):
-        raise ValueError("Arena output must be policy-bundle/eval/<request_id>")
     if output.exists():
         raise FileExistsError(f"Evaluation output directory already exists: {output}")
     hashes = input_hashes(root, evaluation, bundle)
-    if environment[1] is not None and _input_digest(hashes) != environment[1]:
-        raise ValueError("Evaluation inputs differ from the dispatched input hashes")
     return EvaluationRequest(root, request_id, evaluation, run, bundle, hashes, output)
 
 
@@ -203,7 +180,7 @@ def verify_inputs(request: EvaluationRequest) -> dict[str, str]:
         request.project_root, request.evaluation_path, request.policy_bundle
     )
     if actual != request.input_hashes:
-        raise ValueError("Evaluation inputs differ from the dispatched input hashes")
+        raise ValueError("Evaluation inputs changed during this attempt")
     return actual
 
 
@@ -234,7 +211,7 @@ def publish_result(
     artifacts: dict[str, str],
     metadata: dict[str, object] | None = None,
 ) -> None:
-    """Write ``evaluation.json`` for a completed evaluation.
+    """Write ``evaluation.json`` and print it as the final evaluation message.
 
     Check that inputs are unchanged, metrics are finite numbers, and referenced
     results exist inside the attempt's output directory. Save the metrics,
@@ -264,6 +241,9 @@ def publish_result(
     receipt = {
         "schema_version": 1,
         "request_id": request.request_id,
+        "result_path": (output / "evaluation.json")
+        .relative_to(request.project_root)
+        .as_posix(),
         "status": "complete",
         "input_hashes": hashes,
         "metrics": metrics,
@@ -276,3 +256,4 @@ def publish_result(
             json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n"
         )
     temporary.replace(output / "evaluation.json")
+    print(json.dumps(receipt, sort_keys=True, allow_nan=False), flush=True)

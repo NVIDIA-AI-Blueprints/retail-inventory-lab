@@ -21,7 +21,7 @@ from inventory_arena.services.experiments import (
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService, SubagentTurnResult
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest, evaluation_input_hashes
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 
 _RUNNER_SOURCE = '''\
 """Evaluate a numeric candidate using an independent project's scoring rule."""
@@ -33,16 +33,18 @@ import sys
 from pathlib import Path
 
 SCALE = EVALUATION_SCALE
-WRONG_INPUTS = EVALUATION_WRONG_INPUTS
 FAIL_AFTER_RECEIPT = EVALUATION_FAIL_AFTER_RECEIPT
 
 
 def main():
     """Compute actual input identities and publish the standard result envelope."""
-    assert len(sys.argv) == 2
+    assert len(sys.argv) == 3
     run_directory = Path(sys.argv[1])
-    output_directory = Path(os.environ["ARENA_EVALUATION_OUTPUT_DIR"])
-    assert run_directory.is_absolute() and output_directory.is_absolute()
+    source_directory = Path(sys.argv[2])
+    assert run_directory.is_absolute() and source_directory.is_absolute()
+    assert str(run_directory) == os.environ["ARENA_RUN_DIR"]
+    assert str(source_directory) == os.environ["ARENA_SRC_DIR"]
+    output_directory = run_directory / "results" / os.environ["ARENA_EVALUATION_REQUEST_ID"]
     root = Path.cwd()
     evaluation_path = root / "evaluation"
     bundle = run_directory / "policy-bundle"
@@ -56,21 +58,20 @@ def main():
         if path.is_file() and not path.is_relative_to(bundle / "eval")
         and "__pycache__" not in path.parts
     }
-    digest = hashlib.sha256(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    assert digest == os.environ["ARENA_EVALUATION_INPUT_DIGEST"]
     output_directory.mkdir(parents=True, exist_ok=False)
     (output_directory / "summary.txt").write_text(str(score), encoding="utf-8")
     receipt = {
         "schema_version": 1,
         "request_id": os.environ["ARENA_EVALUATION_REQUEST_ID"],
         "status": "complete",
-        "input_hashes": {} if WRONG_INPUTS else hashes,
+        "input_hashes": hashes,
         "metrics": {"score": score},
         "artifacts": {"summary": "summary.txt"},
         "metadata": {"evaluator": Path(__file__).name},
     }
     (output_directory / "evaluation.json").write_text(json.dumps(receipt), encoding="utf-8")
-    print("Project evaluator completed.", flush=True)
+    print("Project evaluator completed.", file=sys.stderr, flush=True)
+    print(json.dumps(receipt), flush=True)
     if FAIL_AFTER_RECEIPT:
         raise SystemExit(9)
 
@@ -102,7 +103,6 @@ def _write_runner(
     source = (
         _RUNNER_SOURCE.replace("SCORE_EXPRESSION", expression)
         .replace("EVALUATION_SCALE", str(scale))
-        .replace("EVALUATION_WRONG_INPUTS", str(failure == "wrong_inputs"))
         .replace("EVALUATION_FAIL_AFTER_RECEIPT", str(failure == "fail_after_receipt"))
     )
     path.write_text(source, encoding="utf-8")
@@ -119,7 +119,7 @@ async def _wait_for_completion(subagents: SubagentService, run_id: str) -> Subag
             await asyncio.sleep(0.01)
 
 
-@pytest.mark.parametrize("failure", [None, "fail_after_receipt", "wrong_inputs"])
+@pytest.mark.parametrize("failure", [None, "fail_after_receipt"])
 def test_project_evaluator_runs_without_inventory_lab(
     tmp_path: Path, failure: str | None,
 ) -> None:
@@ -160,13 +160,11 @@ def test_project_evaluator_runs_without_inventory_lab(
             expected_status = SubagentJobStatus.FAIL if failure else SubagentJobStatus.DONE
             assert finished.status is expected_status, finished.response
             assert finished.subagent == "evaluator"
-            assert not experiments.artifact_path(spec.request_path).exists()
             request = spec.model_dump(mode="json")
             assert request["runner"] == runner
-            assert request["inputs"] == {"policy_bundle": f"{experiment.run_dir_path}/policy-bundle"}
-            assert request["evaluation_path"] == "evaluation"
-            assert "config_path" not in request
-            assert "argv" not in request
+            assert request["run_dir_path"] == str(experiment.run_dir_path)
+            assert request["src_dir_path"] == str(experiment.src_dir_path)
+            assert "input_hashes" not in request
             assert "Project evaluator completed." in experiments.artifact_path(spec.log_path).read_text()
             assert report.read_bytes() == original_report
             if failure:
@@ -203,7 +201,7 @@ def test_evaluator_invocation_observes_persisted_experiment_attempt(tmp_path: Pa
             assert job.launch_metadata["experiment_id"] == experiment.id
             assert job.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
             assert job.launch_metadata["evaluation_request_id"] == request.request_id
-            assert job.launch_metadata["evaluation_result_path"] == request.result_path.as_posix()
+            assert request.src_dir_path == experiment.src_dir_path
             observed_run_ids.append(job.run_id)
             return await super().invoke(job)
 
@@ -304,47 +302,13 @@ def _fixed_backend_request(root: Path, runner: list[str]) -> EvaluationRequest:
     bundle = root / bundle_path
     bundle.mkdir(parents=True)
     (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
-    inputs = {"policy_bundle": bundle_path}
     return EvaluationRequest(
-        request_id="portable-bundle",
+        request_id="process-attempt",
         run_dir_path=run_dir,
-        inputs=inputs,
-        input_hashes=evaluation_input_hashes(root, Path("evaluation"), inputs, run_dir_path=run_dir),
+        src_dir_path=Path("src/candidate"),
         runner=runner,
-        result_path=bundle_path / "eval/portable-bundle/evaluation.json",
-        log_path=run_dir / "evaluation-portable-bundle.log",
+        log_path=run_dir / "evaluation-process-attempt.log",
     )
-
-
-@pytest.mark.parametrize("link", ["bundle", "ancestor", "file"])
-def test_evaluator_rejects_bundle_symlink_added_before_process_launch(tmp_path: Path, link: str) -> None:
-    """A frozen request is checked again before any subprocess or output is created."""
-    runner = _write_runner(tmp_path, "custom evaluator.py", "sum(numbers)")
-    request = _fixed_backend_request(tmp_path, runner)
-    bundle = tmp_path / request.inputs["policy_bundle"]
-    if link in {"bundle", "ancestor"}:
-        linked_path = bundle if link == "bundle" else bundle.parent
-        actual = tmp_path / "stored-model"
-        linked_path.rename(actual)
-        linked_path.symlink_to(actual, target_is_directory=True)
-    else:
-        (bundle / "linked-candidate.txt").symlink_to("candidate.txt")
-
-    async def run_test() -> None:
-        """Bypass dispatch to verify the managed process backend owns its checks."""
-        backend = EvaluationProcessBackend()
-        backend.set_workspace_root(tmp_path)
-        thread_id = await backend.new()
-        try:
-            with pytest.raises(ValueError, match="must not contain symlinks"):
-                await backend.prompt(thread_id, request.model_dump_json())
-            assert backend.status().state == "idle"
-            assert not (tmp_path / request.result_path).exists()
-            assert not (tmp_path / request.log_path).exists()
-        finally:
-            await backend.close()
-
-    asyncio.run(run_test())
 
 
 def test_evaluator_still_cancels_owned_process_after_bundle_becomes_symlink(tmp_path: Path) -> None:
@@ -369,7 +333,7 @@ def test_evaluator_still_cancels_owned_process_after_bundle_becomes_symlink(tmp_
             async with asyncio.timeout(5):
                 while not (tmp_path / "worker-ready").exists():
                     await asyncio.sleep(0.01)
-            bundle = tmp_path / request.inputs["policy_bundle"]
+            bundle = tmp_path / request.run_dir_path / "policy-bundle"
             actual = tmp_path / "stored-model"
             bundle.rename(actual)
             bundle.symlink_to(actual, target_is_directory=True)
@@ -440,5 +404,64 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
         finally:
             for subagents in subagent_services:
                 await subagents.stop_all()
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("response_kind", ["valid", "invalid_json", "wrong_attempt"])
+def test_custom_runner_controls_inputs_and_returns_json(tmp_path: Path, response_kind: str) -> None:
+    """A runner can use source/run files and return metrics without any policy bundle."""
+    script = tmp_path / "custom_runner.py"
+    script.write_text(
+        "import json, os, sys\n"
+        "from pathlib import Path\n"
+        "run, src = map(Path, sys.argv[-2:])\n"
+        "assert run.is_absolute() and src.is_absolute()\n"
+        "assert str(run) == os.environ['ARENA_RUN_DIR']\n"
+        "assert str(src) == os.environ['ARENA_SRC_DIR']\n"
+        "assert not (run / 'policy-bundle').exists()\n"
+        "score = int((src / 'input.txt').read_text()) + int((run / 'model.txt').read_text())\n"
+        "request_id = os.environ['ARENA_EVALUATION_REQUEST_ID']\n"
+        "if sys.argv[1] == 'wrong_attempt': request_id = 'older-attempt'\n"
+        "print('Evaluating custom files', file=sys.stderr)\n"
+        "print('invalid' if sys.argv[1] == 'invalid_json' else json.dumps({\n"
+        "    'status': 'complete', 'request_id': request_id, 'metrics': {'score': score},\n"
+        "}))\n",
+    )
+
+    async def run_test() -> None:
+        subagents = SubagentService(
+            backends={},
+            registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
+            workspace_root=tmp_path,
+            evaluation_config=EvaluationConfig(runner=[sys.executable, str(script), response_kind]),
+        )
+        experiments = ExperimentService(
+            registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda item: item.id),
+            repo_root=tmp_path, subagents=subagents, metric_catalog=_metric_catalog(),
+        )
+        experiment = experiments.create(name="Custom tool", slug="custom-tool")
+        assert experiment.run_dir_path is not None and experiment.report_md_path is not None
+        experiments.artifact_path(experiment.src_dir_path / "input.txt").write_text("4")
+        experiments.artifact_path(experiment.run_dir_path / "model.txt").write_text("5")
+        experiments.artifact_path(experiment.report_md_path).write_text("# Evaluated custom model\n")
+        experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        try:
+            job = await experiments.dispatch(experiment.id, "evaluator")
+            finished = await _wait_for_completion(subagents, job.run_id)
+            assert finished.status is SubagentJobStatus.DONE
+            spec = experiments.get(experiment.id).evaluation
+            assert spec is not None
+            assert "Evaluating custom files" in experiments.artifact_path(spec.log_path).read_text()
+            if response_kind == "valid":
+                assert finished.response is not None
+                assert '"score": 9' in finished.response
+                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 9})
+                assert completed.metrics == {"score": 9}
+            else:
+                with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
+                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 9})
+        finally:
+            await subagents.stop_all()
 
     asyncio.run(run_test())

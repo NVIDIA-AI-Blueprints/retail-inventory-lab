@@ -66,15 +66,15 @@ pass them to the adapter as CLI flags. Do not create a separate evaluator config
 or pass shared settings per experiment.
 
 After the developer finishes, the judge calls
-`dispatch_experiment(experiment_id=..., subagent="evaluator")`. Arena infers the
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`. The default runner selects the
 fixed policy folder; do not supply input paths or `thread_id`. An optional
 `message` adds to the conversation; the evaluation backend ignores that history.
 Dispatch moves the experiment to EVALUATE and launches a managed code process through
 Arena's built-in evaluator backend. Arena invokes the configured runner from
-the project root with the experiment's absolute run directory as its only
-appended argument. It hashes the whole evaluation directory and candidate files,
-excluding prior `policy-bundle/eval/` outputs and caches. A candidate cannot
-contain links or alias generated evaluation output as an input.
+the project root with absolute run and source directory arguments, also exposed
+as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. The project script owns validation,
+hashing, and output layout. The default adapter rejects linked candidates and
+excludes generated results and caches from its hashes.
 
 The default `evaluation/run.sh` delegates to the project's tool adapter without
 an agent, model, or developer backend. The process writes evaluation artifacts
@@ -86,13 +86,14 @@ developer's execution settings. See
 Work that changes the frozen candidate or evaluation files returns to DEVELOP.
 
 The experiment's `evaluation` field records its evaluation specification.
-`evaluation.result_path` identifies the project-relative receipt at
+Read the completed evaluator job's JSON final response. Its `result_path`
+points to the saved receipt, by default
 `runs/<slug>/policy-bundle/eval/<request-id>/evaluation.json`. Beside it, the
 default Inventory Lab adapter retains `native/` and `settings.json`. Its receipt's
 `metadata.settings` records effective settings and the protocol hash; input
 hashes identify the policy and evaluation files. Repeated attempts preserve
-previous results. Receipts from historical linked handoffs remain pinned to
-their persisted canonical paths; new handoffs must use real directories.
+previous results. The runner saves and prints its receipt, while progress and
+diagnostics go to stderr.
 
 The receipt binds metrics and provenance to that attempt; a worker's successful
 job status or report prose does not replace it. `finish_experiment` requires
@@ -146,7 +147,7 @@ experiment solely to re-evaluate it.
 - Discover the completion tool from the active Arena schema (`finish_experiment`
   in this version). Before calling it, use `list_experiment_metrics`; do not assume the
   default Inventory Lab catalog. Submit exactly the configured metric keys with
-  finite JSON numbers read from `evaluation.result_path`. Read the developer's
+  finite JSON numbers read from the completed evaluator job's JSON response. Read the developer's
   report independently; it must exist, but may leave final evaluation pending
   without copying the receipt's final numbers. Respect the configured bounds
   and percentage-point units.

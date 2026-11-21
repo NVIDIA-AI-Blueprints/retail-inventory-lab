@@ -34,7 +34,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Do not assess the quality of the code" in normalized_prompt
     assert "Do not reject completed work because you would have done it differently" in normalized_prompt
     assert "persisted evaluation receipt" in normalized_prompt
-    assert "`evaluation.result_path`" in normalized_prompt
+    assert "JSON final response" in normalized_prompt
     assert "full numeric values" in normalized_prompt
     assert "do not edit project files" in normalized_prompt
     assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
@@ -58,7 +58,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "`policy.py` defining `load_policy(bundle_dir)`" in normalized_prompt
     assert "For the installed Inventory Lab adapter" in normalized_prompt
     assert "Other tools define their own folder contents and artifact shapes" in normalized_prompt
-    assert "one absolute argument: the experiment run directory" in normalized_prompt
+    assert "two absolute arguments: the experiment run and source directories" in normalized_prompt
     assert "`metadata.settings`" in normalized_prompt
     assert "`inputs`" not in prompt
     assert "project's root `evaluation/` directory" in normalized_prompt
@@ -67,7 +67,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "No separate evaluator configuration file is required" in normalized_prompt
     assert "Do not select an input path" in normalized_prompt
     assert "independently hashes the evaluation directory and candidate files" in normalized_prompt
-    assert "interpreting their tool-specific schemas" in normalized_prompt
+    assert "the backend does not interpret candidate files" in normalized_prompt
     assert "inventory_lab.evaluation" not in prompt
     assert "policy_bundle" not in prompt
     assert "config_path" not in prompt

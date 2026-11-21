@@ -292,21 +292,20 @@ class SubagentService(ApplicationService):
         }
         for name, path in paths.items():
             if path is not None:
-                # Check the project boundary without losing stored symlink
-                # spelling needed by the evaluator's candidate validation.
+                # Validate metadata paths before scheduling external work.
                 resolve_project_path(self._workspace_root, path)
                 metadata[name] = Path(path).as_posix()
         if isinstance(backend, EvaluationProcessBackend):
             if prompt is not None or thread_id is not None:
                 raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
             saved_run_dir = metadata.get("run_dir")
-            if not isinstance(saved_run_dir, str):
-                raise ValueError("Evaluator dispatch requires an experiment run directory.")
-            request = backend.prepare_request(Path(saved_run_dir))
+            saved_src_dir = metadata.get("src_dir")
+            if not isinstance(saved_run_dir, str) or not isinstance(saved_src_dir, str):
+                raise ValueError("Evaluator dispatch requires experiment run and source directories.")
+            request = backend.prepare_request(Path(saved_run_dir), Path(saved_src_dir))
             task = request.model_dump_json()
             metadata.update(
                 evaluation_request_id=request.request_id,
-                evaluation_result_path=request.result_path.as_posix(),
                 evaluation_log_path=request.log_path.as_posix(),
             )
         else:
