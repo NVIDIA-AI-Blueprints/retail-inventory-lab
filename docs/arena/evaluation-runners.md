@@ -10,7 +10,7 @@ and preserves existing scripts and settings.
 | --- | --- |
 | `evaluation/run.sh` | Launches evaluation and holds shared settings such as scenario, horizon, device, environment count, policy seed, and protocol path. |
 | `evaluation/protocol.yaml` | Defines the Inventory Lab evaluation protocol, including warmup, measurement, episodes, seeds, and metrics. |
-| `evaluation/evaluate_inventory_lab.py` | Runs Inventory Lab, validates its results, and records metrics, effective settings, and evaluator sources. |
+| `evaluation/evaluate_inventory_lab.py` | Runs Inventory Lab, validates its results, and records metrics and effective settings. |
 | `evaluation/evaluation_contract.py` | Provides helpers to locate the candidate, verify inputs, and write Arena's result receipt. |
 
 ## Customize Evaluation
@@ -20,7 +20,8 @@ and preserves existing scripts and settings.
   consistent with the warmup and measurement periods.
 - Edit `evaluation/run.sh` to use SSH, file transfers, or Slurm. The launcher
   must wait for completion, collect results locally, and handle remote
-  cancellation. Developer cluster settings do not change this launcher.
+  cancellation. The contract helper verifies files and writes receipts.
+  Developer cluster settings do not change this launcher.
 - To use another evaluation tool, replace `evaluate_inventory_lab.py` with your
   adapter and update `run.sh` to invoke it. Use `evaluation_contract.py` to
   verify inputs and publish results. Update project guidance to describe the
@@ -45,7 +46,6 @@ Each Inventory Lab attempt writes to
 
 - `evaluation.json`: metrics, input hashes, and artifact references.
 - `settings.json`: the effective evaluation settings.
-- `evaluator/`: a snapshot of the evaluator scripts, launcher, and protocol.
 - `native/`: Inventory Lab's detailed results.
 
 Earlier attempts remain available. See [recovery](operations.md#permissions-and-recovery)

@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -136,22 +135,6 @@ def evaluate(
     (request.output_directory / "settings.json").write_text(
         json.dumps(recorded_settings, indent=2, sort_keys=True) + "\n", encoding="utf-8"
     )
-    # Keep the actual launcher and protocol alongside the effective CLI values,
-    # including any site-specific constants added later for SSH or Slurm.
-    evaluator_prefix = (
-        request.evaluation_path.relative_to(request.project_root).as_posix() + "/"
-    )
-    for name, expected_hash in request.input_hashes.items():
-        if not name.startswith(evaluator_prefix):
-            continue
-        target = request.output_directory / "evaluator" / name[len(evaluator_prefix) :]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(request.project_root / name, target)
-        with target.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected_hash:
-                raise ValueError(
-                    "Evaluator changed while recording its source snapshot"
-                )
     verify_inputs(request)
     subprocess.run(command, check=True)
 
@@ -200,7 +183,6 @@ def evaluate(
             "native_receipt": "native/evaluation.json",
             "native_outputs": "native",
             "settings": "settings.json",
-            "evaluator": "evaluator",
         },
         metadata={
             "evaluator": "inventory-lab",

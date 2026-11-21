@@ -10,7 +10,7 @@ set -euo pipefail
 
 # Historical benchmark: 180 warmup days plus 365 measured days, using the
 # reserved 1,000 episodes in groups of 32 (the final group has eight). Keep these
-# settings shared across experiments; Arena freezes this folder per attempt.
+# settings shared across experiments; Arena hashes this folder per attempt.
 readonly SCENARIO='constrained_economic_sku_classes'
 readonly HORIZON=545
 readonly DEVICE=cuda

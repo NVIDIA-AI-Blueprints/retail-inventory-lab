@@ -102,9 +102,9 @@ official settings, run the reserved protocol yourself, create a substitute
 official receipt, or finalize the experiment.
 
 Read the successful process receipt at `evaluation.result_path` when official
-results are available. Each attempt keeps `settings.json`, `native/`, and an
-`evaluator/` snapshot beside the receipt under
-`policy-bundle/eval/<request-id>/`. The receipt's `metadata.settings` records the
-effective values; the snapshot retains all script constants and protocol bytes.
+results are available. Each attempt keeps `settings.json` and `native/` beside
+the receipt under `policy-bundle/eval/<request-id>/`. The receipt's
+`metadata.settings` records the effective values and protocol hash; input
+hashes identify the policy and evaluation files.
 Any later candidate or evaluator changes require a new official evaluation
 attempt, preserving previous attempts.

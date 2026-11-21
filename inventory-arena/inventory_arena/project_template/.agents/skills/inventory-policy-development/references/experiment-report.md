@@ -86,9 +86,10 @@ writes its receipt independently. The report may leave official evaluation
 pending; that is separate from missing development measurements. Copying official
 numbers into the report is optional. When adding official metrics, link `evaluation.result_path` from the experiment record and use that
 receipt's `metrics` mapping with full numeric values and units. Link its
-`settings.json` and `evaluator/` snapshot when discussing effective settings;
+`settings.json` when discussing effective settings;
 receipt `metadata.settings` records the scenario, horizon, device, environment
-count, policy seed, protocol path, and protocol hash. The judge reads
+count, policy seed, protocol path, and protocol hash. Use receipt input hashes
+to identify the policy and evaluation files. The judge reads
 the receipt as the authoritative source for final metrics. Do not promote
 development-only metrics or manually author a substitute receipt. If the
 candidate or protocol changes, the revised inputs require another evaluation

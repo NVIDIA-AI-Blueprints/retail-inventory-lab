@@ -142,8 +142,9 @@ conversation-isolation assumption: the judge sees public experiment history,
 including developer finals, the evaluator's JSON result, and user instructions,
 while remaining separate from unrelated external-manager conversations and
 other runs' internal logs. Its assignment also includes the exact evaluated
-candidate, receipt, and evaluator snapshot for the post-evaluation reward-hacking
-review. History cannot grant new capabilities, rewrite frozen evidence, or
+candidate, receipt, effective settings, and hash-matching evaluator/protocol
+source for the post-evaluation reward-hacking review. Missing required source
+blocks review. History cannot grant new capabilities, rewrite frozen evidence, or
 override required integrity checks.
 
 Evaluation remains a code process. Give its job the same snapshot and make it

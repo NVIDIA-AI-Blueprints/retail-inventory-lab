@@ -84,10 +84,9 @@ Work that changes the frozen candidate or evaluation files returns to DEVELOP.
 The experiment's `evaluation` field records its evaluation specification.
 `evaluation.result_path` identifies the project-relative receipt at
 `runs/<slug>/policy-bundle/eval/<request-id>/evaluation.json`. Beside it, the
-default Inventory Lab adapter retains `native/`, `settings.json`, and an
-`evaluator/` snapshot including `run.sh` and the protocol. Its receipt's
-`metadata.settings` records effective settings and the protocol hash; the
-snapshot preserves additional launcher constants. Repeated attempts preserve
+default Inventory Lab adapter retains `native/` and `settings.json`. Its receipt's
+`metadata.settings` records effective settings and the protocol hash; input
+hashes identify the policy and evaluation files. Repeated attempts preserve
 previous results. Receipts from historical linked handoffs remain pinned to
 their persisted canonical paths; new handoffs must use real directories.
 

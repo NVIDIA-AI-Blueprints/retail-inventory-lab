@@ -388,7 +388,7 @@ output directory, and preserves previous receipts and job history. No developer
 job or restart is required. Active experiment work must finish first; `DRAFT`
 candidates still require development before evaluation.
 
-Arena snapshots the entire root `evaluation/` directory and the fixed policy
+Arena hashes the entire root `evaluation/` directory and the fixed policy
 folder without interpreting tool-specific settings. Hash keys retain logical
 project-relative filenames, and values identify the actual bytes read. The
 top-level `policy-bundle/eval/` output tree is excluded,
@@ -465,17 +465,18 @@ The generic `evaluation.json` receipt contains:
 | `schema_version` | Result contract version, currently `1`. |
 | `status` | `complete` for successful evaluation. |
 | `request_id` | The dispatched attempt ID. |
-| `input_hashes` | Independently computed actual hashes matching the dispatched snapshot. |
+| `input_hashes` | Independently computed actual hashes matching the dispatched inputs. |
 | `metrics` | Configured metric keys mapped to finite JSON numbers. |
 | `artifacts` | Names mapped to existing paths relative to the local attempt output directory. |
 | `metadata` | Optional tool-specific JSON metadata. |
 
 The standalone `evaluation/evaluation_contract.py` provides `load_run`,
 `verify_inputs`, and `publish_result` without importing Arena or Inventory Lab.
+It handles filesystem paths, hashes, and receipts; SSH/Slurm staging, execution,
+and result collection belong in `run.sh`.
 The default adapter writes `native/` results, effective settings in
-`settings.json` and `metadata.settings`, and an `evaluator/` snapshot containing
-the exact evaluator sources, raw `run.sh` constants, and protocol. This records
-both the values executed and the source that supplied them. See
+`settings.json` and `metadata.settings`, and input hashes identifying the policy,
+evaluation scripts, and protocol. See
 [evaluation runners](evaluation-runners.md) for adapter customization.
 
 Arena captures stdout and stderr in

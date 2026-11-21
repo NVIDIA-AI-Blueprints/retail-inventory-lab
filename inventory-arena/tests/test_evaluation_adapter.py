@@ -213,7 +213,6 @@ def test_inventory_lab_adapter_publishes_generic_result(
         "native_receipt": Path("native/evaluation.json"),
         "native_outputs": Path("native"),
         "settings": Path("settings.json"),
-        "evaluator": Path("evaluator"),
     }
     assert result.metadata["evaluator"] == "inventory-lab"
     output = tmp_path / request.result_path.parent
@@ -228,8 +227,7 @@ def test_inventory_lab_adapter_publishes_generic_result(
         "protocol": "evaluation/protocol.yaml",
         "protocol_sha256": hashlib.sha256((tmp_path / "evaluation/protocol.yaml").read_bytes()).hexdigest(),
     }
-    assert (output / "evaluator/run.sh").read_bytes() == (tmp_path / "evaluation/run.sh").read_bytes()
-    assert (output / "evaluator/protocol.yaml").read_bytes() == (tmp_path / "evaluation/protocol.yaml").read_bytes()
+    assert not (output / "evaluator").exists()
     assert not (tmp_path / "request.json").exists()
 
 
@@ -399,27 +397,40 @@ def test_standalone_runner_rejects_policy_bundle_symlinks(
         contract.load_run(run_directory)
 
 
-def test_evaluator_snapshot_preserves_all_hashed_source_types(
+def test_adapter_records_hashes_for_cache_like_evaluator_inputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     adapter_project: tuple[ModuleType, ModuleType, EvaluationRequest],
 ) -> None:
-    """Snapshot the verified inventory, including cache-like regular input names."""
+    """Retain evaluator input hashes without archiving its source."""
     adapter, contract, request = adapter_project
     evaluation = tmp_path / "evaluation"
     (evaluation / ".cache").write_text("a real evaluator input")
     (evaluation / "assets.pyc").mkdir()
     (evaluation / "assets.pyc" / "data.json").write_text("{}")
-    hashes = evaluation_input_hashes(tmp_path, Path("evaluation"), request.inputs, run_dir_path=request.run_dir_path)
+    hashes = evaluation_input_hashes(
+        tmp_path,
+        Path("evaluation"),
+        request.inputs,
+        run_dir_path=request.run_dir_path,
+    )
+    assert hashes["evaluation/.cache"] == hashlib.sha256(
+        b"a real evaluator input"
+    ).hexdigest()
+    assert hashes["evaluation/assets.pyc/data.json"] == hashlib.sha256(
+        b"{}"
+    ).hexdigest()
     request = request.model_copy(update={"input_hashes": hashes})
-    monkeypatch.setenv("ARENA_EVALUATION_INPUT_DIGEST", contract._input_digest(hashes))
+    monkeypatch.setenv(
+        "ARENA_EVALUATION_INPUT_DIGEST", contract._input_digest(hashes)
+    )
     _install_native_evaluator(adapter, tmp_path, monkeypatch)
 
     _run_adapter(adapter, tmp_path, request)
 
-    snapshot = tmp_path / request.result_path.parent / "evaluator"
-    assert (snapshot / ".cache").read_bytes() == (evaluation / ".cache").read_bytes()
-    assert (snapshot / "assets.pyc/data.json").read_bytes() == b"{}"
+    result = validate_evaluation_result(tmp_path, request)
+    assert result.input_hashes == hashes
+    assert not (tmp_path / request.result_path.parent / "evaluator").exists()
 
 
 @pytest.mark.parametrize("cache_name", [".cache", "__pycache__"])

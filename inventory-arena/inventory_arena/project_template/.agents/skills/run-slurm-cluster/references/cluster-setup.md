@@ -158,8 +158,8 @@ The launcher must preserve Arena's execution contract:
 - Run the tool-specific adapter inside the allocation with the launcher's fixed
   settings. Do not recursively invoke the SSH/Slurm launcher remotely. Leave
   the attempt directory absent until the adapter creates it. Preserve effective
-  `settings.json`, receipt `metadata.settings`, native output, and the verified
-  `evaluator/` script/protocol snapshot, including launcher constants.
+  `settings.json`, receipt `metadata.settings`, native output, and input hashes
+  identifying the staged policy, evaluation scripts, and protocol.
 - Submit once and capture the Slurm job ID before waiting. Do not capture it
   through command substitution around `sbatch --wait`, which delays assignment
   until completion. Wait for that job's terminal state and successful exit;

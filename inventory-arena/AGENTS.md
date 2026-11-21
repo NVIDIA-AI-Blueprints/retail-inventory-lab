@@ -34,8 +34,8 @@ of Arena services. Do not introduce an evaluator agent or route evaluation throu
 Keep shared evaluation settings in `evaluation/run.sh`; dispatch supplies only
 the experiment ID and `subagent="evaluator"`. The launcher receives attempt
 identity, input digest, and output path through internal environment variables.
-The default Inventory Lab adapter retains effective settings and a snapshot of
-evaluator scripts and protocol under `policy-bundle/eval/<request-id>/` for each
+The default Inventory Lab adapter retains effective settings, native results,
+and a receipt with input hashes under `policy-bundle/eval/<request-id>/` for each
 attempt. Other tools own their candidate contents and artifact schemas. Do not accept
 per-experiment candidate paths, scenario, protocol, or runtime settings.
 

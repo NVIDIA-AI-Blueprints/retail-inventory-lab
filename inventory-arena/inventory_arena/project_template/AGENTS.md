@@ -66,10 +66,10 @@ evaluation, follow the manager skill's delegation boundary for that work.
   excluding prior `policy-bundle/eval/` outputs and caches. The runner receives
   the absolute experiment run directory as its only argument, with internal
   attempt identity, digest, and output-directory environment values. Each
-  attempt retains `evaluation.json`, `native/`, `settings.json`, and an
-  `evaluator/` snapshot under `policy-bundle/eval/<request-id>/`. Effective
-  settings are recorded in receipt `metadata.settings`; the snapshot includes
-  all launcher constants and protocol bytes. Repeated evaluations preserve older
+  attempt retains `evaluation.json`, `native/`, and `settings.json` under
+  `policy-bundle/eval/<request-id>/`. Effective settings and the protocol hash
+  are recorded in receipt `metadata.settings`; input hashes identify the policy
+  and evaluation files. Repeated evaluations preserve older
   attempts. Use the persisted `evaluation.result_path`; historical receipts
   from older linked handoffs remain pinned to their canonical paths. The runner
   may use SSH, transfers, or Slurm. Development checks do not replace its receipt and

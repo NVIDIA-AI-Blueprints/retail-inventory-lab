@@ -90,11 +90,11 @@ The developer must publish all candidate assets in that fixed folder. For the
 installed Inventory Lab adapter, a plain `policy.py` defining
 `load_policy(bundle_dir)` is sufficient; a legacy `bundle.json` manifest remains
 supported. Its loaded policy implements `reset(context)` and `act(observation)`.
-Other tools define their own folder contents and artifact shapes. The folder
-may link to another location inside the project. Arena rejects links escaping
-the project, directory cycles, and input aliases to evaluation output. Arena hashes the whole evaluation
-directory and candidate files without interpreting their tool-specific schemas;
-prior `policy-bundle/eval/` outputs and caches are excluded.
+Other tools define their own folder contents and artifact shapes. Use real
+directories and regular files throughout the handoff's project-relative path
+and contents; symlinks are rejected. Arena hashes the whole evaluation directory
+and candidate files without interpreting their tool-specific schemas; prior
+`policy-bundle/eval/` outputs and caches are excluded.
 
 Arena's built-in evaluation process executes the configured project runner with
 one absolute argument: the experiment run directory. Project initialization
@@ -109,14 +109,12 @@ needs to change, dispatch development before evaluating it again.
 
 The runner independently hashes the evaluation directory and candidate files.
 Each attempt writes `policy-bundle/eval/<request-id>/evaluation.json`. The
-installed Inventory Lab adapter also retains native results, `settings.json`,
-and an `evaluator/` snapshot of the evaluation scripts and protocol. Its
-receipt's `metadata.settings` records the effective scenario, horizon, device,
-environment count, policy seed, protocol path, and protocol SHA-256. The snapshot
-preserves additional launcher constants. Repeated attempts preserve previous
-results. The process does not author the developer's
-report. Do not infer evaluation success from job status alone: read the receipt
-at `evaluation.result_path` and check its request ID, input hashes, configured
+installed Inventory Lab adapter also retains native results and `settings.json`.
+Its receipt's `metadata.settings` records the effective scenario, horizon,
+device, environment count, policy seed, protocol path, and protocol SHA-256.
+Repeated attempts preserve previous results. The process does not author the
+developer's report. Do not infer evaluation success from job status alone: read
+the receipt at `evaluation.result_path` and check its request ID, input hashes, configured
 metrics, settings, and referenced evidence. A valid receipt and a matching
 successful evaluation job are both required for finalization.
 

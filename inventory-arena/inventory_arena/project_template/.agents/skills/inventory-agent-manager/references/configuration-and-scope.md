@@ -83,12 +83,14 @@ before returning zero. The generic receipt contains `schema_version: 1`,
 output-relative `artifacts`; `metadata` carries tool-specific JSON provenance.
 The installed `evaluation/evaluation_contract.py` provides `load_run`,
 `verify_inputs`, and `publish_result` without importing Arena or Inventory Lab.
+It handles files, hashes, and receipts; keep SSH/Slurm staging, execution,
+result collection, and cancellation in `run.sh`.
 
-The Lab adapter retains `native/`, `settings.json`, and an `evaluator/` snapshot
-beside each receipt. Effective scenario, horizon, device, environment count,
+The Lab adapter retains `native/` and `settings.json` beside each receipt.
+Effective scenario, horizon, device, environment count,
 policy seed, protocol path, and protocol SHA-256 appear in `metadata.settings`
-and `settings.json`; the snapshot preserves all script constants and protocol
-bytes. Repeated attempts retain previous results. A valid receipt and a matching
+and `settings.json`; receipt input hashes identify the policy and evaluation
+files. Repeated attempts retain previous results. A valid receipt and a matching
 successful job are both required for finalization.
 
 Arena captures stdout/stderr at `<run-dir>/evaluation-<request-id>.log` and

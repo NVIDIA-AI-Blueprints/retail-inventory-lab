@@ -119,7 +119,6 @@ runs/<slug>/
     eval/<request-id>/        # One official attempt; older attempts remain
       evaluation.json         # Generic receipt and final metrics
       settings.json           # Effective shared settings
-      evaluator/              # Evaluator source, raw run.sh, and protocol snapshot
       native/                 # Inventory Lab receipt and detailed results
 ```
 
@@ -129,8 +128,8 @@ parent so lineage remains traceable. Finalization preserves the plan.
 
 Each attempt gets a fresh output directory, preserving earlier results. The
 receipt records metrics and hashes identifying the policy and evaluation code.
-Compare `settings.json` and the `evaluator/` snapshot to check which shared
-settings and scripts produced each result.
+Read `settings.json` for the effective settings and use the receipt's hashes to
+identify the policy and evaluation files that produced each result.
 
 Development simulation and training jobs can run locally, remotely, or on Slurm.
 The installed policy-development and Slurm skills guide agents through those

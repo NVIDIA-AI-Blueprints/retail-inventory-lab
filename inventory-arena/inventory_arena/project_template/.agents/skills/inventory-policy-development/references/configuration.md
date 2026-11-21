@@ -166,10 +166,10 @@ prior `eval/` outputs and caches. Its deterministic worker invokes the project
 runner with the absolute experiment run directory. The default Inventory Lab
 adapter executes the native evaluator and publishes a generic receipt with
 actual input hashes. Each attempt under `policy-bundle/eval/<request-id>/`
-contains `evaluation.json`, `native/`, `settings.json`, and an `evaluator/`
-snapshot. Effective settings appear in both `settings.json` and receipt
-`metadata.settings`; the snapshot preserves all launcher constants and protocol
-bytes. Repeated evaluations retain previous attempts.
+contains `evaluation.json`, `native/`, and `settings.json`. Effective settings
+and the protocol hash appear in both `settings.json` and receipt
+`metadata.settings`; input hashes identify the policy and evaluation files.
+Repeated evaluations retain previous attempts.
 
 The runner may use SSH or Slurm and must collect complete output locally before
 returning zero. Official metrics come from this successful process's receipt at

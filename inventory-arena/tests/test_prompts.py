@@ -59,7 +59,6 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "Other tools define their own folder contents and artifact shapes" in normalized_prompt
     assert "one absolute argument: the experiment run directory" in normalized_prompt
     assert "`metadata.settings`" in normalized_prompt
-    assert "`evaluator/` snapshot" in normalized_prompt
     assert "`inputs`" not in prompt
     assert "project's root `evaluation/` directory" in normalized_prompt
     assert "`evaluation/run.sh`" in normalized_prompt

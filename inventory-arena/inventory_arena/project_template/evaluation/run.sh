@@ -8,8 +8,8 @@
 # artifacts before returning zero. Remote runners also own cancellation cleanup.
 set -euo pipefail
 
-# Keep the project's final evaluation settings here. These values and the
-# protocol are frozen with the evaluator folder for every dispatched attempt.
+# Keep the project's final evaluation settings here. Arena hashes the evaluator
+# folder for each attempt; the adapter records effective settings with results.
 readonly SCENARIO='constrained_economic_sku_classes'
 readonly HORIZON=455
 readonly DEVICE=cpu

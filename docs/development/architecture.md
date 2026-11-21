@@ -166,7 +166,7 @@ After development completes, the judge dispatches `subagent="evaluator"`,
 moving to `EVALUATE`. Arena persists the request and collects a generic receipt
 without editing the developer's report. Each Inventory Lab attempt has a
 separate directory under `policy-bundle/eval/<request-id>/`, retaining metrics,
-input hashes, effective settings, native results, and an evaluator snapshot.
+input hashes, effective settings, and native results.
 Previous attempt artifacts remain available.
 
 Each completed job enters the judge inbox. The judge may request development or

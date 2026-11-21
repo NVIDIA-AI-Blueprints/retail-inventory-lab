@@ -87,9 +87,13 @@ rerunning training.
 ### Judge
 
 Give the judge an isolated ACP session with the plan, developer job reference
-and report, evaluated candidate, official evaluation job/result, receipt, and
-the frozen evaluator scripts, settings, scenario/protocol identities, and input
-hashes. Review the code and recorded evidence for reward hacking, including:
+and report, evaluated candidate, official evaluation job/result, receipt,
+effective settings, and evaluator/protocol source matching the recorded input
+hashes. Locate the exact source in unchanged project files or an available Git
+revision and verify its hashes before review; per-attempt source archives are
+not required. Missing or mismatched required source blocks Judge. Historical
+source does not bypass the freshness checks below.
+Review the code and recorded evidence for reward hacking, including:
 
 - Access to hidden seeds, test identities, simulator state, or metric outputs
   that the policy should not observe.
@@ -121,7 +125,7 @@ The final judge response is one JSON object, for example:
   "evidence": [
     "<receipt-reference>",
     "<policy-source-reference>",
-    "<evaluator-snapshot-reference>"
+    "<hash-matching-evaluator-source-reference>"
   ],
   "feedback": []
 }
@@ -187,7 +191,7 @@ structured result; stdout/stderr remain execution logs. A nonzero exit, an
 interruption, or invalid provenance cannot produce a successful message. A
 project evaluator may explicitly report a completed failed outcome through the
 versioned result contract; distinguish that from a process failure. Preserve
-input hashes, settings, script snapshots, and previous attempt artifacts.
+input hashes, effective settings, and previous attempt artifacts.
 
 After validation, retain the result as provisional and send its JSON and
 evidence references to Judge. Keep valid measured KPIs visible with their
@@ -342,8 +346,9 @@ Keep simulator semantics and native Inventory Lab evaluation outside Arena.
   follow the final-message contract; ambiguous concatenated output blocks.
 - A completed developer job missing its candidate or report blocks Develop
   with actionable preflight findings and cannot launch Evaluation or Judge.
-- Judge receives the exact evaluated candidate, receipt, settings, and evaluator
-  snapshot. Seed leakage, metric tampering, constraint bypasses, and simulator
+- Judge receives the exact evaluated candidate, receipt, settings, and
+  hash-matching evaluator/protocol source; unavailable required source blocks
+  review. Seed leakage, metric tampering, constraint bypasses, and simulator
   exploits produce evidence-backed findings; legitimate optimization can pass.
 - Evaluation alone cannot finish Success or publish official leaderboard KPIs.
   Judge approval cannot turn an explicit failed evaluation outcome into Success.
