@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Literal, Protocol, TypeAlias
 
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
-from .preparation import ExperimentTaskContext, PreparedExperimentTask
 
 SubagentBackendType: TypeAlias = Literal["acp", "process"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
@@ -116,16 +115,6 @@ class SubagentBackend(Protocol):
     @property
     def response_cache(self) -> Path | None:
         """Return the configured response cache directory."""
-        ...
-
-    def prepare_experiment_task(
-        self,
-        context: ExperimentTaskContext,
-        *,
-        prompt: str | None = None,
-        thread_id: str | None = None,
-    ) -> PreparedExperimentTask:
-        """Validate inputs and prepare experiment work without starting it."""
         ...
 
     async def new(self) -> str:

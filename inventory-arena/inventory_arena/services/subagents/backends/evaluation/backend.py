@@ -33,7 +33,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
 from ...models import SubagentActivityKind, SubagentJob, SubagentJobStatus
-from ..preparation import ExperimentTaskContext, PreparedExperimentTask
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -117,42 +116,31 @@ class EvaluationProcessBackend:
         """Keep evaluator artifacts in their explicit project locations."""
         return None
 
-    def prepare_experiment_task(
-        self,
-        context: ExperimentTaskContext,
-        *,
-        prompt: str | None = None,
-        thread_id: str | None = None,
-    ) -> PreparedExperimentTask:
-        """Bind a fresh evaluation attempt to its candidate and project runner.
+    def prepare_request(self, run_dir_path: Path) -> EvaluationRequest:
+        """Describe a fresh evaluation attempt without writing or launching it.
 
-        Preparation hashes the current inputs and reserves their receipt paths
-        in the returned record updates. It neither writes files nor launches a
-        process; the experiment service persists the attempt before dispatch.
+        Validate the final candidate and bind the current input hashes to a
+        unique receipt location. Preserve the supplied path until symlink
+        checks finish, then store project-relative paths in the request.
         """
-        if prompt is not None or thread_id is not None:
-            raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
-        if context.run_dir_path is None or context.report_md_path is None:
-            raise ValueError("Experiment must have run and report paths before evaluation.")
         evaluation_path = Path("evaluation")
         if not resolve_project_path(self._workspace_root, evaluation_path).is_dir():
             raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
-
-        # Inspect stored path ancestors before resolution can conceal a link.
-        raw_bundle = context.run_dir_path / "policy-bundle"
+        raw_bundle = run_dir_path / "policy-bundle"
         if not (self._workspace_root / raw_bundle).is_dir():
             raise ValueError(
                 f"Final policy bundle is missing: {raw_bundle}. Complete development before evaluation."
             )
+        # Resolving the run path first would conceal symlink ancestors.
         validate_policy_bundle(self._workspace_root, raw_bundle)
-        run_dir = resolve_project_path(self._workspace_root, context.run_dir_path).relative_to(self._workspace_root)
+        run_dir = resolve_project_path(self._workspace_root, run_dir_path).relative_to(self._workspace_root)
         bundle_path = run_dir / "policy-bundle"
         declared_inputs = {"policy_bundle": bundle_path}
         request_id = str(uuid4())
         result_path = resolve_project_path(
             self._workspace_root, bundle_path / "eval" / request_id / "evaluation.json",
         ).relative_to(self._workspace_root)
-        spec = EvaluationRequest(
+        request = EvaluationRequest(
             request_id=request_id,
             run_dir_path=run_dir,
             evaluation_path=evaluation_path,
@@ -164,16 +152,8 @@ class EvaluationProcessBackend:
             result_path=result_path,
             log_path=run_dir / f"evaluation-{request_id}.log",
         )
-        self._validate_request(spec)
-        return PreparedExperimentTask(
-            task=spec.model_dump_json(),
-            launch_metadata={
-                "evaluation_request_id": spec.request_id,
-                "evaluation_result_path": spec.result_path.as_posix(),
-                "evaluation_log_path": spec.log_path.as_posix(),
-            },
-            record_updates={"evaluation": spec.model_dump(mode="json"), "metrics": {}},
-        )
+        self._validate_request(request)
+        return request
 
     async def new(self) -> str:
         """Allocate an evaluation thread without launching external work."""

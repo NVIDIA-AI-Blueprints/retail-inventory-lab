@@ -35,7 +35,6 @@ from inventory_arena.services.experiments.service import (
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
     JUDGE_ACTION_ID_METADATA_KEY,
 )
-from inventory_arena.services.experiments.steps import EXPERIMENT_STEPS, ExperimentStep
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
@@ -43,7 +42,6 @@ from inventory_arena.services.subagents.backends.evaluation.contract import (
     EvaluationRequest,
     validate_evaluation_result,
 )
-from inventory_arena.services.subagents.backends.preparation import ExperimentTaskContext, PreparedExperimentTask
 
 
 def test_experiment_stop_event_topic() -> None:
@@ -67,28 +65,13 @@ class _FakeSubagents:
         self._evaluation_backend = EvaluationProcessBackend(config=evaluation_config or EvaluationConfig())
         self._evaluation_backend.set_workspace_root(Path.cwd())
 
-    def prepare_experiment_task(
-        self,
-        subagent_name: str,
-        context: ExperimentTaskContext,
-        *,
-        prompt: str | None = None,
-        thread_id: str | None = None,
-    ) -> PreparedExperimentTask:
-        """Use production evaluation preparation without launching a process."""
-        if subagent_name == "evaluator":
-            return self._evaluation_backend.prepare_experiment_task(context, prompt=prompt, thread_id=thread_id)
-        if prompt is None or not prompt.strip():
-            raise ValueError("Subagent dispatch requires a nonblank prompt.")
-        return PreparedExperimentTask(task=prompt)
-
-    def is_resumable(self, subagent_name: str) -> bool:
-        """Keep command execution separate from resumable agent sessions."""
-        return subagent_name != "evaluator"
-
     def set_workspace_root(self, workspace_root: Path) -> None:
-        """Match backend path validation to the fixture's explicit project root."""
+        """Use the fixture's project boundary when preparing evaluation inputs."""
         self._evaluation_backend.set_workspace_root(workspace_root)
+
+    def prepare_evaluation(self, run_dir_path: Path) -> EvaluationRequest:
+        """Prepare real evaluation requests without launching external work."""
+        return self._evaluation_backend.prepare_request(run_dir_path)
 
     async def dispatch(
         self,
@@ -142,37 +125,16 @@ class _FakeSubagents:
             job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
         ]
 
-    def validate_continuation(self, run_id: str) -> SubagentJob:
-        """Check continuation eligibility before changing experiment evidence."""
+    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+        """Create a continuation run for a fake job."""
         original = self.jobs[run_id]
-        if original.status is not SubagentJobStatus.INTERRUPTED:
-            raise ValueError(
-                f"Only interrupted jobs can be continued. Job {run_id} has status {original.status.value}."
-            )
-        if original.resolution_run_id is not None:
-            raise ValueError(f"Subagent job was already continued by {original.resolution_run_id}")
-        if original.thread_id is None:
-            raise ValueError(f"Interrupted subagent job has no thread ID: {run_id}")
-        return original
-
-    async def continue_interrupted_job(
-        self,
-        run_id: str,
-        prompt: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
-    ) -> SubagentJob:
-        """Create a continuation with original ownership and prepared metadata."""
-        original = self.validate_continuation(run_id)
-        continued = await self.dispatch(
+        return await self.dispatch(
             original.subagent,
             prompt,
             thread_id=original.thread_id,
-            launch_metadata={**original.launch_metadata, **(launch_metadata or {})},
+            launch_metadata=original.launch_metadata,
             parent_run_id=run_id,
         )
-        original.resolution_run_id = continued.run_id
-        return continued
 
     async def stop_thread(
         self,
@@ -865,117 +827,6 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("status", [ExperimentStatus.SUCCESS, ExperimentStatus.FAIL])
-def test_step_cannot_bypass_experiment_finalization(status: ExperimentStatus) -> None:
-    """A configured worker cannot enter a terminal column through dispatch."""
-    with pytest.raises(ValueError, match="nonterminal status"):
-        ExperimentStep(status=status, allowed_statuses=frozenset(ExperimentStatus))
-
-
-def test_dispatch_supports_an_additional_configured_step(tmp_path: Path) -> None:
-    """A configured worker dispatches without inheriting developer instructions."""
-
-    async def run_test() -> None:
-        """Dispatch an analyst and replay its persisted action identifier."""
-        subagents = _FakeSubagents()
-        service = ExperimentService(
-            registry=_experiment_registry(tmp_path / "experiments"),
-            repo_root=tmp_path,
-            subagents=subagents,  # type: ignore[arg-type]
-            steps={
-                **EXPERIMENT_STEPS,
-                "analyst": ExperimentStep(
-                    status=ExperimentStatus.DEVELOP,
-                    allowed_statuses=frozenset({ExperimentStatus.DRAFT}),
-                ),
-            },
-        )
-        experiment = service.create(name="Analyze policy", slug="analyze-policy")
-
-        job = await service.dispatch(
-            experiment.id, "analyst", prompt="Analyze the plan.", action_id="analyst:0",
-        )
-        replay = await service.dispatch(
-            experiment.id, "analyst", prompt="Analyze the plan.", action_id="analyst:0",
-        )
-
-        assert job.subagent == "analyst"
-        assert job.prompt == "Analyze the plan."
-        assert job.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
-        assert job.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "analyst"
-        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-        assert service.get(experiment.id).evaluation is None
-        assert replay == job
-        assert len(subagents.dispatches) == 1
-
-    asyncio.run(run_test())
-
-
-def test_additional_step_enforces_its_configured_starting_status(tmp_path: Path) -> None:
-    """Step policy rejects a custom worker without persisting or launching work."""
-
-    async def run_test() -> None:
-        """Require completed development before an analyst can be dispatched."""
-        subagents = _FakeSubagents()
-        service = ExperimentService(
-            registry=_experiment_registry(tmp_path / "experiments"),
-            repo_root=tmp_path,
-            subagents=subagents,  # type: ignore[arg-type]
-            steps={
-                "analyst": ExperimentStep(
-                    status=ExperimentStatus.DEVELOP,
-                    allowed_statuses=frozenset({ExperimentStatus.DEVELOP}),
-                ),
-            },
-        )
-        experiment = service.create(name="Analyze policy", slug="analyze-policy")
-
-        with pytest.raises(ExperimentActionRejectedError, match="cannot transition"):
-            await service.dispatch(experiment.id, "analyst", prompt="Analyze the plan.")
-
-        assert service.get(experiment.id) == experiment
-        assert not subagents.dispatches
-
-    asyncio.run(run_test())
-
-
-def test_removing_step_preserves_active_work_exclusion(tmp_path: Path) -> None:
-    """An active worker from a removed step blocks new work with a useful error."""
-
-    async def run_test() -> None:
-        """Reload workflow policy while an analyst job remains active."""
-        subagents = _FakeSubagents()
-        registry = _experiment_registry(tmp_path / "experiments")
-        original = ExperimentService(
-            registry=registry,
-            repo_root=tmp_path,
-            subagents=subagents,  # type: ignore[arg-type]
-            steps={
-                **EXPERIMENT_STEPS,
-                "analyst": ExperimentStep(
-                    status=ExperimentStatus.DEVELOP,
-                    allowed_statuses=frozenset({ExperimentStatus.DRAFT}),
-                ),
-            },
-        )
-        experiment = original.create(name="Analyze policy", slug="analyze-policy")
-        await original.dispatch(experiment.id, "analyst", prompt="Analyze the plan.")
-        reloaded = ExperimentService(
-            registry=registry,
-            repo_root=tmp_path,
-            subagents=subagents,  # type: ignore[arg-type]
-        )
-        before = reloaded.get(experiment.id)
-
-        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
-            await reloaded.dispatch(experiment.id, "developer", prompt="Implement the plan.")
-
-        assert reloaded.get(experiment.id) == before
-        assert len(subagents.dispatches) == 1
-
-    asyncio.run(run_test())
-
-
 def _evaluation_inputs(root: Path) -> tuple[str, str]:
     """Create small input files for service-level dispatch tests."""
     evaluation = root / "evaluation"
@@ -1422,7 +1273,7 @@ def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_p
         evaluation = await service.dispatch(
             experiment.id, "evaluator",
         )
-        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
+        with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
             await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
         evaluation.status = SubagentJobStatus.DONE
         await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
@@ -1475,7 +1326,6 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
         original = await service.dispatch(experiment.id, "developer", prompt="Implement policies.")
-        original.status = SubagentJobStatus.INTERRUPTED
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
@@ -1503,76 +1353,6 @@ def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> 
         assert f"Write the full experiment report to {experiment.report_md_path}." in continued.prompt
         assert f"{experiment.run_dir_path}/policy-bundle" in continued.prompt
 
-    asyncio.run(run_test())
-
-
-def test_custom_step_continuation_persists_prepared_evidence_before_launch(tmp_path: Path) -> None:
-    """Resumable workers retain backend evidence and attempt metadata."""
-
-    class EvidenceSubagents(_FakeSubagents):
-        """Prepare official evidence for a custom worker's continuation."""
-
-        def prepare_experiment_task(
-            self,
-            subagent_name: str,
-            context: ExperimentTaskContext,
-            *,
-            prompt: str | None = None,
-            thread_id: str | None = None,
-        ) -> PreparedExperimentTask:
-            """Bind continuation work to a fresh candidate snapshot."""
-            if thread_id is None:
-                return super().prepare_experiment_task(subagent_name, context, prompt=prompt)
-            prepared = self._evaluation_backend.prepare_experiment_task(context)
-            return PreparedExperimentTask(
-                task=prompt or "",
-                launch_metadata=prepared.launch_metadata,
-                record_updates=prepared.record_updates,
-            )
-
-        async def continue_interrupted_job(
-            self,
-            run_id: str,
-            prompt: str,
-            *,
-            launch_metadata: dict[str, object] | None = None,
-        ) -> SubagentJob:
-            """Require durable evidence before continuation can start work."""
-            current = service.get(experiment.id)
-            assert current.evaluation is not None
-            assert launch_metadata is not None
-            assert launch_metadata["evaluation_request_id"] == current.evaluation.request_id
-            return await super().continue_interrupted_job(run_id, prompt, launch_metadata=launch_metadata)
-
-    async def run_test() -> None:
-        """Continue the custom role without losing its prepared context."""
-        original = await service.dispatch(experiment.id, "analyst", prompt="Analyze the plan.")
-        original.status = SubagentJobStatus.INTERRUPTED
-        _evaluation_inputs(tmp_path)
-
-        continued = await service.continue_job(experiment.id, original.run_id, "Finish the analysis.")
-
-        current = service.get(experiment.id)
-        assert current.evaluation is not None
-        assert continued.prompt == "Finish the analysis."
-        assert continued.parent_run_id == original.run_id
-        assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
-        assert continued.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "analyst"
-        assert continued.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
-
-    subagents = EvidenceSubagents()
-    service = ExperimentService(
-        registry=_experiment_registry(tmp_path / "experiments"),
-        repo_root=tmp_path,
-        subagents=subagents,  # type: ignore[arg-type]
-        steps={
-            "analyst": ExperimentStep(
-                status=ExperimentStatus.DEVELOP,
-                allowed_statuses=frozenset(ExperimentStatus),
-            ),
-        },
-    )
-    experiment = service.create(name="Analyze policy", slug="analyze-policy")
     asyncio.run(run_test())
 
 

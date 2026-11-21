@@ -273,7 +273,7 @@ class ExperimentOperations:
         action_id: str | None = None,
     ) -> str:
         """Dispatch one worker role through the experiment's owning service."""
-        stage = {"developer": "development", "evaluator": "evaluation"}.get(subagent, subagent)
+        stage = "development" if subagent == "developer" else "evaluation"
         try:
             job = await self._experiments.dispatch(
                 experiment_id,
@@ -477,7 +477,7 @@ def _dispatch_transition_error(
             "stage": stage,
             "current_status": exc.current,
             "requested_status": exc.requested,
-            "suggested_action": "Check the step's starting states before dispatching it.",
+            "suggested_action": "Prepare a developed, frozen candidate before requesting evaluation.",
         }
     )
 
@@ -494,7 +494,7 @@ def _dispatch_rejected_error(
             "error": str(exc),
             "experiment_id": experiment_id,
             "stage": stage,
-            "suggested_action": f"Inspect the experiment state and retry the {stage} dispatch.",
+            "suggested_action": "Inspect the experiment state and retry the development dispatch.",
         }
     )
 

@@ -52,12 +52,10 @@ Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work
 must provide explicit startup, reconciliation, and shutdown behavior.
 
-Experiment step definitions in `services/experiments/steps.py` map subagents to
-columns and declare starting states, exclusivity, optional prompt instructions,
-and result invalidation. Keep dispatch orchestration shared across steps.
-Backends prepare tasks and evidence without launching work; the experiment
-service persists that intent before the subagent service schedules execution.
-Evaluator runner configuration belongs to the subagent backend.
+Keep experiment dispatch straightforward: the experiment service owns prompts,
+lifecycle changes, and evidence persistence. The evaluator backend builds its
+typed request and owns runner configuration, input hashing, and execution.
+Persist each evaluation request before dispatching its process.
 
 ## Local Development
 

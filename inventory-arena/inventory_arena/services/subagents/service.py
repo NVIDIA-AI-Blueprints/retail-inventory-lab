@@ -28,7 +28,7 @@ from .backends import (
     build_subagent_backends,
 )
 from .backends.evaluation import EvaluationProcessBackend
-from .backends.preparation import ExperimentTaskContext, PreparedExperimentTask
+from .backends.evaluation.contract import EvaluationRequest
 from .backends.protocol import SubagentTurnState
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
@@ -92,7 +92,9 @@ class SubagentService(ApplicationService):
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
-        self._backends.setdefault("evaluator", EvaluationProcessBackend(config=evaluation_config or EvaluationConfig()))
+        self._backends.setdefault(
+            "evaluator", EvaluationProcessBackend(config=evaluation_config or EvaluationConfig()),
+        )
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -199,22 +201,12 @@ class SubagentService(ApplicationService):
         """Return current status for a configured subagent."""
         return self._get_backend(subagent_name).status()
 
-    def is_resumable(self, subagent_name: str) -> bool:
-        """Return the selected backend's conversation continuation capability."""
-        return self._get_backend(subagent_name).resumable
-
-    def prepare_experiment_task(
-        self,
-        subagent_name: str,
-        context: ExperimentTaskContext,
-        *,
-        prompt: str | None = None,
-        thread_id: str | None = None,
-    ) -> PreparedExperimentTask:
-        """Prepare backend inputs without launching or scheduling external work."""
-        return self._get_backend(subagent_name).prepare_experiment_task(
-            context, prompt=prompt, thread_id=thread_id,
-        )
+    def prepare_evaluation(self, run_dir_path: Path) -> EvaluationRequest:
+        """Build a typed evaluator request without launching external work."""
+        backend = self._get_backend("evaluator")
+        if not isinstance(backend, EvaluationProcessBackend):
+            raise ValueError("Official evaluation requires the managed evaluation process backend.")
+        return backend.prepare_request(run_dir_path)
 
     ## JOB INTERACTIONS
 
@@ -334,8 +326,14 @@ class SubagentService(ApplicationService):
         )
         return self.get_job(job.run_id)
 
-    def validate_continuation(self, run_id: str) -> SubagentJob:
-        """Check continuation eligibility before preparing or persisting work."""
+    async def continue_interrupted_job(
+        self,
+        run_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Continue an interrupted job as a new run on its existing subagent thread."""
         interrupted_job = self.get_job(run_id)
         if (
             interrupted_job.subagent == "evaluator"
@@ -350,17 +348,6 @@ class SubagentService(ApplicationService):
             raise ValueError(f"Subagent job was already continued by {interrupted_job.resolution_run_id}")
         if interrupted_job.thread_id is None:
             raise ValueError(f"Interrupted subagent job has no thread ID: {run_id}")
-        return interrupted_job
-
-    async def continue_interrupted_job(
-        self,
-        run_id: str,
-        prompt: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
-    ) -> SubagentJob:
-        """Continue an interrupted job as a new run on its existing subagent thread."""
-        interrupted_job = self.validate_continuation(run_id)
         continued_job = await self.dispatch(
             interrupted_job.subagent,
             prompt,
