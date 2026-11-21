@@ -47,12 +47,12 @@ from ..... import config as inventory_config
 from .....config import ACPBackendConfig
 from ...errors import SubagentNotConnectedError, SubagentPermissionError
 from ...models import (
-    EXPERIMENT_JOB_ROLE_METADATA_KEY,
     SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
     SubagentPermissionOption,
 )
+from ...prompts import build_subagent_prompt
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -68,13 +68,6 @@ if TYPE_CHECKING:
 
 _ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", inventory_config.AGENT_ROOT_ENV_VAR)
 _MAX_STDERR_CHARS = 16_000
-_DEVELOPER_EXPORT_PROMPT = (
-    "Publish the final model and all files required to load it at {policy_bundle_path}. "
-    "This fixed policy-bundle directory is the only handoff to official evaluation; "
-    "update it to the final candidate before completing development. "
-    "Use a real policy-bundle directory containing regular files and directories only; "
-    "do not use symlinks for the handoff, its ancestor directories, or any bundled files."
-)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -518,53 +511,10 @@ class ACPSubagentBackend:
         return thread_id
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
-        """Render saved conversation messages with their authors and job context.
-
-        Artifact paths describe the experiment's workspace. Developer jobs also
-        receive report and final policy export instructions when those paths
-        are present. Each invocation renders this context once from the raw
-        stored history, including when an interrupted job is continued.
-        """
+        """Render the saved job through the shared prompt builder and invoke ACP."""
         if job.thread_id is None:
             raise ValueError(f"Subagent job {job.run_id} has no thread ID.")
-        role = job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
-        if not isinstance(role, str) or not role.strip():
-            role = self.name
-        sections = [
-            f"You are a {role} agent working for Inventory Agent.\n"
-            f"Your persisted Arena job ID is {job.run_id}."
-        ]
-        context_lines = []
-        for key, label in (
-            ("experiment_id", "Experiment ID"),
-            ("run_dir", "Run directory"),
-            ("src_dir", "Source directory"),
-            ("plan_path", "Plan"),
-            ("report_path", "Report"),
-        ):
-            value = job.launch_metadata.get(key)
-            if isinstance(value, str) and value.strip():
-                context_lines.append(f"{label}: {value}")
-        if context_lines:
-            sections.append("\n".join(context_lines))
-        if job.messages:
-            history = "\n\n".join(f"{message.author}:\n{message.content}" for message in job.messages)
-            sections.append(f"Experiment conversation, oldest first:\n\n{history}")
-        if job.prompt:
-            sections.append(job.prompt)
-        if role == "developer" or self.name == "developer":
-            instructions = []
-            report_path = job.launch_metadata.get("report_path")
-            if isinstance(report_path, str) and report_path.strip():
-                instructions.append(f"Write the full experiment report to {report_path}.")
-            run_dir = job.launch_metadata.get("run_dir")
-            if isinstance(run_dir, str) and run_dir.strip():
-                instructions.append(
-                    _DEVELOPER_EXPORT_PROMPT.format(policy_bundle_path=Path(run_dir) / "policy-bundle")
-                )
-            if instructions:
-                sections.append(" ".join(instructions))
-        return await self.prompt(job.thread_id, "\n\n".join(sections))
+        return await self.prompt(job.thread_id, build_subagent_prompt(job))
 
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Send an ACP prompt and return when a response is received."""
