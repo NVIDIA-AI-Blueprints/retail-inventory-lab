@@ -1,11 +1,19 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Resolve an experiment's fixed policy handoff and publish verified results.
+"""Prepare evaluation inputs and write a verified result receipt.
 
-This module uses only the standard library. Arena supplies attempt identity and
-an input digest through the process environment; a manual invocation generates
-its own identity. The runner receives only the experiment run directory.
+Evaluation scripts use these helpers to locate the final policy in
+``<run_directory>/policy-bundle/``, calculate hashes identifying policy and
+evaluation files, and check that those inputs remain unchanged.
+
+Each attempt uses its own directory under ``policy-bundle/eval/<attempt-id>/``.
+``load_run`` selects the paths; the evaluator creates the output directory,
+runs its tool, and saves settings and detailed results. ``publish_result``
+writes ``evaluation.json`` with metrics, input hashes, result paths, and
+optional metadata.
+
+File transfers and execution through SSH or Slurm belong in ``run.sh``.
 """
 
 from __future__ import annotations
@@ -29,7 +37,7 @@ _CACHE_DIRECTORIES = {
 
 @dataclass(frozen=True)
 class EvaluationRequest:
-    """Resolved handoff, frozen input bytes, and one attempt's output directory."""
+    """Paths, input hashes, and result location for one evaluation attempt."""
 
     project_root: Path
     request_id: str
@@ -108,7 +116,11 @@ def _real_policy_bundle(root: Path, path: Path) -> Path:
 def input_hashes(
     root: Path, evaluation_path: Path, policy_bundle: Path
 ) -> dict[str, str]:
-    """Hash evaluator code and policy assets, excluding generated evaluation output."""
+    """Return hashes identifying the policy and evaluation input files.
+
+    Previous evaluation output, cache directories, and Python bytecode are
+    excluded so generating results does not change the candidate's identity.
+    """
     bundle = _real_policy_bundle(root, policy_bundle)
     canonical_output = bundle.resolve() / "eval"
     paths = _input_files(evaluation_path, root, frozenset(), canonical_output)
@@ -142,7 +154,13 @@ def _input_digest(hashes: dict[str, str]) -> str:
 
 
 def load_run(run_directory: Path) -> EvaluationRequest:
-    """Infer the policy folder and verify Arena's digest before doing any work."""
+    """Locate the final policy and validate inputs for an evaluation attempt.
+
+    Run from the project root and pass the experiment's run directory.
+    The returned request identifies ``policy-bundle/`` and an unused output
+    directory under ``policy-bundle/eval/``. The caller creates that directory
+    when it is ready to write results.
+    """
     root = Path.cwd().resolve()
     run = Path(os.path.abspath(run_directory))
     bundle = _real_policy_bundle(root, run / "policy-bundle")
@@ -177,7 +195,10 @@ def load_run(run_directory: Path) -> EvaluationRequest:
 
 
 def verify_inputs(request: EvaluationRequest) -> dict[str, str]:
-    """Recheck the actual files to reject changes during execution or staging."""
+    """Check that policy and evaluation files still match this attempt.
+
+    Return the current file hashes, or raise ``ValueError`` if inputs changed.
+    """
     actual = input_hashes(
         request.project_root, request.evaluation_path, request.policy_bundle
     )
@@ -213,7 +234,14 @@ def publish_result(
     artifacts: dict[str, str],
     metadata: dict[str, object] | None = None,
 ) -> None:
-    """Verify final inputs and artifacts, then atomically publish a complete receipt."""
+    """Write ``evaluation.json`` for a completed evaluation.
+
+    Check that inputs are unchanged, metrics are finite numbers, and referenced
+    results exist inside the attempt's output directory. Save the metrics,
+    input hashes, result paths, and optional metadata in the receipt.
+
+    The caller must create the output directory and result files first.
+    """
     hashes = verify_inputs(request)
     if any(
         not isinstance(key, str) or not key or not _finite_number(value)

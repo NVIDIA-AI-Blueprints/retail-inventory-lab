@@ -1,7 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Adapt Arena's tool-independent evaluation contract to Inventory Lab's CLI."""
+"""Run Inventory Lab evaluation for an experiment's final policy.
+
+Read ``<run_directory>/policy-bundle/`` and run the Inventory Lab evaluation
+command with the shared settings supplied by ``run.sh``. Check that the results
+match the policy, protocol, and settings used for this attempt.
+
+Write effective settings to ``settings.json`` and validated metrics, input
+hashes, and result paths to ``evaluation.json``. Detailed Inventory Lab results
+go in ``native/``. All outputs are stored under
+``<run_directory>/policy-bundle/eval/<attempt-id>/``.
+
+Customize shared settings, file transfers, and SSH or Slurm execution in
+``run.sh``. Customize the evaluation command and result handling in this file.
+"""
 
 from __future__ import annotations
 
@@ -116,7 +129,13 @@ def evaluate(
     protocol_path: Path,
     settings: dict[str, str | int],
 ) -> None:
-    """Run the native evaluator and publish verified numeric metrics and artifacts."""
+    """Run Inventory Lab and save this attempt's settings and results.
+
+    Read the candidate from ``<run_directory>/policy-bundle/`` using the
+    supplied protocol and settings. Record effective values in ``settings.json``,
+    write detailed results under ``native/``, and publish validated metrics
+    and input hashes in ``evaluation.json``.
+    """
     request = load_run(run_directory)
     _validate_settings(settings)
     protocol_path = protocol_path.resolve()
@@ -193,7 +212,7 @@ def evaluate(
 
 
 def main(argv: list[str] | None = None) -> None:
-    """Read fixed runner settings and the experiment run directory."""
+    """Read the run directory and shared settings, then evaluate the policy."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--scenario", required=True)
     parser.add_argument("--horizon", type=int, required=True)
