@@ -70,9 +70,13 @@ catalog covers mean total cost, fill rate, service level, cost variability, and
 conditional value at risk (CVaR). Workflow status and activity are separate:
 judging is activity, rather than an additional Board column.
 
-Open an experiment to read its plan, linked jobs, and report. Each linked job
-opens a detail dialog with its prompt, execution identifiers, timestamps,
-response, and judge outcome. A **WAITING** job may need your permission decision;
+Open an experiment to read its conversation, plan, and report. The conversation
+contains user messages, worker final responses, and judge replies, labelled by
+author. Add a message to guide the next worker; each agent receives the shared
+history when it starts. Evaluation keeps using the project scripts and settings.
+Running workers show a pending message with a spinner. Select a worker message
+to open that run's details, including its input history and available activity.
+A **WAITING** job may need your permission decision;
 see [permissions and recovery](operations.md#permissions-and-recovery).
 
 ## Review Results

@@ -40,6 +40,8 @@ For Inventory Lab, it contains `policy.py` and its inference assets; see the
 [policy interface](../lab/evaluation.md#bundle-contract). Export or copy real
 files into the handoff; symlinks in its path or contents are rejected.
 Official evaluation executes separately from the developer's own checks.
+Its backend accepts the experiment conversation alongside the run metadata,
+but the evaluation script uses only the frozen candidate and project settings.
 
 Each Inventory Lab attempt writes to
 `runs/<slug>/policy-bundle/eval/<request-id>/`:

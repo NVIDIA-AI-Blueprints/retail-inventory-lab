@@ -80,6 +80,8 @@ const state = {
   lineageResizeTimer: null,
   refreshTimer: null,
   movingExperimentId: null,
+  conversationDrafts: {},
+  submittingMessageFor: null,
 };
 
 let boardControls;
@@ -796,6 +798,75 @@ function jobRoleLabel(job) {
   return job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : job.subagent;
 }
 
+function conversationAuthorLabel(author) {
+  return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge" }[author]
+    ?? author.charAt(0).toUpperCase() + author.slice(1);
+}
+
+/** Render final messages and active-worker placeholders in the same conversation. */
+function renderConversationMessage(message, pending = false) {
+  const label = conversationAuthorLabel(message.author);
+  const tag = message.run_id ? "button" : "div";
+  const attributes = message.run_id
+    ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="View ${escapeHtml(label)} run details"`
+    : "";
+  return `
+    <li class="conversation-message${message.author === "user" ? " conversation-message--user" : ""}">
+      <${tag} ${attributes} class="conversation-message__bubble">
+        <span class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-semibold">${escapeHtml(label)}</span>
+          ${pending ? '<span class="conversation-message__spinner" aria-hidden="true"></span>' : ""}
+          ${message.created_at ? `<time class="ml-auto text-[10px] text-slate-400" datetime="${escapeHtml(message.created_at)}">${escapeHtml(formatDate(message.created_at))}</time>` : ""}
+        </span>
+        <span class="conversation-message__content">${escapeHtml(message.content)}</span>
+        ${message.run_id ? '<span class="mt-2 block text-[10px] text-slate-400">View run details ↗</span>' : ""}
+      </${tag}>
+    </li>`;
+}
+
+function renderConversation(activity) {
+  const messages = [...(activity.messages ?? [])]
+    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
+  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? [])];
+  const activeJobs = jobs.filter((job) => ["PENDING", "RUNNING", "WAITING"].includes(job.status))
+    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
+  const rendered = messages.map((message) => renderConversationMessage(message));
+  for (const job of activeJobs) {
+    rendered.push(renderConversationMessage({
+      author: job.launch_metadata?.experiment_job_role ?? job.subagent,
+      content: job.status === "WAITING" ? "Waiting for approval…" : job.status === "PENDING" ? "Queued…" : "Working…",
+      created_at: job.started_at ?? job.created_at,
+      run_id: job.run_id,
+    }, true));
+  }
+  if (activity.experiment.is_judging && !activity.experiment.is_blocked) {
+    rendered.push(renderConversationMessage({ author: "judge", content: "Reviewing…" }, true));
+  }
+  return `
+    <section class="mt-6" aria-labelledby="conversation-heading">
+      <h2 id="conversation-heading" class="mb-4 text-sm font-semibold">Conversation</h2>
+      ${rendered.length ? `<ol class="space-y-4" role="log" aria-label="Experiment conversation" aria-live="polite" aria-relevant="additions text">${rendered.join("")}</ol>`
+        : '<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">Add a message to start the conversation.</p>'}
+    </section>`;
+}
+
+function renderConversationComposer(experiment) {
+  const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
+  const submitting = state.submittingMessageFor === experiment.id;
+  const canDispatch = !experiment.is_running && !experiment.is_judging;
+  return `
+    <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>
+      <label for="experiment-message" class="mb-2 block text-sm font-medium">Message</label>
+      <textarea id="experiment-message" data-experiment-message rows="4" placeholder="Add instructions, feedback, or a question."${submitting ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
+      <div class="mt-3 flex flex-wrap justify-end gap-2">
+        <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
+        <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canDispatch ? " disabled" : ""}>Send to developer</button>
+      </div>
+      <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">${canDispatch ? "Each run receives the experiment conversation." : "New messages are saved for the next run."}</p>
+      <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
+    </form>`;
+}
+
 function renderJobs(title, jobs) {
   if (!jobs.length) return "";
   const newestFirst = [...jobs].sort((left, right) => new Date(right.created_at) - new Date(left.created_at));
@@ -808,7 +879,7 @@ function renderJobs(title, jobs) {
             <span class="min-w-0 flex-1 truncate text-left font-mono text-[11px] leading-4 text-slate-400">${escapeHtml(job.run_id)}</span>
             <span class="status-pill shrink-0 ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
           </div>
-          <p class="mt-1 line-clamp-2 text-left text-sm leading-4 text-slate-600 dark:text-slate-300">${escapeHtml(job.prompt)}</p>
+          <p class="mt-1 line-clamp-2 text-left text-sm leading-4 text-slate-600 dark:text-slate-300">${escapeHtml(job.messages?.at(-1)?.content ?? job.prompt ?? "")}</p>
         </button>`).join("")}</div>
     </section>`;
 }
@@ -904,8 +975,10 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         ${renderJobActivity(state.selectedJobActivity, job.status)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
-          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : "Prompt"}</p>
-          ${detailBlock(job.prompt)}
+          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : job.messages?.length ? "Conversation" : "Prompt"}</p>
+          ${job.subagent !== "evaluator" && job.messages?.length
+            ? `<ol class="mt-3 space-y-3">${job.messages.map((message) => renderConversationMessage({ ...message, run_id: null })).join("")}</ol>`
+            : detailBlock(job.prompt)}
           <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Launch metadata</p>
           ${jsonDetailBlock(job.launch_metadata)}
         </section>
@@ -954,6 +1027,10 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
   await customElements.whenDefined("wa-drawer");
   const scrollContainer = refreshInPlace ? detailDrawer.shadowRoot?.querySelector('[part="body"]') : null;
   const scrollTop = scrollContainer?.scrollTop ?? 0;
+  const composer = refreshInPlace ? detailContent.querySelector?.("[data-experiment-message]") : null;
+  const composerHadFocus = composer != null && composer === globalThis.document?.activeElement;
+  const selectionStart = composer?.selectionStart;
+  const selectionEnd = composer?.selectionEnd;
   if (!refreshInPlace) {
     state.selectedActivity = null;
     detailContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading experiment…</div>';
@@ -981,24 +1058,115 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
         </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
         ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
-        <div class="mt-5 grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
-        <dl class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
-          <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.created_at))}</dd></div>
-          <div><dt class="text-xs text-slate-400">Updated</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.updated_at))}</dd></div>
-          <div class="sm:col-span-2"><dt class="text-xs text-slate-400">Parent experiment</dt><dd class="mt-1 font-mono text-xs">${escapeHtml(experiment.parent_id ?? "None")}</dd></div>
-        </dl>
+        ${renderConversation(activity)}
+        ${renderConversationComposer(experiment)}
+        <div class="mt-6 grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
         ${renderArtifactActions(activity)}
-        ${renderJobs("Development jobs", activity.developer_jobs)}
-        ${renderJobs("Evaluation jobs", activity.evaluator_jobs ?? [])}
+        <details class="mt-7 rounded-lg border border-slate-200 p-3 dark:border-white/10">
+          <summary class="cursor-pointer text-sm font-medium">Experiment details and runs</summary>
+          <dl class="mt-5 grid gap-3 text-sm sm:grid-cols-2">
+            <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.created_at))}</dd></div>
+            <div><dt class="text-xs text-slate-400">Updated</dt><dd class="mt-1">${escapeHtml(formatDate(experiment.updated_at))}</dd></div>
+            <div class="sm:col-span-2"><dt class="text-xs text-slate-400">Parent experiment</dt><dd class="mt-1 font-mono text-xs">${escapeHtml(experiment.parent_id ?? "None")}</dd></div>
+          </dl>
+          ${renderJobs("Development jobs", activity.developer_jobs ?? [])}
+          ${renderJobs("Evaluation jobs", activity.evaluator_jobs ?? [])}
+        </details>
       </article>`;
     if (scrollContainer) scrollContainer.scrollTop = scrollTop;
+    if (composerHadFocus) {
+      const refreshedComposer = detailContent.querySelector("[data-experiment-message]");
+      refreshedComposer?.focus({ preventScroll: true });
+      refreshedComposer?.setSelectionRange(selectionStart, selectionEnd);
+    }
   } catch (requestError) {
     if (refreshInPlace) throw requestError;
     detailContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
 }
 
+/** Save a user entry, optionally using the updated conversation for development. */
+async function sendConversationMessage(form, dispatchDeveloper = false) {
+  const experimentId = form.dataset.experimentConversation;
+  if (state.submittingMessageFor) return;
+  const field = form.querySelector("[data-experiment-message]");
+  const feedback = form.querySelector("[data-conversation-feedback]");
+  const content = field.value;
+  const hasMessage = Boolean(content.trim());
+  if (!hasMessage && !dispatchDeveloper) {
+    feedback.textContent = "Enter a message to save.";
+    field.focus();
+    return;
+  }
+  state.conversationDrafts ??= {};
+  let draft = state.conversationDrafts[experimentId];
+  if (!draft || draft.content !== field.value) {
+    draft = { content: field.value };
+    state.conversationDrafts[experimentId] = draft;
+  }
+  draft.messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const payload = dispatchDeveloper ? { subagent: "developer" } : { content };
+  if (hasMessage) {
+    if (dispatchDeveloper) payload.message = content;
+    payload.message_id = draft.messageId;
+  }
+  state.submittingMessageFor = experimentId;
+  form.setAttribute("aria-busy", "true");
+  for (const control of form.elements) control.disabled = true;
+  feedback.textContent = dispatchDeveloper ? "Dispatching…" : "Saving…";
+  let failureMessage = "";
+  try {
+    const action = dispatchDeveloper ? "dispatch" : "messages";
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/${action}`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    delete state.conversationDrafts[experimentId];
+    await refresh();
+  } catch (requestError) {
+    failureMessage = requestError.message;
+  } finally {
+    state.submittingMessageFor = null;
+    const currentForm = state.selectedExperimentId === experimentId
+      ? detailContent.querySelector("[data-experiment-conversation]") : null;
+    if (currentForm) {
+      currentForm.removeAttribute("aria-busy");
+      for (const control of currentForm.elements) control.disabled = false;
+      currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
+      const experiment = state.selectedActivity?.experiment;
+      const sendButton = currentForm.querySelector("[data-send-developer]");
+      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running || experiment?.is_judging);
+    }
+  }
+}
+
+detailContent.addEventListener("input", (event) => {
+  const field = event.target.closest("[data-experiment-message]");
+  if (!field) return;
+  const form = field.closest("[data-experiment-conversation]");
+  state.conversationDrafts[form.dataset.experimentConversation] = {
+    content: field.value,
+  };
+});
+
+detailContent.addEventListener("submit", (event) => {
+  const form = event.target.closest("[data-experiment-conversation]");
+  if (!form) return;
+  event.preventDefault();
+  sendConversationMessage(form);
+});
+
 detailContent.addEventListener("click", (event) => {
+  const messageButton = event.target.closest("[data-save-message], [data-send-developer]");
+  if (messageButton) {
+    event.preventDefault();
+    sendConversationMessage(
+      messageButton.closest("[data-experiment-conversation]"),
+      messageButton.hasAttribute("data-send-developer"),
+    );
+    return;
+  }
   const deleteTarget = event.target.closest("[data-delete-experiment-id]");
   if (deleteTarget) {
     deleteExperiment(deleteTarget);

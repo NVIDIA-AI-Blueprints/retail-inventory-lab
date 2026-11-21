@@ -44,7 +44,8 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "`dispatch_experiment`" in prompt
     assert 'subagent="developer"' in prompt
     assert 'subagent="evaluator"' in prompt
-    assert "Omit `prompt` and `thread_id` for evaluation" in normalized_prompt
+    assert "Every dispatched agent receives the saved conversation" in normalized_prompt
+    assert "Use the optional `message` on `dispatch_experiment`" in normalized_prompt
     assert "developer must run and document its own native development evaluation" in normalized_prompt
     assert "Development seeds must be separate from the reserved official protocol" in normalized_prompt
     assert "executes outside the developer job after it finishes" in normalized_prompt
@@ -52,7 +53,7 @@ def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> 
     assert "without training, tuning, or modifying it" in normalized_prompt
     assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
     assert "configured project runner" in normalized_prompt
-    assert 'only `experiment_id` and `subagent="evaluator"`' in normalized_prompt
+    assert '`experiment_id` and `subagent="evaluator"`' in normalized_prompt
     assert "`<experiment.run_dir_path>/policy-bundle`" in normalized_prompt
     assert "`policy.py` defining `load_policy(bundle_dir)`" in normalized_prompt
     assert "For the installed Inventory Lab adapter" in normalized_prompt

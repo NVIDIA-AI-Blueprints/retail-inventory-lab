@@ -157,9 +157,10 @@ files. Reload that folder as part of development validation.
 After the developer finishes, the judge calls
 `dispatch_experiment(experiment_id=..., subagent="evaluator")`. No input paths
 or per-experiment official settings are accepted. Manager-issued development
-work uses the same tool with `subagent="developer"`, `prompt`, and optional
-`thread_id`. The developer does not dispatch official evaluation or finalize
-the experiment.
+work uses the same tool with `subagent="developer"` and optional `message` and
+`thread_id`. Messages join the shared history received by workers and the judge;
+the evaluation backend ignores it. The developer does not dispatch official
+evaluation or finalize the experiment.
 
 Arena hashes the whole evaluation directory and fixed policy folder, excluding
 prior `eval/` outputs and caches. Its deterministic worker invokes the project

@@ -36,7 +36,7 @@ class Element extends EventTarget {
   focus() { this.focused = true; }
 
   matches(selector) {
-    if (selector === "[name=prompt]") return this.name === "prompt";
+    if (selector === "[name=message]") return this.name === "message";
     if (selector === "[type=submit]") return this.type === "submit";
     const data = /^\[data-([a-z-]+)\]$/.exec(selector);
     if (data) {
@@ -78,24 +78,26 @@ function harness() {
     return element;
   };
   const form = field("form");
-  const promptSection = field("div", "developerPrompt");
-  const prompt = field("textarea");
-  prompt.name = "prompt";
-  promptSection.append(prompt);
+  const messageSection = field("div", "dispatchMessage");
+  const message = field("textarea");
+  message.name = "message";
+  messageSection.append(message);
   const policySection = field("p", "evaluationPolicy");
   const cancel = field("button", "cancelDispatch");
   const submit = field("button");
   submit.type = "submit";
   const feedback = field("p", "dispatchFeedback");
-  form.append(promptSection, policySection, feedback, cancel, submit);
+  form.append(messageSection, policySection, feedback, cancel, submit);
   dialog.append(field("h2"), field("p", "dispatchExperiment"), form);
+  let messageCount = 0;
   const context = vm.createContext({
     AbortController,
+    crypto: { randomUUID: () => `message-${++messageCount}` },
     document: { querySelector: () => dialog, createElement: (tag) => new Element(tag) },
   });
   vm.runInContext(source, context);
   return {
-    context, dialog, form, prompt, promptSection, policySection, feedback, cancel,
+    context, dialog, form, message, messageSection, policySection, feedback, cancel,
     submit: () => form.dispatchEvent(new Event("submit", { cancelable: true })),
     clickSubmit: () => submit.dispatchEvent(new Event("click", { cancelable: true })),
     escape: () => dialog.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })),
@@ -106,27 +108,52 @@ function nextTask() {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-test("developer dispatch requires instructions and submits a trimmed prompt", async () => {
+test("developer dispatch preserves an optional conversation message", async () => {
   const view = harness();
   const payloads = [];
   const pending = view.context.requestDispatch({ name: "Candidate" }, "developer", async (payload) => {
     payloads.push({ ...payload });
   });
   assert.equal(view.dialog.open, true);
-  assert.equal(view.promptSection.hidden, false);
   assert.equal(view.policySection.hidden, true);
-  view.prompt.value = "   ";
-  view.submit();
-  await nextTask();
-  assert.equal(payloads.length, 0);
-  assert.match(view.feedback.textContent, /Enter instructions/);
-  assert.equal(view.dialog.open, true);
-
-  view.prompt.value = "  Train and validate the candidate.  ";
+  view.message.value = "  Train and validate the candidate.  ";
   view.submit();
 
   assert.equal(await pending, true);
-  assert.deepEqual(payloads, [{ subagent: "developer", prompt: "Train and validate the candidate." }]);
+  assert.deepEqual(payloads, [{ subagent: "developer", message: "  Train and validate the candidate.  ", message_id: "message-1" }]);
+});
+
+test("developer dispatch can use the saved conversation without a new message", async () => {
+  const view = harness();
+  const payloads = [];
+  const pending = view.context.requestDispatch({ name: "Candidate" }, "developer", async (payload) => {
+    payloads.push({ ...payload });
+  });
+
+  view.submit();
+
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads, [{ subagent: "developer" }]);
+});
+
+test("evaluation accepts a conversation message and reuses its id after scheduling fails", async () => {
+  const view = harness();
+  const payloads = [];
+  const pending = view.context.requestDispatch({ name: "Candidate" }, "evaluator", async (payload) => {
+    payloads.push({ ...payload });
+    if (payloads.length === 1) throw new Error("The policy is not ready.");
+  });
+  view.message.value = "Evaluate the latest policy.";
+
+  view.submit();
+  await nextTask();
+  view.submit();
+
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads, [
+    { subagent: "evaluator", message: "Evaluate the latest policy.", message_id: "message-1" },
+    { subagent: "evaluator", message: "Evaluate the latest policy.", message_id: "message-1" },
+  ]);
 });
 
 test("evaluation uses the experiment policy folder and retains scheduling errors", async () => {
@@ -139,7 +166,6 @@ test("evaluation uses the experiment policy folder and retains scheduling errors
     payloads.push({ ...payload });
     if (payloads.length === 1) throw new Error("Active development must finish first.");
   });
-  assert.equal(view.promptSection.hidden, true);
   assert.equal(view.policySection.hidden, false);
   assert.equal(view.policySection.textContent, "Evaluate runs/candidate/policy-bundle");
   view.submit();
@@ -177,7 +203,7 @@ test("pending scheduling blocks repeated submissions, Escape, and overlapping di
     submissions++;
     await response;
   });
-  view.prompt.value = "Train the candidate.";
+  view.message.value = "Train the candidate.";
   view.submit();
   view.submit();
   view.escape();
@@ -185,7 +211,7 @@ test("pending scheduling blocks repeated submissions, Escape, and overlapping di
   assert.equal(submissions, 1);
   assert.equal(view.dialog.open, true);
   assert.equal(await view.context.requestDispatch({ name: "Other" }, "evaluator", async () => {}), false);
-  assert.equal(view.prompt.value, "Train the candidate.");
+  assert.equal(view.message.value, "Train the candidate.");
   release();
   assert.equal(await pending, true);
 });
@@ -202,7 +228,7 @@ for (const subagent of ["developer", "evaluator"]) {
       payloads.push({ ...payload });
       await response;
     });
-    view.prompt.value = "Train the candidate.";
+    view.message.value = "Train the candidate.";
 
     assert.equal(view.clickSubmit(), false);
     // Some embeds block native form submission; others may still emit submit.
@@ -211,9 +237,9 @@ for (const subagent of ["developer", "evaluator"]) {
 
     assert.equal(payloads.length, 1);
     assert.equal(view.dialog.open, true);
-    assert.deepEqual(payloads[0], subagent === "developer"
-      ? { subagent, prompt: "Train the candidate." }
-      : { subagent });
+    assert.deepEqual(payloads[0], {
+      subagent, message: "Train the candidate.", message_id: "message-1",
+    });
     release();
     assert.equal(await pending, true);
   });

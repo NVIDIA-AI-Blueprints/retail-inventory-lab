@@ -1,0 +1,201 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Conversation persistence and shared context across experiment workers."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import cast
+
+import pytest
+from langchain_core.messages import AIMessage
+
+from eventbus_test_utils import wait_for_callbacks
+from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments import ExperimentActionRejectedError, ExperimentStatus
+from inventory_arena.services.inbox import JudgeInboxService
+from inventory_arena.services.subagents import SubagentJobStatus
+from inventory_arena.services.subagents.events import JobEnd
+from inventory_arena.services.subagents.runner import job_event_payload
+from test_experiment_service import _evaluation_inputs, _FakeSubagents, _service
+
+
+def test_messages_survive_reload_and_retries_without_changing_authorship(tmp_path: Path) -> None:
+    """The record retains exact text and rejects reuse of another message's ID."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Conversation", slug="conversation")
+    content = "  Keep the existing baseline.\n\nTry one additional hidden layer.\n"
+    message = service.add_message(experiment.id, content, message_id="user-message-1")
+
+    assert service.add_message(experiment.id, content, message_id=message.id) == message
+    reloaded = _service(tmp_path)
+    assert reloaded.get_messages(experiment.id) == [message]
+    assert message.author == "user"
+    assert message.content == content
+    with pytest.raises(ExperimentActionRejectedError, match="different message"):
+        service.add_message(experiment.id, "Different instructions", message_id=message.id)
+    with pytest.raises(ExperimentActionRejectedError, match="different message"):
+        service.add_message(experiment.id, content, message_id=message.id, author="judge")
+
+
+def test_worker_history_contains_prior_finals_and_excludes_other_experiments(tmp_path: Path) -> None:
+    """Every invocation snapshots its own complete conversation at dispatch."""
+
+    async def scenario() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Conversation", slug="conversation")
+        other = service.create(name="Other", slug="other", parent_id=experiment.id)
+        service.add_message(other.id, "Private to the other experiment.")
+        first = await service.dispatch(experiment.id, "developer", message="Train a small policy.")
+        first.status = SubagentJobStatus.DONE
+        first.response = "The selected policy is exported."
+        service.add_message(experiment.id, "Please run official evaluation.", author="judge")
+        _evaluation_inputs(tmp_path)
+
+        evaluation = await service.dispatch(experiment.id, "evaluator", message="Use the published candidate.")
+        assert [message.content for message in evaluation.messages] == [
+            "Train a small policy.",
+            "The selected policy is exported.",
+            "Please run official evaluation.",
+            "Use the published candidate.",
+        ]
+        assert [message.author for message in evaluation.messages] == ["user", "developer", "judge", "user"]
+        assert evaluation.messages[1].run_id == first.run_id
+        assert all("other experiment" not in message.content for message in evaluation.messages)
+        assert evaluation.prompt.startswith("{")
+        service.add_message(experiment.id, "A note for the next run.")
+        assert evaluation.messages[-1].content == "Use the published candidate."
+        assert len(service.get_messages(experiment.id)) == 5
+
+    asyncio.run(scenario())
+
+
+def test_job_completion_is_recorded_once_and_recovered_after_restart(tmp_path: Path) -> None:
+    """Event replay and a missed completion cannot duplicate a worker reply."""
+
+    async def scenario() -> None:
+        bus = EventBus()
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, event_bus=bus, subagents=subagents)
+        experiment = service.create(name="Conversation", slug="conversation")
+        job = await service.dispatch(experiment.id, "developer", message="Train a policy.")
+        job.status = SubagentJobStatus.DONE
+        job.response = "# Finished\n\nThe final bundle is ready.\n"
+        try:
+            for _ in range(2):
+                JobEnd(job_event_payload(job)).publish(bus)
+            await wait_for_callbacks(bus)
+            messages = service.get_messages(experiment.id)
+            assert [message.author for message in messages] == ["user", "developer"]
+            assert messages[-1].content == job.response
+            assert messages[-1].run_id == job.run_id
+
+            second = await service.dispatch(experiment.id, "developer", message="Add an export check.")
+            second.status = SubagentJobStatus.DONE
+            second.response = "Export check passed."
+            reloaded = _service(tmp_path, subagents=subagents)
+            recovered = reloaded.get_messages(experiment.id)
+            assert [message.content for message in recovered][-2:] == ["Add an export check.", "Export check passed."]
+            assert reloaded.get_messages(experiment.id) == recovered
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_dispatch_retry_reuses_latest_attempt_and_rejects_changed_text(tmp_path: Path) -> None:
+    """Retrying a failed request cannot duplicate its replacement worker or message."""
+
+    async def scenario() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Retry", slug="retry")
+        first = await service.dispatch(experiment.id, "developer", message="Train it.", message_id="user-1")
+        first.status = SubagentJobStatus.FAIL
+        replacement = await service.dispatch(experiment.id, "developer", message="Train it.", message_id="user-1")
+        replay = await service.dispatch(experiment.id, "developer", message="Train it.", message_id="user-1")
+
+        assert replacement.run_id != first.run_id
+        assert replay.run_id == replacement.run_id
+        assert len(subagents.dispatches) == 2
+        assert len(service.get_messages(experiment.id)) == 1
+        with pytest.raises(ExperimentActionRejectedError, match="different message"):
+            await service.dispatch(experiment.id, "developer", message="Different text.", message_id="user-1")
+        assert len(subagents.dispatches) == 2
+
+    asyncio.run(scenario())
+
+
+def test_recorded_cached_final_is_independent_of_the_original_artifact(tmp_path: Path) -> None:
+    """Editing or deleting a legacy response cache cannot rewrite conversation history."""
+
+    async def scenario() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Cached final", slug="cached-final")
+        job = await service.dispatch(experiment.id, "developer", message="Train it.")
+        cache = tmp_path / "cached-response.md"
+        cache.write_text("The selected model is exported.\n", encoding="utf-8")
+        job.status = SubagentJobStatus.DONE
+        job.response_path = cache.name
+        job.response = f"Subagent result saved to {cache.name}."
+
+        original = service.get_messages(experiment.id)
+        assert original[-1].content == "The selected model is exported.\n"
+        cache.write_text("Changed artifact", encoding="utf-8")
+        assert service.get_messages(experiment.id) == original
+        cache.unlink()
+        assert _service(tmp_path, subagents=subagents).get_messages(experiment.id) == original
+
+    asyncio.run(scenario())
+
+
+def test_judge_sees_the_conversation_and_adds_its_final_reply(tmp_path: Path) -> None:
+    """The current judge shares public history and records its own attributed final."""
+
+    async def scenario() -> None:
+        bus = EventBus()
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, event_bus=bus, subagents=subagents)
+        experiment = service.create(name="Conversation", slug="conversation")
+        job = await service.dispatch(experiment.id, "developer", message="Train the small policy.")
+        job.status = SubagentJobStatus.DONE
+        job.response = "The bundle is ready for review."
+
+        class JudgeGraph:
+            """Inspect public context and simulate one existing lifecycle action."""
+
+            async def ainvoke(self, inputs: dict[str, object], config: dict[str, object]) -> dict[str, object]:
+                """Confirm prior final output is present before making a decision."""
+                messages = cast(list[dict[str, str]], inputs["messages"])
+                assert "Train the small policy." in messages[0]["content"]
+                assert "The bundle is ready for review." in messages[0]["content"]
+                with inbox.apply_judge_action(experiment.id):
+                    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
+                return {"messages": [AIMessage(content="Proceed to official evaluation.")]}
+
+        inbox = JudgeInboxService.from_config(
+            graph=JudgeGraph(),  # type: ignore[arg-type]
+            experiments=service, event_bus=bus, max_concurrent=1, registry_path=tmp_path / "inbox",
+        )
+        try:
+            await inbox.handle_events(JobEnd(job_event_payload(job)))
+            async with asyncio.timeout(2):
+                while inbox.is_judging(experiment.id):
+                    await asyncio.sleep(0.001)
+            messages = service.get_messages(experiment.id)
+            assert [message.author for message in messages] == ["user", "developer", "judge"]
+            assert messages[-1].content == "Proceed to official evaluation."
+            assert messages[-1].run_id == job.run_id
+            await inbox.reconcile()
+            assert service.get_messages(experiment.id) == messages
+            service.delete(experiment.id)
+            await inbox.reconcile()
+        finally:
+            await inbox.close()
+            await service.close()
+
+    asyncio.run(scenario())

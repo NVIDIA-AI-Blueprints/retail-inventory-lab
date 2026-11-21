@@ -3,15 +3,14 @@
 
 let pending = false;
 
-/** Collect dispatch inputs and keep them available if scheduling fails. */
+/** Add an optional conversation message before dispatching a worker. */
 export function requestDispatch(experiment, subagent, submit) {
   if (pending) return Promise.resolve(false);
   pending = true;
   const dialog = document.querySelector("#experiment-dispatch");
   const form = dialog.querySelector("form");
-  const prompt = dialog.querySelector("[name=prompt]");
+  const message = dialog.querySelector("[name=message]");
   const policySection = dialog.querySelector("[data-evaluation-policy]");
-  const promptSection = dialog.querySelector("[data-developer-prompt]");
   const cancelButton = dialog.querySelector("[data-cancel-dispatch]");
   const submitButton = dialog.querySelector("[type=submit]");
   const feedback = dialog.querySelector("[data-dispatch-feedback]");
@@ -22,13 +21,13 @@ export function requestDispatch(experiment, subagent, submit) {
 
   dialog.querySelector("h2").textContent = development ? "Dispatch to developer" : "Run official evaluation";
   dialog.querySelector("[data-dispatch-experiment]").textContent = experiment.name;
-  promptSection.hidden = !development;
   policySection.hidden = development;
   policySection.textContent = development ? "" : experiment.run_dir_path
     ? `Evaluate ${experiment.run_dir_path}/policy-bundle`
     : "Evaluate this experiment’s final policy bundle.";
-  prompt.required = development;
-  prompt.value = "";
+  message.value = "";
+  let messageId;
+  message.addEventListener("input", () => { messageId = undefined; }, options);
   feedback.textContent = "";
   submitButton.textContent = development ? "Dispatch developer" : "Run evaluation";
   dialog.returnValue = "cancel";
@@ -47,13 +46,12 @@ export function requestDispatch(experiment, subagent, submit) {
   async function scheduleDispatch(event) {
     event.preventDefault();
     if (submitting) return;
-    let payload;
-    try {
-      if (development && !prompt.value.trim()) throw new Error("Enter instructions for the developer.");
-      payload = development ? { subagent, prompt: prompt.value.trim() } : { subagent };
-    } catch (validationError) {
-      feedback.textContent = validationError.message;
-      return;
+    const content = message.value;
+    const payload = { subagent };
+    if (content.trim()) {
+      messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      payload.message = content;
+      payload.message_id = messageId;
     }
     submitting = true;
     form.setAttribute("aria-busy", "true");
@@ -82,6 +80,6 @@ export function requestDispatch(experiment, subagent, submit) {
       resolve(dialog.returnValue === "dispatched");
     }, { once: true });
     dialog.showModal();
-    (development ? prompt : submitButton).focus();
+    message.focus();
   });
 }

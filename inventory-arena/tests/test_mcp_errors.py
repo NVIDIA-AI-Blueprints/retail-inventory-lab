@@ -29,6 +29,13 @@ _CASES = [
     ("list_experiment_metrics", {}, "experiments", "list_metric_definitions", False),
     ("get_experiment", {"experiment_id": "missing"}, "experiments", "get", False),
     ("get_experiment_activity", {"experiment_id": "missing"}, "experiments", "get", False),
+    (
+        "add_experiment_message",
+        {"experiment_id": "missing", "content": "Use the smaller model."},
+        "experiments",
+        "add_message",
+        False,
+    ),
     ("create_experiment", {"name": "test", "slug": "test"}, "experiments", "create", False),
     ("update_experiment", {"experiment_id": "missing"}, "experiments", "update", False),
     ("pause_experiment", {"experiment_id": "missing"}, "experiments", "pause", True),
@@ -39,7 +46,7 @@ _CASES = [
     ("block_experiment", {"experiment_id": "missing", "message": "help"}, "inbox", "block_experiment", False),
     (
         "dispatch_experiment",
-        {"experiment_id": "missing", "subagent": "developer", "prompt": "work"},
+        {"experiment_id": "missing", "subagent": "developer", "message": "work"},
         "experiments",
         "dispatch",
         True,
@@ -53,7 +60,7 @@ _CASES = [
     ),
     (
         "continue_experiment_job",
-        {"experiment_id": "missing", "run_id": "missing", "prompt": "work"},
+        {"experiment_id": "missing", "run_id": "missing", "message": "work"},
         "experiments",
         "continue_job",
         True,

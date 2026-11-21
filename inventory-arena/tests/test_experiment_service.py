@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,7 @@ from inventory_arena.services.experiments.service import (
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
     JUDGE_ACTION_ID_METADATA_KEY,
 )
+from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
@@ -74,6 +76,7 @@ class _FakeSubagents:
         subagent_name: str,
         prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
         experiment_id: str | None = None,
         run_dir: Path | None = None,
         src_dir: Path | None = None,
@@ -106,12 +109,13 @@ class _FakeSubagents:
                 evaluation_result_path=request.result_path.as_posix(),
                 evaluation_log_path=request.log_path.as_posix(),
             )
-        elif prompt is None or not prompt.strip():
+        elif messages is None and (prompt is None or not prompt.strip()):
             raise ValueError("Developer dispatch requires a nonblank prompt.")
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id or f"{subagent_name}-thread",
             prompt=task,
+            messages=[message.model_copy(deep=True) for message in messages or ()],
             launch_metadata=metadata,
             parent_run_id=parent_run_id,
         )
@@ -153,8 +157,9 @@ class _FakeSubagents:
     async def continue_interrupted_job(
         self,
         run_id: str,
-        prompt: str,
+        prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
         launch_metadata: dict[str, object] | None = None,
     ) -> SubagentJob:
         """Create a continuation run for a fake job."""
@@ -162,6 +167,7 @@ class _FakeSubagents:
         return await self.dispatch(
             original.subagent,
             prompt,
+            messages=messages,
             thread_id=original.thread_id,
             launch_metadata={**original.launch_metadata, **(launch_metadata or {})},
             parent_run_id=run_id,
@@ -294,8 +300,8 @@ def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path)
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        first = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
-        second = await service.dispatch(experiment.id, "developer", prompt="Evaluate the policy.")
+        first = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
+        second = await service.dispatch(experiment.id, "developer", message="Evaluate the policy.")
 
         paused = await service.pause(experiment.id)
 
@@ -370,7 +376,7 @@ def test_restart_stops_active_work_and_clears_current_evaluation(
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Restart active work", slug="restart-active-work")
-        active_job = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
+        active_job = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
         assert experiment.report_md_path is not None
         report = service.artifact_path(experiment.report_md_path)
         report.write_text("# Existing report\n", encoding="utf-8")
@@ -435,7 +441,7 @@ def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Active experiment", slug="active-experiment")
-        job = await service.dispatch(experiment.id, "developer", prompt="Develop the policy.")
+        job = await service.dispatch(experiment.id, "developer", message="Develop the policy.")
 
         with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
             service.delete(experiment.id)
@@ -452,7 +458,7 @@ def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Pa
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        job = await service.dispatch(experiment.id, "developer", prompt="Develop the policy.")
+        job = await service.dispatch(experiment.id, "developer", message="Develop the policy.")
 
         cancelled = await service.cancel(experiment.id)
 
@@ -625,12 +631,12 @@ def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) ->
 
         development = await service.dispatch(
             experiment.id,
-            "developer", prompt="Implement the selected policy.",
+            "developer", message="Implement the selected policy.",
             thread_id="developer-thread",
         )
         second_development = await service.dispatch(
             experiment.id,
-            "developer", prompt="Run the evaluation fixes.",
+            "developer", message="Run the evaluation fixes.",
             thread_id="developer-thread",
         )
 
@@ -654,12 +660,12 @@ def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
 
         first = await service.dispatch(
             experiment.id,
-            "developer", prompt="Implement policy A.",
+            "developer", message="Implement policy A.",
             action_id="judge:run-1:0",
         )
         second = await service.dispatch(
             experiment.id,
-            "developer", prompt="Implement policy A.",
+            "developer", message="Implement policy A.",
             action_id="judge:run-1:0",
         )
 
@@ -844,12 +850,13 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Direct development", slug="direct-development")
 
-        development = await service.dispatch(experiment.id, "developer", prompt="Implement the completed plan.")
+        development = await service.dispatch(experiment.id, "developer", message="Implement the completed plan.")
         jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
 
         assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
         assert [job for job in jobs if job.experiment_role == "developer"] == [development]
-        assert development.prompt == "Implement the completed plan."
+        assert development.prompt == ""
+        assert development.messages[-1].content == "Implement the completed plan."
         assert development.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
         assert development.launch_metadata["src_dir"] == experiment.src_dir_path.as_posix()
         assert development.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
@@ -879,13 +886,11 @@ def _evaluation_inputs(root: Path) -> tuple[str, str]:
 @pytest.mark.parametrize(
     ("subagent", "arguments", "message"),
     [
-        ("developer", {}, "requires a nonblank prompt"),
-        ("developer", {"prompt": ""}, "requires a nonblank prompt"),
-        ("developer", {"prompt": " \n "}, "requires a nonblank prompt"),
-        ("evaluator", {"prompt": "Evaluate the policy"}, "does not accept a prompt or thread_id"),
-        ("evaluator", {"prompt": ""}, "does not accept a prompt or thread_id"),
-        ("evaluator", {"thread_id": "old-thread"}, "does not accept a prompt or thread_id"),
-        ("researcher", {"prompt": "Search policies"}, "Unknown experiment subagent"),
+        ("developer", {"message": ""}, "must not be blank"),
+        ("developer", {"message": " \n "}, "must not be blank"),
+        ("evaluator", {"message": ""}, "must not be blank"),
+        ("evaluator", {"thread_id": "old-thread"}, "cannot resume a thread"),
+        ("researcher", {"message": "Search policies"}, "Unknown experiment subagent"),
     ],
 )
 def test_dispatch_rejects_invalid_worker_arguments_before_mutation(
@@ -944,7 +949,7 @@ def test_developer_action_replay_preserves_later_evaluation(tmp_path: Path, fina
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Replay development", slug="replay-development")
         development = await service.dispatch(
-            experiment.id, "developer", prompt="Implement policy A.", action_id="judge:development:0",
+            experiment.id, "developer", message="Implement policy A.", action_id="judge:development:0",
         )
         development.status = SubagentJobStatus.DONE
         _evaluation_inputs(tmp_path)
@@ -958,7 +963,7 @@ def test_developer_action_replay_preserves_later_evaluation(tmp_path: Path, fina
         current = service.get(experiment.id)
 
         replay = await service.dispatch(
-            experiment.id, "developer", prompt="Implement policy A.", action_id="judge:development:0",
+            experiment.id, "developer", message="Implement policy A.", action_id="judge:development:0",
         )
 
         assert replay == development
@@ -1296,7 +1301,7 @@ def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_p
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Retry policy", slug="retry-policy")
-        development = await service.dispatch(experiment.id, "developer", prompt="Implement policy.")
+        development = await service.dispatch(experiment.id, "developer", message="Implement policy.")
         _evaluation_inputs(tmp_path)
         with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
             await service.dispatch(
@@ -1307,9 +1312,9 @@ def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_p
             experiment.id, "evaluator",
         )
         with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
-            await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
+            await service.dispatch(experiment.id, "developer", message="Fix the policy.")
         evaluation.status = SubagentJobStatus.DONE
-        await service.dispatch(experiment.id, "developer", prompt="Fix the policy.")
+        await service.dispatch(experiment.id, "developer", message="Fix the policy.")
 
         current = service.get(experiment.id)
         assert current.status is ExperimentStatus.DEVELOP
@@ -1364,7 +1369,7 @@ def test_failed_development_update_cancels_accepted_work(
 
     async def run_test() -> None:
         """Reject new work without leaving an active job behind."""
-        original = await service.dispatch(experiment.id, "developer", prompt="Train the candidate.")
+        original = await service.dispatch(experiment.id, "developer", message="Train the candidate.")
         original.status = SubagentJobStatus.INTERRUPTED
         record_evaluation(service, registry, experiment.id, {"mean_total_cost": 12}, jobs=subagents.jobs)
         before = service.get(experiment.id)
@@ -1376,13 +1381,17 @@ def test_failed_development_update_cancels_accepted_work(
             if continue_development:
                 await service.continue_job(experiment.id, original.run_id, "Improve the candidate.")
             else:
-                await service.dispatch(experiment.id, "developer", prompt="Improve the candidate.")
+                await service.dispatch(experiment.id, "developer", message="Improve the candidate.")
 
         accepted = list(subagents.jobs.values())[-1]
         assert accepted.run_id != original.run_id
         assert accepted.status is SubagentJobStatus.CANCELLED
         assert subagents.stopped_threads == [(accepted.subagent, accepted.thread_id)]
-        assert service.get(experiment.id) == before
+        after = service.get(experiment.id)
+        assert after.status is before.status
+        assert after.evaluation == before.evaluation
+        assert after.metrics == before.metrics
+        assert after.messages[-1].content == "Improve the candidate."
 
     save_experiment = registry.save
     asyncio.run(run_test())
@@ -1404,7 +1413,7 @@ def test_dispatch_retains_metadata_edits_during_worker_setup(tmp_path: Path, sub
     async def run_test() -> None:
         """Accept the worker after a newer experiment record has been saved."""
         prompt = "Train the candidate." if subagent == "developer" else None
-        await service.dispatch(experiment.id, subagent, prompt=prompt)  # type: ignore[arg-type]
+        await service.dispatch(experiment.id, subagent, message=prompt)  # type: ignore[arg-type]
 
         current = service.get(experiment.id)
         assert current.name == "Renamed during setup"
@@ -1425,7 +1434,7 @@ def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "developer", prompt="Implement policies.")
+        original = await service.dispatch(experiment.id, "developer", message="Implement policies.")
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
 
@@ -1444,12 +1453,13 @@ def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> 
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "developer", prompt="Implement the policy.")
+        original = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
         original.status = SubagentJobStatus.INTERRUPTED
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
 
-        assert continued.prompt == "Finish the evaluation."
+        assert continued.prompt == ""
+        assert continued.messages[-1].content == "Finish the evaluation."
         assert continued.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
         assert continued.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
 
@@ -1478,7 +1488,8 @@ def test_developer_continuation_refreshes_missing_experiment_paths(tmp_path: Pat
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the policy.")
 
-        assert continued.prompt == "Finish the policy."
+        assert continued.prompt == ""
+        assert continued.messages[-1].content == "Finish the policy."
         assert continued.parent_run_id == original.run_id
         assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
         assert continued.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
@@ -1649,7 +1660,7 @@ def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tm
         receipt_bytes = old_receipt.read_bytes()
         old_job.status = SubagentJobStatus.DONE
 
-        development = await service.dispatch(experiment.id, "developer", prompt="Train the improved final model.")
+        development = await service.dispatch(experiment.id, "developer", message="Train the improved final model.")
         assert service.get(experiment.id).evaluation is None
         assert experiment.run_dir_path is not None
         handoff = tmp_path / experiment.run_dir_path / "policy-bundle"

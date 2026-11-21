@@ -5,7 +5,8 @@ Guidance for coding agents working in `inventory-arena/`.
 The package provides Arena, the service runtime used by external manager
 agents. Arena owns experiment and subagent services, judge automation, the
 Dashboard, API, event bus, and manager-facing MCP tools. It does not contain an
-interactive manager, chat frontend, or manager sandbox.
+interactive manager or manager sandbox. The Dashboard includes experiment
+conversations.
 
 ## Architecture
 
@@ -41,8 +42,13 @@ and a receipt with input hashes under `policy-bundle/eval/<request-id>/` for eac
 attempt. Other tools own their candidate contents and artifact schemas. Do not accept
 per-experiment candidate paths, scenario, protocol, or runtime settings.
 
-The judge is isolated from manager conversations. It reviews completed jobs,
-reads experiment artifacts, and calls one lifecycle tool through Arena's
+Each experiment owns a public conversation containing user messages, worker
+final responses, and judge replies. Pass a saved copy of that history to each
+worker and the judge. Evaluation accepts the same history and ignores it;
+the configured process request alone controls execution.
+
+The judge is isolated from unrelated manager conversations. It reviews completed
+jobs, reads experiment artifacts, and calls one lifecycle tool through Arena's
 restricted `/mcp-judge/` endpoint. MCP middleware enforces the judge inbox's
 allowance of one successful lifecycle action per active review, including
 developer and evaluator dispatch. The inbox queues work and persists recovery
@@ -52,11 +58,12 @@ Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work
 must provide explicit startup, reconciliation, and shutdown behavior.
 
-Dispatch subagents with an experiment ID, run directory, source directory, and
-an optional user prompt. Supply report and plan paths when available. Persist
-this context in the job metadata; each backend's `invoke(job)` builds its own
-instructions or executes its saved request. The experiment service owns
-lifecycle changes and evidence persistence. Dispatch must return without an
+Dispatch experiment subagents with an experiment ID, run directory, source
+directory, and conversation history. Supply report and plan paths when available.
+Persist paths in the job metadata and a history snapshot on the job; each
+backend's `invoke(job)` builds its instructions or executes its saved request.
+The experiment service owns conversation, lifecycle changes, and evidence
+persistence. Dispatch must return without an
 await after scheduling so the experiment service can save the accepted job's
 evaluation pointer, metrics, and status together before the backend starts.
 Cancel pending work if that save fails. After a restart, interrupt unsubmitted

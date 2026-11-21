@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from inventory_arena.config import ACPSubagentConfig
+from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.subagents.backends.acp import ACPSubagentBackend
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.protocol import SubagentTurnResult
@@ -84,6 +85,28 @@ def test_acp_invoke_preserves_direct_job_header(monkeypatch: pytest.MonkeyPatch)
     )
 
 
+def test_acp_invoke_receives_ordered_conversation_with_authors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every worker sees the same user, worker, and judge conversation."""
+    backend = _acp_backend()
+    messages = [
+        ConversationMessage(author="user", content="Train a simple policy."),
+        ConversationMessage(author="developer", content="The first model is exported."),
+        ConversationMessage(author="judge", content="Please improve its validation score."),
+        ConversationMessage(author="user", content="Keep the model small."),
+    ]
+    job = SubagentJob(subagent="developer", thread_id="session-1", messages=messages)
+    prompt = AsyncMock()
+    monkeypatch.setattr(ACPSubagentBackend, "prompt", prompt)
+
+    asyncio.run(backend.invoke(job))
+
+    rendered = prompt.await_args.args[1]
+    expected_history = "\n\n".join(f"{message.author}:\n{message.content}" for message in messages)
+    assert f"Experiment conversation, oldest first:\n\n{expected_history}" in rendered
+    assert job.messages == messages
+    assert job.prompt == ""
+
+
 @pytest.mark.parametrize("role", ["reviewer", "developer"])
 def test_acp_invoke_uses_job_role_for_custom_backend(role: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Role instructions follow the job even when the configured name differs."""
@@ -113,6 +136,7 @@ def test_evaluation_invoke_uses_saved_request_without_rebuilding(monkeypatch: py
         subagent="evaluator",
         thread_id="evaluation-1",
         prompt=saved_request,
+        messages=[ConversationMessage(author="user", content="This history must not become a shell argument.")],
         launch_metadata={"run_dir": "runs/a-different-candidate"},
     )
     result = SubagentTurnResult(thread_id="evaluation-1", state="completed", output="{}")

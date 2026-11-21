@@ -32,9 +32,12 @@ Use `update_experiment` only for editable metadata such as name or parent.
 ## Delegation
 
 After the plan is approved, use `dispatch_experiment` with
-`subagent="developer"` and a required `prompt` for exactly one initial developer
-job, then return control to the user. Include the approved plan path, experiment
-source directory, and report path from the experiment record. Request the full experiment report at `report_md_path`,
+`subagent="developer"` for exactly one initial developer job, then return control
+to the user. Use the optional `message` to add the assignment to the experiment
+conversation. Workers and the judge receive its user messages, worker final
+responses, and judge replies as shared history. Include the approved plan path,
+experiment source directory, and report path from the experiment record.
+Request the full experiment report at `report_md_path`,
 normally `src/<slug>/README.md`. For Inventory Lab projects, direct the developer
 to the installed final-report guidance in
 [inventory-policy-development](../../inventory-policy-development/references/experiment-report.md).
@@ -64,8 +67,9 @@ or pass shared settings per experiment.
 
 After the developer finishes, the judge calls
 `dispatch_experiment(experiment_id=..., subagent="evaluator")`. Arena infers the
-fixed policy folder; do not supply input paths, `prompt`, or `thread_id`. This
-moves the experiment to EVALUATE and launches a managed code process through
+fixed policy folder; do not supply input paths or `thread_id`. An optional
+`message` adds to the conversation; the evaluation backend ignores that history.
+Dispatch moves the experiment to EVALUATE and launches a managed code process through
 Arena's built-in evaluator backend. Arena invokes the configured runner from
 the project root with the experiment's absolute run directory as its only
 appended argument. It hashes the whole evaluation directory and candidate files,

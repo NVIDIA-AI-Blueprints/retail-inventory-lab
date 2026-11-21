@@ -315,7 +315,9 @@ fresh allowance; the old run remains unauthorized.
 
 Add `subagents.judge` using the same ACP backend configuration types as
 `subagents.developer`. Use their shared concurrency limit. Keep judge sessions
-separate from developer and external manager conversations.
+separate from developer sessions and unrelated external manager conversations.
+Give the judge the experiment's shared public history, including user messages
+and worker finals; keep private run activity outside that conversation.
 
 Allocate and persist the job identity before creating its ACP session. Pass an
 Arena-built session context to backend creation and loading so tool access can

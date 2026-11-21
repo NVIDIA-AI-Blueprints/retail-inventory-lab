@@ -37,8 +37,10 @@ compare inventory policies. Run example commands from `examples/`.
   their targets are inside this project. Export or copy all final assets into
   this folder and use the project's Git LFS rules for tracked binary files.
   The judge uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`
-  without choosing paths or passing `prompt`, `thread_id`, or per-experiment
-  settings. Each attempt keeps `evaluation.json`, `native/`, and `settings.json`
+  without choosing paths or passing `thread_id` or per-experiment settings.
+  An optional `message` adds to the shared conversation received by workers
+  and the judge; evaluation ignores its prose.
+  Each attempt keeps `evaluation.json`, `native/`, and `settings.json`
   in `policy-bundle/eval/<request-id>/`. Receipt `metadata.settings` records
   effective values and the protocol hash; input hashes identify the policy and
   evaluation files. Prior attempts and caches are excluded from

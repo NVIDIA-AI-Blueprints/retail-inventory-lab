@@ -23,7 +23,7 @@ def test_developer_continuation_cannot_overlap_evaluation(tmp_path: Path) -> Non
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Recovery", slug="recovery")
-        developer = await service.dispatch(experiment.id, "developer", prompt="Develop a policy.")
+        developer = await service.dispatch(experiment.id, "developer", message="Develop a policy.")
         developer.status = SubagentJobStatus.INTERRUPTED
         _evaluation_inputs(tmp_path)
         await service.dispatch(

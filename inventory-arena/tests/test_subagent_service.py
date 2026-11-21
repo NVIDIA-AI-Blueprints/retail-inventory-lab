@@ -16,6 +16,7 @@ import pytest
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
+from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     ACPSubagentBackend,
@@ -31,6 +32,7 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd, Stop
 from inventory_arena.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
@@ -401,6 +403,104 @@ def test_subagent_service_get_job_raises_for_missing_run(tmp_path: Path) -> None
         service.get_job("missing-run")
 
 
+def test_dispatch_snapshots_history_before_starting_session(tmp_path: Path) -> None:
+    """Caller edits during session startup cannot change the dispatched history."""
+
+    async def run_dispatch() -> None:
+        """Replace a message and extend the caller's list while opening a session."""
+        message = ConversationMessage(author="user", content="Train the first model.")
+        messages = [message]
+
+        class MutatingBackend(_FakeBackend):
+            """Change the source history after dispatch has captured it."""
+
+            async def new(self) -> str:
+                """Simulate conversation edits during asynchronous startup."""
+                messages[0] = message.model_copy(update={"content": "Train a different model."})
+                messages.append(ConversationMessage(author="user", content="A later message."))
+                return await super().new()
+
+        service = SubagentService(
+            backends={"developer": MutatingBackend()},
+            registry=_registry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("developer", messages=messages)
+        await _wait_for_job(service, job.run_id)
+
+        saved = service.get_job(job.run_id)
+        assert saved.prompt == ""
+        assert len(saved.messages) == 1
+        assert saved.messages[0].content == "Train the first model."
+        assert saved.messages[0].id == message.id
+        assert saved.status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
+def test_dispatch_accepts_empty_explicit_history(tmp_path: Path) -> None:
+    """Experiment metadata can supply the task context when history is empty."""
+
+    async def run_dispatch() -> None:
+        """Dispatch an agent without inventing a synthetic user message."""
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=_registry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("developer", messages=[])
+        await _wait_for_job(service, job.run_id)
+
+        assert job.prompt == ""
+        assert job.messages == []
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
+def test_evaluator_dispatch_accepts_history_and_saves_process_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Conversation messages never replace the evaluator's exact saved request."""
+    request = EvaluationRequest(
+        request_id="evaluation-1",
+        evaluation_path=Path("evaluation"),
+        inputs={"candidate": Path("runs/model/policy-bundle")},
+        input_hashes={"evaluation/run.sh": "1" * 64},
+        runner=["bash", "evaluation/run.sh"],
+        result_path=Path("runs/model/policy-bundle/eval/evaluation-1/evaluation.json"),
+        log_path=Path("runs/model/evaluation-1.log"),
+    )
+    monkeypatch.setattr(EvaluationProcessBackend, "prepare_request", lambda self, run_dir: request)
+
+    async def invoke(backend: EvaluationProcessBackend, job: SubagentJob) -> SubagentTurnResult:
+        """Return without launching a process while checking its persisted work."""
+        assert job.thread_id is not None
+        assert job.prompt == request.model_dump_json()
+        return SubagentTurnResult(thread_id=job.thread_id, state="completed", output="{}")
+
+    monkeypatch.setattr(EvaluationProcessBackend, "invoke", invoke)
+
+    async def run_dispatch() -> None:
+        """Pass the same history shape used by every experiment worker."""
+        service = SubagentService(
+            backends={},
+            registry=_registry(tmp_path / "jobs"),
+            workspace_root=tmp_path,
+        )
+        messages = [ConversationMessage(author="judge", content="Evaluate the exported candidate.")]
+
+        job = await service.dispatch("evaluator", messages=messages, run_dir=Path("runs/model"))
+        await _wait_for_job(service, job.run_id)
+
+        assert job.messages == messages
+        assert job.prompt == request.model_dump_json()
+        assert job.launch_metadata["evaluation_request_id"] == request.request_id
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
 def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Path) -> None:
     """Backend updates are associated with the active run and bounded."""
 
@@ -582,7 +682,8 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         backend = _FakeBackend()
         service = SubagentService(backends={"developer": backend}, registry=registry)
 
-        continued = await service.continue_interrupted_job(interrupted.run_id, "inspect the changes and continue")
+        messages = [ConversationMessage(author="user", content="Inspect the changes and continue.")]
+        continued = await service.continue_interrupted_job(interrupted.run_id, messages=messages)
         await _wait_for_job(service, continued.run_id)
 
         original = service.get_job(interrupted.run_id)
@@ -591,6 +692,8 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         assert continued.parent_run_id == interrupted.run_id
         assert continued.thread_id == "developer-thread-1"
         assert continued.launch_metadata == {"experiment_id": "experiment-1"}
+        assert continued.messages == messages
+        assert continued.prompt == ""
         assert backend.resumed_threads == ["developer-thread-1"]
 
     asyncio.run(run_continue())
@@ -705,7 +808,7 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         assert finished_job.response_path is not None
         assert finished_job.response_path.startswith("responses/cool-report-cactus-juice-research")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
-        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
+        assert finished_job.response == "done"
 
     asyncio.run(run_dispatch())
 
@@ -741,7 +844,7 @@ def test_cached_report_uses_configured_directory_and_h1_slug(tmp_path: Path) -> 
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
             "# Inventory Policy Findings\n\nShared research result."
         )
-        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
+        assert finished_job.response == "# Inventory Policy Findings\n\nShared research result."
 
     asyncio.run(run_dispatch())
 

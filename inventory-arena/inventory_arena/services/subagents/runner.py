@@ -176,7 +176,6 @@ class SubagentJobRunner:
                     .relative_to(self._workspace_root)
                     .as_posix()
                 )
-                result = f"Subagent result saved to {response_path}."
             except ValueError as exc:
                 _ = self._update_lifecycle(run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)))
                 return

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from functools import wraps
 from typing import Annotated, ParamSpec, TypeVar
 
@@ -36,7 +37,6 @@ ParentExperimentId = Annotated[
     str | None,
     Field(description="Parent experiment id; required after the first experiment."),
 ]
-Prompt = Annotated[str, Field(description="Task instructions for the subagent.")]
 BlockMessage = Annotated[str, Field(description="Actionable reason the experiment requires human intervention.")]
 ThreadId = Annotated[
     str | None,
@@ -48,6 +48,7 @@ PermissionId = Annotated[str, Field(description="Pending ACP permission request 
 PermissionOptionId = Annotated[str, Field(description="Option ID offered by the pending permission request.")]
 SubagentName = Annotated[str, Field(description="Configured subagent name.")]
 EventId = Annotated[str, Field(description="Persisted judge inbox event ID.")]
+_DISPATCH_MESSAGE_AUTHOR: ContextVar[str] = ContextVar("dispatch_message_author", default="user")
 
 _QUERY_ANNOTATIONS = ToolAnnotations(read_only_hint=True)
 _MUTATION_ANNOTATIONS = ToolAnnotations(read_only_hint=False)
@@ -95,7 +96,11 @@ class _JudgeActions(Middleware):
         experiment_id = (context.message.arguments or {}).get("experiment_id", "")
         try:
             with self._inbox.apply_judge_action(experiment_id):
-                return await call_next(context)
+                token = _DISPATCH_MESSAGE_AUTHOR.set("judge")
+                try:
+                    return await call_next(context)
+                finally:
+                    _DISPATCH_MESSAGE_AUTHOR.reset(token)
         except ValueError as error:
             raise ToolError(str(error)) from error
 
@@ -131,8 +136,20 @@ def build_mcp_server(
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
     @_tool_errors
     async def get_experiment_activity(experiment_id: ExperimentId) -> str:
-        """Return an experiment with all linked developer jobs."""
+        """Return the shared conversation, artifacts, and linked worker jobs."""
         return await experiment_operations.get_experiment_activity(experiment_id)
+
+    @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
+    @_tool_errors
+    async def add_experiment_message(
+        experiment_id: ExperimentId,
+        content: Annotated[str, Field(description="User message to append to the experiment conversation.")],
+        message_id: Annotated[
+            str | None, Field(description="Optional stable ID to prevent duplicate messages."),
+        ] = None,
+    ) -> str:
+        """Add a user message without dispatching a worker; future runs receive it."""
+        return await experiment_operations.add_experiment_message(experiment_id, content, message_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     @_tool_errors
@@ -205,18 +222,23 @@ def build_mcp_server(
             ExperimentSubagent,
             Field(description="Worker role: developer agent or evaluator process."),
         ],
-        prompt: Annotated[
+        message: Annotated[
             str | None,
-            Field(description="Required developer instructions; omit for evaluation."),
+            Field(description="Optional message to append to the shared experiment conversation before dispatch."),
+        ] = None,
+        message_id: Annotated[
+            str | None, Field(description="Optional stable ID to prevent duplicate dispatch messages."),
         ] = None,
         thread_id: ThreadId = None,
     ) -> str:
-        """Dispatch development instructions or run the project's explicit evaluator."""
+        """Dispatch a worker with the shared conversation; evaluation ignores its text."""
         return await experiment_operations.dispatch_experiment(
             experiment_id,
             subagent,
-            prompt=prompt,
+            message=message,
             thread_id=thread_id,
+            message_author=_DISPATCH_MESSAGE_AUTHOR.get(),
+            message_id=message_id,
         )
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
@@ -224,13 +246,13 @@ def build_mcp_server(
     async def continue_experiment_job(
         experiment_id: ExperimentId,
         run_id: RunId,
-        prompt: Prompt,
+        message: Annotated[str, Field(description="Message to append before continuing the interrupted worker.")],
     ) -> str:
         """Continue an interrupted linked job and preserve experiment history."""
         return await experiment_operations.continue_experiment_job(
             experiment_id,
             run_id,
-            prompt,
+            message,
         )
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)

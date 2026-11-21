@@ -89,8 +89,10 @@ contents. Verify the copied/exported candidate reloads with its nested assets.
 Leave official metrics pending.
 The judge then calls
 `dispatch_experiment(experiment_id=..., subagent="evaluator")` without selecting
-input paths. Developer jobs use that same tool with `subagent="developer"`,
-`prompt`, and optional `thread_id`; dispatch and finalization remain
+input paths. Developer jobs use that same tool with `subagent="developer"` and
+optional `message` and `thread_id`. Messages become part of the experiment
+conversation shared with workers and the judge; evaluation ignores its prose.
+Dispatch and finalization remain
 manager/judge work.
 
 The official worker is a deterministic process. Arena hashes the whole root

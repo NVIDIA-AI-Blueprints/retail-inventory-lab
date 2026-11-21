@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..messages import ConversationMessage
 from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
 
@@ -66,6 +67,7 @@ class Experiment(BaseModel):
     report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
     evaluation: EvaluationRequest | None = None
+    messages: list[ConversationMessage] = Field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         """Return the JSON-compatible experiment representation."""

@@ -60,8 +60,10 @@ evaluation, follow the manager skill's delegation boundary for that work.
   as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
   Read the actual script and protocol for project settings. The judge uses
   `dispatch_experiment(experiment_id=..., subagent="evaluator")` after development
-  finishes. Do not select input paths or pass `prompt`, `thread_id`, scenario,
-  protocol, or runtime settings for evaluation.
+  finishes. An optional `message` adds to the shared experiment conversation.
+  Workers and the judge receive that history; evaluation ignores its prose.
+  Do not select input paths or pass `thread_id`, scenario, protocol, or runtime
+  settings for evaluation.
 - Arena hashes the whole evaluation directory and fixed candidate folder,
   excluding prior `policy-bundle/eval/` outputs and caches. The runner receives
   the absolute experiment run directory as its only argument, with internal

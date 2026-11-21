@@ -183,7 +183,8 @@ SPDX-License-Identifier: Apache-2.0
       .dark #board-feedback { color: #94a3b8; }
       #experiment-dispatch [hidden] { display: none; }
       #experiment-dispatch form { width: 100%; }
-      #experiment-dispatch textarea {
+      #experiment-dispatch textarea,
+      .conversation-composer textarea {
         width: 100%;
         min-width: 0;
         border: 1px solid #94a3b8;
@@ -535,6 +536,55 @@ SPDX-License-Identifier: Apache-2.0
       #detail-content .metric strong {
         display: block;
       }
+      .conversation-message { display: flex; min-width: 0; }
+      .conversation-message--user { justify-content: flex-end; }
+      .conversation-message__bubble {
+        display: block;
+        width: fit-content;
+        height: auto !important;
+        max-width: 94%;
+        min-width: 10rem;
+        padding: 0.875rem 1rem;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.875rem 0.875rem 0.875rem 0.125rem;
+        background: #f8fafc;
+        color: inherit;
+        text-align: left;
+        white-space: normal;
+      }
+      .conversation-message--user .conversation-message__bubble {
+        border-color: rgb(118 185 0 / 0.25);
+        border-radius: 0.875rem 0.875rem 0.125rem 0.875rem;
+        background: rgb(118 185 0 / 0.08);
+      }
+      button.conversation-message__bubble:hover { border-color: #76b900; }
+      .conversation-message__content {
+        display: block;
+        max-height: 28rem;
+        margin-top: 0.5rem;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-size: 0.875rem;
+        line-height: 1.6;
+      }
+      .conversation-message__spinner {
+        display: inline-block;
+        width: 0.875rem;
+        height: 0.875rem;
+        border: 2px solid rgb(118 185 0 / 0.25);
+        border-top-color: #76b900;
+        border-radius: 50%;
+        animation: conversation-spin 800ms linear infinite;
+      }
+      @keyframes conversation-spin { to { transform: rotate(360deg); } }
+      .conversation-composer { margin-top: 1rem; }
+      .conversation-composer :disabled { opacity: 0.6; }
+      .conversation-composer :focus-visible,
+      .conversation-message__bubble:focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
+      .dark .conversation-message__bubble { border-color: rgb(255 255 255 / 0.12); background: rgb(255 255 255 / 0.04); }
+      .dark .conversation-message--user .conversation-message__bubble { border-color: rgb(118 185 0 / 0.3); background: rgb(118 185 0 / 0.1); }
+      @media (prefers-reduced-motion: reduce) { .conversation-message__spinner { animation: none; } }
       .subagent-job-card {
         display: flex;
         height: auto !important;
@@ -641,9 +691,9 @@ SPDX-License-Identifier: Apache-2.0
       <form>
         <h2 id="dispatch-title" class="text-lg font-semibold"></h2>
         <p id="dispatch-experiment" data-dispatch-experiment class="mt-2 text-sm text-slate-500 dark:text-slate-400"></p>
-        <div data-developer-prompt class="mt-5">
-          <label for="developer-instructions" class="mb-2 block text-sm font-medium">Developer instructions</label>
-          <textarea id="developer-instructions" name="prompt" rows="6" placeholder="Describe what to implement, train, or improve."></textarea>
+        <div class="mt-5">
+          <label for="dispatch-message" class="mb-2 block text-sm font-medium">Message <span class="font-normal text-slate-400">(optional)</span></label>
+          <textarea id="dispatch-message" name="message" rows="5" placeholder="Add to the experiment conversation."></textarea>
         </div>
         <p data-evaluation-policy class="mt-5 break-words text-sm text-slate-500 dark:text-slate-400" hidden></p>
         <p data-dispatch-feedback class="mt-3 min-h-5 text-sm text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>

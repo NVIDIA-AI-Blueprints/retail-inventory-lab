@@ -84,6 +84,7 @@ class ExperimentOperations:
     async def get_experiment(self, experiment_id: str) -> str:
         """Return one tracked experiment by id."""
         try:
+            self._experiments.get_messages(experiment_id)
             experiment = self._experiments.get(experiment_id)
         except ExperimentNotFoundError as exc:
             raise _not_found_error(exc.experiment_id) from exc
@@ -98,6 +99,7 @@ class ExperimentOperations:
     async def get_experiment_activity(self, experiment_id: str) -> str:
         """Return an experiment with all linked developer jobs."""
         try:
+            messages = self._experiments.get_messages(experiment_id)
             experiment = self._experiments.get(experiment_id)
         except ExperimentNotFoundError as exc:
             raise _not_found_error(exc.experiment_id) from exc
@@ -110,12 +112,28 @@ class ExperimentOperations:
                     for job in jobs
                 ),
             },
+            "messages": [message.model_dump(mode="json") for message in messages],
             "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
             "evaluator_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "evaluator"],
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
         return tool_response_json(payload)
+
+    async def add_experiment_message(
+        self,
+        experiment_id: str,
+        content: str,
+        message_id: str | None = None,
+    ) -> str:
+        """Append user instructions to the experiment's shared conversation."""
+        try:
+            message = self._experiments.add_message(experiment_id, content, message_id=message_id)
+        except ExperimentNotFoundError as exc:
+            raise _not_found_error(exc.experiment_id) from exc
+        except ValueError as exc:
+            raise OperationError({"error": str(exc), "experiment_id": experiment_id}) from exc
+        return tool_response_json(message.model_dump(mode="json"))
 
     async def create_experiment(
         self,
@@ -267,10 +285,12 @@ class ExperimentOperations:
         self,
         experiment_id: str,
         subagent: ExperimentSubagent,
-        prompt: str | None = None,
+        message: str | None = None,
         thread_id: str | None = None,
         *,
         action_id: str | None = None,
+        message_author: str = "user",
+        message_id: str | None = None,
     ) -> str:
         """Dispatch one worker role through the experiment's owning service."""
         stage = "development" if subagent == "developer" else "evaluation"
@@ -278,9 +298,11 @@ class ExperimentOperations:
             job = await self._experiments.dispatch(
                 experiment_id,
                 subagent,
-                prompt=prompt,
+                message=message,
                 thread_id=thread_id,
                 action_id=action_id,
+                message_author=message_author,
+                message_id=message_id,
             )
         except SubagentThreadBusyError as exc:
             raise _thread_busy_error(exc) from exc
@@ -307,14 +329,14 @@ class ExperimentOperations:
         self,
         experiment_id: str,
         run_id: str,
-        prompt: str,
+        message: str,
     ) -> str:
         """Continue an interrupted linked job."""
         try:
             job = await self._experiments.continue_job(
                 experiment_id,
                 run_id,
-                prompt,
+                message,
             )
         except SubagentThreadBusyError as exc:
             raise _thread_busy_error(exc) from exc

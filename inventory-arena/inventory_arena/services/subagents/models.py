@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..messages import ConversationMessage
+
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
 ExperimentJobRole: TypeAlias = Literal["developer", "evaluator"]
 SubagentPermissionOptionKind: TypeAlias = Literal[
@@ -72,7 +74,8 @@ class SubagentJob(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     submission_started: bool = True
-    prompt: str = Field(min_length=1)
+    prompt: str = ""
+    messages: list[ConversationMessage] = Field(default_factory=list)
     response: str | None = None
     launch_metadata: dict[str, object] = Field(default_factory=dict)
     parent_run_id: str | None = Field(default=None, min_length=1)

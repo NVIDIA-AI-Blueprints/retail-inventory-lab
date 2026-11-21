@@ -93,7 +93,8 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     assert 'subagent="developer"' in prompt
     assert 'subagent="evaluator"' in prompt
     assert "own native development evaluation" in prompt
-    assert "Omit `prompt` and `thread_id` for evaluation" in prompt
+    assert "Every dispatched agent receives the saved conversation" in prompt
+    assert "Your final decision message is saved to the conversation automatically" in prompt
     assert "`evaluation/run.sh`" in prompt
     assert "Evaluation uses explicit code execution without an agent or model" in prompt
     assert "configured project runner" in prompt

@@ -16,20 +16,39 @@ from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 
 
 class _FakeExperiments:
     """Return persisted experiment context used by judge prompts."""
 
+    def __init__(self) -> None:
+        self.records: dict[str, Experiment] = {}
+
     def get(self, experiment_id: str) -> Experiment:
         """Return one experiment with artifact paths."""
-        return Experiment(
+        return self.records.setdefault(experiment_id, Experiment(
             id=experiment_id,
             name="Test experiment",
             plan_md_path=Path("/workspace/plans/test.md"),
             report_md_path=Path("/workspace/src/test/README.md"),
-        )
+        ))
+
+    def get_messages(self, experiment_id: str) -> list[ConversationMessage]:
+        """Return the experiment's public conversation."""
+        return self.get(experiment_id).messages
+
+    def add_message(self, experiment_id: str, content: str, **kwargs: object) -> ConversationMessage:
+        """Record one final reply, ignoring a repeated completion."""
+        messages = self.get(experiment_id).messages
+        message_id = kwargs.pop("message_id", None)
+        for existing in messages:
+            if existing.id == message_id:
+                return existing
+        message = ConversationMessage.model_validate({"id": message_id, "content": content, **kwargs})
+        messages.append(message)
+        return message
 
 
 class _FakeJudgeGraph:

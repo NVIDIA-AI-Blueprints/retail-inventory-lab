@@ -46,7 +46,9 @@ This is the default. `project init` installs the root `evaluation/` directory;
 Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
 to its adapter. No separate evaluator configuration file is required. Dispatch
 uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`; do not pass
-input paths, `prompt`, or `thread_id`. The final candidate is always
+input paths or `thread_id`. An optional `message` adds to the shared experiment
+conversation. Every worker receives its history; evaluation ignores it and
+executes the configured script. The final candidate is always
 `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
 The handoff must contain regular files and real subdirectories, with no symlink
 components in its path or contents. Export or copy final assets into place;

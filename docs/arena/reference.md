@@ -342,8 +342,12 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 | --- | --- |
 | `experiment_id` | Existing experiment identifier. |
 | `subagent` | Required role: `developer` or `evaluator`. |
-| `prompt` | Required for `developer`; omit for `evaluator`. |
+| `message` | Optional message to append to the experiment conversation before dispatch. |
 | `thread_id` | Optional developer thread to continue; omit for `evaluator`. |
+
+Each worker receives the experiment's saved conversation: user messages,
+worker final responses, and judge replies. The evaluator accepts that history
+and ignores it, executing the configured project runner instead.
 
 The developer role advances the experiment to `DEVELOP`. Its assignment must
 include native development evaluation: smoke checks and, where applicable under
@@ -376,10 +380,11 @@ no manual drop action.
 
 ### Explicit evaluation
 
-After development finishes, call `dispatch_experiment` with only the
+After development finishes, call `dispatch_experiment` with the
 `experiment_id` and `subagent="evaluator"`. This advances the experiment to
 `EVALUATE` and launches the official runner outside the developer job. Input
-paths, `prompt`, and `thread_id` are not evaluator arguments; the candidate is
+paths and `thread_id` are not evaluator arguments; an optional `message` is
+recorded in the conversation without changing execution. The candidate is
 always `<run_dir_path>/policy-bundle/`.
 
 To re-evaluate a completed candidate, dispatch the evaluator directly from

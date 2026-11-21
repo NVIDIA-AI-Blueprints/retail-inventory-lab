@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -19,6 +19,7 @@ from typing_extensions import override
 from ...config import REPO_ROOT, SUBAGENT_STORE, EvaluationConfig, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
+from ..messages import ConversationMessage
 from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,
@@ -271,6 +272,7 @@ class SubagentService(ApplicationService):
         subagent_name: str,
         prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
         experiment_id: str | None = None,
         run_dir: Path | None = None,
         src_dir: Path | None = None,
@@ -280,14 +282,16 @@ class SubagentService(ApplicationService):
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
     ) -> SubagentJob:
-        """Persist experiment metadata and dispatch an optional user prompt.
+        """Snapshot conversation history and dispatch it with experiment metadata.
 
         Agent backends receive the saved job and build their own instructions.
-        Evaluation saves its exact process request instead of a user prompt.
+        Standalone callers may supply a prompt instead of a conversation.
+        Evaluation stores the history but executes its exact process request.
         After scheduling, return without yielding so the experiment service can
         persist its lifecycle state before the backend invokes the job.
         """
         backend = self._get_backend(subagent_name)
+        saved_messages = [message.model_copy(deep=True) for message in messages or ()]
         metadata = dict(launch_metadata or {})
         if experiment_id is not None:
             if not experiment_id.strip() or run_dir is None or src_dir is None:
@@ -320,9 +324,9 @@ class SubagentService(ApplicationService):
                 evaluation_log_path=request.log_path.as_posix(),
             )
         else:
-            if prompt is None or not prompt.strip():
+            if messages is None and (prompt is None or not prompt.strip()):
                 raise ValueError(f"{subagent_name.capitalize()} dispatch requires a nonblank prompt.")
-            task = prompt
+            task = prompt or ""
         launch_metadata = metadata
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
@@ -339,6 +343,7 @@ class SubagentService(ApplicationService):
                 job = self._create_job(
                     subagent_name,
                     task,
+                    messages=saved_messages,
                     thread_id=active_thread_id,
                     launch_metadata=launch_metadata,
                     parent_run_id=parent_run_id,
@@ -348,6 +353,7 @@ class SubagentService(ApplicationService):
             job = self._create_job(
                 subagent_name,
                 task,
+                messages=saved_messages,
                 thread_id=active_thread_id,
                 launch_metadata=launch_metadata,
                 parent_run_id=parent_run_id,
@@ -368,8 +374,9 @@ class SubagentService(ApplicationService):
     async def continue_interrupted_job(
         self,
         run_id: str,
-        prompt: str,
+        prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
         launch_metadata: dict[str, object] | None = None,
     ) -> SubagentJob:
         """Continue an interrupted job as a new run on its existing subagent thread."""
@@ -390,6 +397,7 @@ class SubagentService(ApplicationService):
         continued_job = await self.dispatch(
             interrupted_job.subagent,
             prompt,
+            messages=messages,
             thread_id=interrupted_job.thread_id,
             launch_metadata={
                 **interrupted_job.launch_metadata,
@@ -682,6 +690,7 @@ class SubagentService(ApplicationService):
         subagent_name: str,
         task: str,
         *,
+        messages: list[ConversationMessage] | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
@@ -692,6 +701,7 @@ class SubagentService(ApplicationService):
             subagent=subagent_name,
             thread_id=thread_id,
             prompt=task,
+            messages=messages or [],
             launch_metadata=launch_metadata or {},
             parent_run_id=parent_run_id,
             submission_started=False,

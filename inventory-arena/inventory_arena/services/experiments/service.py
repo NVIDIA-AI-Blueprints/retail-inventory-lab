@@ -15,12 +15,14 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
-from ..eventbus import ApplicationService, EventBus
+from ..eventbus import ApplicationService, AssistantEvent, EventBus
+from ..messages import ConversationMessage
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import (
     EvaluationRequest,
     validate_evaluation_result,
 )
+from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
 from ..subagents.models import SubagentJob, SubagentJobStatus
 from .events import (
@@ -92,6 +94,7 @@ class ExperimentService(ApplicationService):
     """Manage experiment records and their persisted state."""
 
     service_name: ClassVar[str] = "experiments"
+    event_sub_topic_glob: ClassVar[str | None] = "subagents.job-*"
 
     def __init__(
         self,
@@ -203,6 +206,83 @@ class ExperimentService(ApplicationService):
         if not resolved.is_file():
             return None
         return resolved.read_text(encoding="utf-8").strip() or None
+
+    def add_message(
+        self,
+        experiment_id: str,
+        content: str,
+        *,
+        message_id: str | None = None,
+        author: str = "user",
+        run_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> ConversationMessage:
+        """Append a public message once, preserving its exact text and author."""
+        if not content.strip():
+            raise ExperimentActionRejectedError("A conversation message must not be blank.")
+        experiment = self.get(experiment_id)
+        if message_id is not None:
+            for existing in experiment.messages:
+                if existing.id == message_id:
+                    if (existing.author, existing.content, existing.run_id) != (author, content, run_id):
+                        raise ExperimentActionRejectedError("Message ID already belongs to a different message.")
+                    return existing
+        message = ConversationMessage.model_validate({
+            "author": author,
+            "content": content,
+            "run_id": run_id,
+            **({"id": message_id} if message_id is not None else {}),
+            **({"created_at": created_at} if created_at is not None else {}),
+        })
+        experiment.messages.append(message)
+        experiment.messages.sort(key=lambda entry: entry.created_at)
+        experiment.updated_at = datetime.now(UTC)
+        self._registry.save(experiment)
+        self._publish(ExperimentUpdated(experiment.to_dict()))
+        return message
+
+    def get_messages(self, experiment_id: str) -> list[ConversationMessage]:
+        """Return the conversation, recovering any unrecorded worker finals."""
+        self.get(experiment_id)
+        if self._subagents is not None:
+            jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+            for job in sorted(jobs, key=lambda job: job.finished_at or job.updated_at):
+                if job.status in {
+                    SubagentJobStatus.DONE, SubagentJobStatus.FAIL,
+                    SubagentJobStatus.INTERRUPTED, SubagentJobStatus.CANCELLED,
+                }:
+                    self._record_worker_message(experiment_id, job)
+        return self.get(experiment_id).messages
+
+    def _record_worker_message(self, experiment_id: str, job: SubagentJob) -> None:
+        """Retain a worker's final response independently of its cached artifact."""
+        message_id = f"worker:{job.run_id}"
+        if any(message.id == message_id for message in self.get(experiment_id).messages):
+            return
+        content = job.response
+        if job.response_path is not None and content == f"Subagent result saved to {job.response_path}.":
+            try:
+                content = self.artifact_path(job.response_path).read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                return
+        if content is not None and content.strip():
+            self.add_message(
+                experiment_id, content, message_id=message_id,
+                author=job.subagent, run_id=job.run_id, created_at=job.finished_at or job.updated_at,
+            )
+
+    @override
+    async def handle_events(self, event: AssistantEvent) -> None:
+        """Add completed worker output to its experiment conversation."""
+        if not isinstance(event, (JobEnd, JobCancelled)) or self._subagents is None:
+            return
+        experiment_id = event.payload.get(EXPERIMENT_ID_METADATA_KEY)
+        metadata = event.payload.get("launch_metadata")
+        if isinstance(metadata, dict):
+            experiment_id = metadata.get(EXPERIMENT_ID_METADATA_KEY)
+        run_id = event.text_value("run_id")
+        if isinstance(experiment_id, str) and run_id is not None and self._registry.get(experiment_id) is not None:
+            self._record_worker_message(experiment_id, self._subagents.get_job(run_id))
 
     def _normalize_paths(self, experiment: Experiment) -> Experiment:
         """Normalize known artifact fields without interpreting prose as paths."""
@@ -451,6 +531,7 @@ class ExperimentService(ApplicationService):
             # jobs are stopping and their current evaluation is being cleared.
             await self._stop_active_jobs(experiment_id)
 
+            current = self.get(experiment_id)
             previous_status = current.status
             restarted = Experiment.model_validate(
                 {
@@ -488,15 +569,19 @@ class ExperimentService(ApplicationService):
         experiment_id: str,
         subagent: ExperimentSubagent,
         *,
-        prompt: str | None = None,
+        message: str | None = None,
         thread_id: str | None = None,
         action_id: str | None = None,
+        message_id: str | None = None,
+        message_author: str = "user",
     ) -> SubagentJob:
-        """Dispatch experiment metadata and update the accepted job's column."""
+        """Dispatch the experiment conversation and update the worker's column."""
         if subagent not in _SUBAGENT_STATUSES:
             raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.")
-        if subagent == _EVALUATOR_ROLE and (prompt is not None or thread_id is not None):
-            raise ExperimentActionRejectedError("Evaluator dispatch does not accept a prompt or thread_id.")
+        if subagent == _EVALUATOR_ROLE and thread_id is not None:
+            raise ExperimentActionRejectedError("Evaluator dispatch cannot resume a thread.")
+        if message is not None and not message.strip():
+            raise ExperimentActionRejectedError("A conversation message must not be blank.")
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
             stored = self._registry.get(experiment_id)
@@ -506,6 +591,20 @@ class ExperimentService(ApplicationService):
             if existing := self._existing_action_job(experiment_id, subagent, action_id):
                 return existing
             subagents = self._require_subagents()
+            if message_id is not None:
+                previous = subagents.list_jobs(launch_metadata={
+                    EXPERIMENT_ID_METADATA_KEY: experiment_id, "conversation_message_id": message_id,
+                })
+                if previous:
+                    latest = max(previous, key=lambda job: job.created_at)
+                    if latest.subagent != subagent:
+                        raise ExperimentActionRejectedError("This message already dispatched a different worker.")
+                    if message is not None:
+                        self.add_message(experiment_id, message, message_id=message_id, author=message_author)
+                    if latest.status not in {
+                        SubagentJobStatus.CANCELLED, SubagentJobStatus.FAIL, SubagentJobStatus.INTERRUPTED,
+                    }:
+                        return latest
             active_jobs = subagents.list_jobs(
                 alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
             )
@@ -523,10 +622,16 @@ class ExperimentService(ApplicationService):
             metadata: dict[str, object] = {}
             if action_id is not None:
                 metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
+            messages = self.get_messages(experiment_id)
+            if message is not None:
+                self.add_message(experiment_id, message, message_id=message_id, author=message_author)
+                messages = self.get(experiment_id).messages
+            if message_id is not None:
+                metadata["conversation_message_id"] = message_id
             try:
                 job = await subagents.dispatch(
                     subagent,
-                    prompt=prompt,
+                    messages=messages,
                     experiment_id=experiment_id,
                     run_dir=stored.run_dir_path,
                     src_dir=stored.src_dir_path,
@@ -601,7 +706,7 @@ class ExperimentService(ApplicationService):
         self,
         experiment_id: str,
         run_id: str,
-        prompt: str,
+        message: str,
     ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
@@ -633,9 +738,11 @@ class ExperimentService(ApplicationService):
                 "report_path": experiment.report_md_path,
                 "plan_path": experiment.plan_md_path,
             }
+            self.get_messages(experiment_id)
+            self.add_message(experiment_id, message)
             job = await subagents.continue_interrupted_job(
                 run_id,
-                prompt,
+                messages=self.get(experiment_id).messages,
                 launch_metadata={
                     EXPERIMENT_ID_METADATA_KEY: experiment_id,
                     **{name: path.as_posix() for name, path in paths.items() if path is not None},

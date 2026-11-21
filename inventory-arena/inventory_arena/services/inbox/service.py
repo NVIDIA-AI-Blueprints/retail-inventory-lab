@@ -22,7 +22,7 @@ from ...agent.judge import JudgeGraph
 from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..experiments import ExperimentService
+from ..experiments import ExperimentNotFoundError, ExperimentService
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
@@ -97,6 +97,8 @@ class JudgeInboxService(ApplicationService):
         """Resume every experiment with unconsumed completion events."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
+        for item in self._registry.list_all():
+            self._record_judge_message(item)
         for experiment_id in {item.experiment_id for item in self.list_pending()}:
             self._schedule_experiment(experiment_id)
 
@@ -196,6 +198,7 @@ class JudgeInboxService(ApplicationService):
         # Every recovery gets a fresh graph thread and retains the completed job payload.
         item.decision_revision += 1
         item.block = None
+        item.output = None
         self._registry.save(item)
         if self._event_bus is not None:
             JudgeApplyResumed({"event_id": item.event_id, "experiment_id": item.experiment_id}).publish(self._event_bus)
@@ -229,6 +232,13 @@ class JudgeInboxService(ApplicationService):
             item = pending[0]
             if item.block is not None:
                 return
+            if item.output is not None:
+                # A crash may follow the saved final reply. Retain that reply
+                # without asking the judge to repeat its lifecycle action.
+                self._record_judge_message(item)
+                item.consumed_at = datetime.now(UTC)
+                self._registry.save(item)
+                continue
             try:
                 async with self._judge_slots:
                     output = await self._run_judge(item)
@@ -259,16 +269,33 @@ class JudgeInboxService(ApplicationService):
             item.output = output
             item.error = None
             self._registry.save(item)
+            self._record_judge_message(item)
             if item.block is not None:
                 return
             item.consumed_at = datetime.now(UTC)
             self._registry.save(item)
+
+    def _record_judge_message(self, item: JudgeInboxItem) -> None:
+        """Append a saved judge final once and link it to its review details."""
+        if item.output is not None and item.output.strip():
+            try:
+                self._experiments.add_message(
+                    item.experiment_id,
+                    item.output,
+                    message_id=f"judge:{item.event_id}:{item.decision_revision}",
+                    author="judge",
+                    run_id=item.event_id,
+                )
+            except ExperimentNotFoundError:
+                # Deleting an experiment retains its job and inbox history.
+                return
 
     async def _run_judge(self, item: JudgeInboxItem) -> str | None:
         """Let the isolated judge apply one lifecycle action through its tools."""
         if self._graph is None:
             raise RuntimeError("Judge graph is not configured.")
         thread_id = f"judge:{item.experiment_id}:{item.event_id}:{item.decision_revision}"
+        self._experiments.get_messages(item.experiment_id)
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
         completed_job.pop("response", None)

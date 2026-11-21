@@ -136,13 +136,15 @@ def test_acp_backend_deny_policy_rejects_permission() -> None:
     assert backend._client.activity("session-1") == ("Use tool: permission denied",)
 
 
-def test_acp_backend_separates_distinct_assistant_messages() -> None:
-    """Persisted output separates messages without splitting streamed chunks."""
+def test_acp_backend_saves_final_message_and_streams_all_activity() -> None:
+    """Only the final message is saved; every streamed chunk remains visible."""
     backend = ACPSubagentBackend(
         name="developer",
         config=ACPSubagentConfig(type="acp", command="agent"),
         description="Developer agent",
     )
+    activity = []
+    backend._client.set_activity_sink(lambda session_id, update: activity.append((session_id, update)))
 
     async def capture_output() -> None:
         for message_id, text in (
@@ -161,7 +163,8 @@ def test_acp_backend_separates_distinct_assistant_messages() -> None:
 
     asyncio.run(capture_output())
 
-    assert backend._client.output_text("session-1") == "First message\n\nSecond message"
+    assert backend._client.output_text("session-1") == "Second message"
+    assert [update.message for _, update in activity] == ["First", " message", "Second message"]
 
 
 def test_acp_backend_preserves_chunk_joining_without_message_ids() -> None:

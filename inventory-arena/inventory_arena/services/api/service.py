@@ -27,12 +27,14 @@ from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
+from ..messages import ConversationMessage
 from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
 from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
     ExperimentDispatch,
     ExperimentDispatchReceipt,
+    ExperimentMessageCreate,
     ExperimentSummary,
     ServiceStatus,
     SubagentJobDetail,
@@ -229,6 +231,7 @@ class APIService(ApplicationService):
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:
             try:
+                messages = self._experiments.get_messages(experiment_id)
                 experiment = self._experiments.get(experiment_id)
             except ExperimentNotFoundError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
@@ -249,12 +252,30 @@ class APIService(ApplicationService):
             )
             return ExperimentActivity(
                 experiment=summary,
+                messages=messages,
                 developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
                 evaluator_jobs=[job for job in jobs if job.experiment_role == "evaluator"],
                 blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
                 plan_markdown=self._experiments.read_artifact(experiment.plan_md_path),
                 report_markdown=self._experiments.read_artifact(experiment.report_md_path),
             )
+
+        @app.post("/api/experiments/{experiment_id}/messages", response_model=ConversationMessage)
+        async def add_experiment_message(
+            experiment_id: str,
+            arguments: ExperimentMessageCreate,
+        ) -> ConversationMessage:
+            """Persist a user message for the next worker without dispatching it."""
+            try:
+                return self._experiments.add_message(
+                    experiment_id,
+                    arguments.content,
+                    message_id=arguments.message_id,
+                )
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
 
         @app.post("/api/experiments/{experiment_id}/dispatch", response_model=ExperimentDispatchReceipt)
         async def dispatch_experiment(experiment_id: str, arguments: ExperimentDispatch) -> ExperimentDispatchReceipt:
@@ -263,7 +284,8 @@ class APIService(ApplicationService):
                 receipt = await experiment_operations.dispatch_experiment(
                     experiment_id,
                     arguments.subagent,
-                    prompt=arguments.prompt,
+                    message=arguments.message,
+                    message_id=arguments.message_id,
                     thread_id=arguments.thread_id,
                 )
             except OperationError as exc:

@@ -78,8 +78,10 @@ nested linked assets, into place; Arena rejects symlinks even within the project
 Track the actual exported files using the project's Git LFS rules as applicable.
 Record that fixed handoff and reload evidence in the report. The judge dispatches
 `dispatch_experiment(experiment_id=..., subagent="evaluator")`;
-managed developer work uses the same tool with `subagent="developer"`, a
-`prompt`, and optional `thread_id`. These lifecycle calls belong to the manager
+managed developer work uses the same tool with `subagent="developer"` and optional
+`message` and `thread_id`. The message joins the shared experiment conversation
+alongside worker final responses and judge replies. Workers receive that history;
+the code evaluator ignores it. These lifecycle calls belong to the manager
 and judge, not the developer's policy code.
 
 The development report must include the developer's own native measurements.

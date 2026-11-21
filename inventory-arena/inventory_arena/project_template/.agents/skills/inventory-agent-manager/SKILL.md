@@ -36,8 +36,14 @@ evaluation, cluster execution, or artifact production:
 3. Keep the experiment in DRAFT until the user approves proceeding or clearly
    asks to proceed.
 4. Dispatch exactly one initial developer job through Arena with
-   `dispatch_experiment`, `subagent="developer"`, and a required `prompt`.
+   `dispatch_experiment` and `subagent="developer"`. Use the optional `message`
+   to add the approved assignment to the experiment conversation.
 5. Return control immediately after dispatch.
+
+User messages, worker final responses, and judge replies form a shared
+experiment conversation. Each worker receives its saved history when dispatched.
+Evaluation accepts the same history and ignores its prose; project scripts and
+settings control official evaluation.
 
 Require the developer to run and document its own development evaluation using
 the project's native evaluator: smoke checks plus a matched parent or baseline

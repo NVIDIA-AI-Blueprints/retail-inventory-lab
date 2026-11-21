@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..experiments import Experiment
 from ..experiments.models import ExperimentSubagent
 from ..inbox import JudgeInboxItem
+from ..messages import ConversationMessage
 from ..subagents import SubagentActivity, SubagentJob
 
 
@@ -27,9 +28,10 @@ class ExperimentSummary(Experiment):
 
 
 class ExperimentActivity(BaseModel):
-    """Experiment state with its development and evaluation jobs."""
+    """Experiment conversation, artifacts, and linked worker executions."""
 
     experiment: ExperimentSummary
+    messages: list[ConversationMessage] = Field(default_factory=list)
     developer_jobs: list[SubagentJob]
     evaluator_jobs: list[SubagentJob] = Field(default_factory=list)
     blocked_judge_items: list[JudgeInboxItem]
@@ -38,13 +40,23 @@ class ExperimentActivity(BaseModel):
 
 
 class ExperimentDispatch(BaseModel):
-    """Select a worker with the same role-specific arguments exposed through MCP."""
+    """Select a worker and optionally add instructions to the conversation."""
 
     model_config = ConfigDict(extra="forbid")
 
     subagent: ExperimentSubagent
-    prompt: str | None = None
+    message: str | None = None
+    message_id: str | None = None
     thread_id: str | None = None
+
+
+class ExperimentMessageCreate(BaseModel):
+    """Add one user message without starting a worker."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1)
+    message_id: str | None = None
 
 
 class ExperimentDispatchReceipt(BaseModel):

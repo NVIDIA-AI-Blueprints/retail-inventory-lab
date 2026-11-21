@@ -118,7 +118,9 @@ class _ACPBackendClient:
                     and previous_message_id is not None
                     and update.message_id != previous_message_id
                 ):
-                    output.append("\n\n")
+                    # Keep commentary in the activity stream while the saved
+                    # result contains the last distinct assistant message.
+                    output.clear()
                 output.append(text)
                 if update.message_id is not None:
                     self._session_output_message_ids[session_id] = update.message_id
@@ -389,7 +391,7 @@ class _ACPBackendClient:
         self._sessions_with_progress.discard(session_id)
 
     def output_text(self, session_id: str) -> str:
-        """Return captured assistant output for one session."""
+        """Return the final assistant message when the agent supplies message IDs."""
         return "".join(self._session_output.get(session_id, ())).strip()
 
     def activity(self, session_id: str) -> tuple[str, ...]:
@@ -517,12 +519,12 @@ class ACPSubagentBackend:
         return thread_id
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
-        """Build agent instructions from a saved job without changing its prompt.
+        """Render saved conversation messages with their authors and job context.
 
         Artifact paths describe the experiment's workspace. Developer jobs also
         receive report and final policy export instructions when those paths
         are present. Each invocation renders this context once from the raw
-        stored prompt, including when an interrupted job is continued.
+        stored history, including when an interrupted job is continued.
         """
         if job.thread_id is None:
             raise ValueError(f"Subagent job {job.run_id} has no thread ID.")
@@ -546,7 +548,11 @@ class ACPSubagentBackend:
                 context_lines.append(f"{label}: {value}")
         if context_lines:
             sections.append("\n".join(context_lines))
-        sections.append(job.prompt)
+        if job.messages:
+            history = "\n\n".join(f"{message.author}:\n{message.content}" for message in job.messages)
+            sections.append(f"Experiment conversation, oldest first:\n\n{history}")
+        if job.prompt:
+            sections.append(job.prompt)
         if role == "developer" or self.name == "developer":
             instructions = []
             report_path = job.launch_metadata.get("report_path")

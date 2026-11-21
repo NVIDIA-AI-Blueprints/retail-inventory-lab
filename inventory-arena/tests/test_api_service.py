@@ -27,6 +27,7 @@ from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentStatus
 from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeBlock, JudgeInboxItem
+from inventory_arena.services.messages import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     SubagentActivity,
@@ -56,6 +57,7 @@ class _FakeSubagentService:
         subagent_name: str,
         prompt: str | None = None,
         *,
+        messages: list[ConversationMessage] | None = None,
         experiment_id: str | None = None,
         run_dir: Path | None = None,
         src_dir: Path | None = None,
@@ -76,10 +78,10 @@ class _FakeSubagentService:
         ):
             if path is not None:
                 metadata[name] = path.as_posix()
-        task = prompt or ""
+        task = prompt or "Experiment conversation"
         if subagent_name == "evaluator":
-            if prompt is not None or thread_id is not None:
-                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+            if thread_id is not None:
+                raise ValueError("Evaluator dispatch does not accept a thread_id.")
             assert run_dir is not None
             request = self._evaluation_backend.prepare_request(run_dir)
             task = request.model_dump_json()
@@ -88,11 +90,10 @@ class _FakeSubagentService:
                 evaluation_result_path=request.result_path.as_posix(),
                 evaluation_log_path=request.log_path.as_posix(),
             )
-        elif prompt is None or not prompt.strip():
-            raise ValueError("Developer dispatch requires a nonblank prompt.")
         job = SubagentJob(
             subagent=subagent_name,
             prompt=task,
+            messages=messages or [],
             thread_id=thread_id or f"{subagent_name}-thread",
             launch_metadata=metadata,
             parent_run_id=parent_run_id,
@@ -628,36 +629,49 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
     judge_item.block = JudgeBlock(kind="judge_error", message="Retry the worker.")
     judge_item.payload["thread_id"] = "developer-thread"
     if subagent == "developer":
-        arguments = {"subagent": "developer", "prompt": "Continue the approved plan.", "thread_id": "developer-thread"}
+        arguments = {
+            "subagent": "developer",
+            "message": "Continue the approved plan.",
+            "message_id": "dispatch-message-1",
+            "thread_id": "developer-thread",
+        }
     else:
         assert experiment.run_dir_path is not None
         bundle = service._experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
         bundle.mkdir()
         (bundle / "model.bin").write_bytes(b"Frozen candidate")
-        arguments = {"subagent": "evaluator"}
+        arguments = {
+            "subagent": "evaluator", "message": "Evaluate the current candidate.", "message_id": "dispatch-message-1",
+        }
 
     with TestClient(service.app) as client:
         response = client.post(f"/api/experiments/{experiment.id}/dispatch", json=arguments)
+        retried = client.post(f"/api/experiments/{experiment.id}/dispatch", json=arguments)
 
     assert response.status_code == 200, response.text
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["job"]["run_id"] == response.json()["job"]["run_id"]
     payload = response.json()
     assert set(payload) == {"experiment", "job", "message"}
     assert payload["job"]["subagent"] == subagent
     assert payload["job"]["launch_metadata"]["experiment_id"] == experiment.id
     assert payload["experiment"]["status"] == ("DEVELOP" if subagent == "developer" else "EVALUATE")
     assert payload["experiment"]["metrics"] == {}
+    assert payload["job"]["messages"] == payload["experiment"]["messages"]
+    assert payload["job"]["messages"][-1]["content"] == arguments["message"]
+    assert payload["job"]["messages"][-1]["author"] == "user"
     assert "asynchronously" in payload["message"]
     assert judge_item.block is None
     if subagent == "developer":
         assert payload["job"]["thread_id"] == "developer-thread"
-        assert "Continue the approved plan." in payload["job"]["prompt"]
-        assert judge_inbox.cleared_thread_ids == ["developer-thread"]  # type: ignore[attr-defined]
+        assert payload["job"]["messages"][-1]["content"] == "Continue the approved plan."
+        assert judge_inbox.cleared_thread_ids == ["developer-thread", "developer-thread"]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
     else:
         assert payload["experiment"]["evaluation"]["inputs"] == {
             "policy_bundle": f"{experiment.run_dir_path}/policy-bundle",
         }
-        assert judge_inbox.cleared_experiment_ids == [experiment.id]  # type: ignore[attr-defined]
+        assert judge_inbox.cleared_experiment_ids == [experiment.id, experiment.id]  # type: ignore[attr-defined]
         assert not judge_inbox.cleared_thread_ids  # type: ignore[attr-defined]
 
 
@@ -666,12 +680,11 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
     [
         ({}, 422),
         ({"subagent": "success"}, 422),
-        ({"subagent": "developer", "prompt": "Implement.", "status": "SUCCESS"}, 422),
-        ({"subagent": "developer"}, 409),
-        ({"subagent": "developer", "prompt": "   "}, 409),
-        ({"subagent": "developer", "prompt": "Implement.", "inputs": {}}, 422),
+        ({"subagent": "developer", "message": "Implement.", "status": "SUCCESS"}, 422),
+        ({"subagent": "developer", "message": "   "}, 409),
+        ({"subagent": "developer", "message": "Implement.", "inputs": {}}, 422),
         ({"subagent": "evaluator", "inputs": {"policy_bundle": "old-candidate"}}, 422),
-        ({"subagent": "evaluator", "prompt": "Evaluate."}, 409),
+        ({"subagent": "evaluator", "message": "   "}, 409),
         ({"subagent": "evaluator", "thread_id": "developer-thread"}, 409),
     ],
 )
@@ -714,11 +727,11 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
     with TestClient(service.app) as client:
         missing = client.post(
             "/api/experiments/missing/dispatch",
-            json={"subagent": "developer", "prompt": "Implement."},
+            json={"subagent": "developer", "message": "Implement."},
         )
         unavailable = client.post(
             f"/api/experiments/{experiment.id}/dispatch",
-            json={"subagent": "developer", "prompt": "Implement."},
+            json={"subagent": "developer", "message": "Implement."},
         )
 
     assert missing.status_code == 404
@@ -729,8 +742,58 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
     assert details["stage"] == "development"
     assert details["error"] == "Developer backend could not initialize."
     assert "inventory-arena logs" in details["suggested_action"]
-    assert service._experiments.get(experiment.id) == experiment
+    saved = service._experiments.get(experiment.id)
+    assert saved.status == experiment.status
+    assert saved.metrics == experiment.metrics
+    assert saved.evaluation == experiment.evaluation
+    assert saved.messages[-1].author == "user"
+    assert saved.messages[-1].content == "Implement."
     assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+
+
+def test_api_messages_persist_without_dispatch_and_deduplicate_retries(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A retried send retains one message and leaves the board and workers alone."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    jobs = service._subagents.list_jobs()
+    arguments = {"content": "Use the smaller network in the next run.", "message_id": "user-message-1"}
+
+    with TestClient(service.app) as client:
+        first = client.post(f"/api/experiments/{experiment.id}/messages", json=arguments)
+        retried = client.post(f"/api/experiments/{experiment.id}/messages", json=arguments)
+        activity = client.get(f"/api/experiments/{experiment.id}").json()
+
+    assert first.status_code == retried.status_code == 200
+    assert first.json() == retried.json()
+    assert first.json()["author"] == "user"
+    assert first.json()["content"] == arguments["content"]
+    assert activity["messages"] == activity["experiment"]["messages"]
+    assert [message["id"] for message in activity["messages"]].count("user-message-1") == 1
+    assert any(message["author"] == "developer" for message in activity["messages"])
+    assert activity["experiment"]["status"] == experiment.status.value
+    assert service._subagents.list_jobs() == jobs
+
+
+@pytest.mark.parametrize("arguments", [{"content": "   "}, {"content": ""}, {"content": "Hi", "author": "judge"}])
+def test_api_rejects_empty_or_forged_conversation_messages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    arguments: dict[str, str],
+) -> None:
+    """User messages cannot impersonate an agent or introduce empty content."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+
+    with TestClient(service.app) as client:
+        response = client.post(f"/api/experiments/{experiment.id}/messages", json=arguments)
+        missing = client.post("/api/experiments/missing/messages", json={"content": "Hello"})
+
+    assert response.status_code in {409, 422}
+    assert missing.status_code == 404
+    assert service._experiments.get(experiment.id) == experiment
 
 
 def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch) -> None:

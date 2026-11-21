@@ -18,7 +18,7 @@ const boardSource = source.slice(
 );
 const detailSource = source.slice(
   source.indexOf("function jobRoleLabel("),
-  source.indexOf('detailContent.addEventListener("click"'),
+  source.indexOf('detailContent.addEventListener("input"'),
 );
 const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "SUCCESS", "FAIL"].map((status) => ({
   status,
@@ -109,7 +109,7 @@ function detailHarness(activity, jobDetail) {
   return { context, requests };
 }
 
-test("evaluation jobs appear separately and expose their stage in job details", async () => {
+test("conversation shows active evaluation and preserves run details", async () => {
   const developerJob = {
     run_id: "development-run",
     subagent: "developer",
@@ -151,8 +151,10 @@ test("evaluation jobs appear separately and expose their stage in job details", 
   assert.match(context.detailContent.innerHTML, /Development jobs/);
   assert.match(context.detailContent.innerHTML, /Evaluation jobs/);
   assert.match(context.detailContent.innerHTML, /data-job-run-id="evaluation\/run 1"/);
-  assert.match(context.detailContent.innerHTML, /View details for Evaluation job evaluation\/run 1/);
-  assert.equal((context.detailContent.innerHTML.match(/data-job-run-id=/g) ?? []).length, 2);
+  assert.match(context.detailContent.innerHTML, /View Evaluation run details/);
+  assert.match(context.detailContent.innerHTML, /conversation-message__spinner/);
+  assert.match(context.detailContent.innerHTML, /Working…/);
+  assert.equal((context.detailContent.innerHTML.match(/data-job-run-id=/g) ?? []).length, 3);
   assert.match(context.detailContent.innerHTML, /data-delete-experiment-id="experiment-1"/);
   assert.doesNotMatch(context.detailContent.innerHTML, /data-(?:stop|restart)-experiment-id/);
 
@@ -196,4 +198,159 @@ test("older evaluator agent jobs preserve their original prompt and backend", as
   assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>developer<\/dd>/);
   assert.match(context.jobContent.innerHTML, />Prompt<\/p>/);
   assert.match(context.jobContent.innerHTML, /Evaluate the frozen policy bundle/);
+});
+
+test("conversation orders final messages, labels authors, and escapes their contents", async () => {
+  const { context } = detailHarness({
+    experiment,
+    developer_jobs: [],
+    messages: [
+      { id: "judge-1", author: "judge", content: "Run official evaluation.", created_at: "2026-11-18T00:03:00Z", run_id: "run-1" },
+      { id: "user-1", author: "user", content: "Train <script>alert(1)</script>", created_at: "2026-11-18T00:01:00Z" },
+      { id: "developer-1", author: "developer", content: "The policy is ready.", created_at: "2026-11-18T00:02:00Z", run_id: "run-1" },
+    ],
+  });
+
+  await context.showExperimentDetail(experiment.id);
+
+  const html = context.detailContent.innerHTML;
+  assert.ok(html.indexOf("Train &lt;script&gt;") < html.indexOf("The policy is ready."));
+  assert.ok(html.indexOf("The policy is ready.") < html.indexOf("Run official evaluation."));
+  assert.match(html, /User<\/span>/);
+  assert.match(html, /Developer<\/span>/);
+  assert.match(html, /Judge<\/span>/);
+  assert.match(html, /conversation-message--user/);
+  assert.match(html, /View Developer run details/);
+  assert.match(html, /View Judge run details/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /conversation-message__spinner/);
+});
+
+test("judge activity appears in the conversation and a draft survives refresh", async () => {
+  const { context } = detailHarness({
+    experiment: { ...experiment, is_judging: true },
+    developer_jobs: [],
+    messages: [],
+  });
+  context.state.conversationDrafts = { [experiment.id]: { content: "Review the service level." } };
+
+  await context.showExperimentDetail(experiment.id);
+
+  assert.match(context.detailContent.innerHTML, /Judge<\/span>/);
+  assert.match(context.detailContent.innerHTML, /Reviewing…/);
+  assert.match(context.detailContent.innerHTML, /conversation-message__spinner/);
+  assert.match(context.detailContent.innerHTML, /Review the service level\.<\/textarea>/);
+  assert.match(context.detailContent.innerHTML, /New messages are saved for the next run/);
+  assert.match(context.detailContent.innerHTML, /data-send-developer[^>]* disabled/);
+  assert.doesNotMatch(context.detailContent.innerHTML, /data-save-message[^>]* disabled/);
+});
+
+test("developer job details show the dispatched conversation snapshot", async () => {
+  const job = {
+    run_id: "run-1", subagent: "developer", status: "DONE", prompt: "",
+    created_at: experiment.created_at, launch_metadata: {},
+    messages: [{ id: "user-1", author: "user", content: "Train this policy.", created_at: experiment.created_at }],
+  };
+  const { context } = detailHarness({}, { job, activity: [], judge: null });
+
+  await context.showJobDetail(job.run_id);
+
+  assert.match(context.jobContent.innerHTML, />Conversation<\/p>/);
+  assert.match(context.jobContent.innerHTML, /Train this policy\./);
+  assert.match(context.jobContent.innerHTML, /User<\/span>/);
+});
+
+function composerHarness(content, { running = false } = {}) {
+  const activity = { experiment: { ...experiment, is_running: running }, developer_jobs: [], messages: [] };
+  const { context } = detailHarness(activity);
+  const requests = [];
+  const field = { value: content, focus() {} };
+  const feedback = { textContent: "" };
+  const sendButton = { disabled: running };
+  const form = {
+    dataset: { experimentConversation: experiment.id },
+    elements: [field, sendButton, {}],
+    setAttribute() {},
+    removeAttribute() {},
+    querySelector(selector) {
+      return {
+        "[data-experiment-message]": field,
+        "[data-conversation-feedback]": feedback,
+        "[data-send-developer]": sendButton,
+      }[selector];
+    },
+  };
+  context.state.selectedExperimentId = experiment.id;
+  context.state.selectedActivity = activity;
+  context.detailContent.querySelector = () => form;
+  context.crypto = { randomUUID: () => "user-message-1" };
+  context.refresh = async () => {};
+  context.fetchJson = async (url, options) => requests.push({ url, payload: JSON.parse(options.body) });
+  return { context, form, field, feedback, sendButton, requests };
+}
+
+test("saving during an active run records a message without dispatch or steering", async () => {
+  const view = composerHarness("  Check the validation split.  ", { running: true });
+
+  await view.context.sendConversationMessage(view.form);
+
+  assert.deepEqual(view.requests, [{
+    url: "/proxy/8081/api/experiments/experiment-1/messages",
+    payload: { content: "  Check the validation split.  ", message_id: "user-message-1" },
+  }]);
+  assert.equal(view.context.state.conversationDrafts[experiment.id], undefined);
+  assert.equal(view.field.disabled, false);
+  assert.equal(view.sendButton.disabled, true);
+});
+
+test("sending to development submits a new message or uses the saved conversation", async () => {
+  for (const content of ["  Improve the policy.  ", ""]) {
+    const view = composerHarness(content);
+
+    await view.context.sendConversationMessage(view.form, true);
+
+    assert.equal(view.requests[0].url, "/proxy/8081/api/experiments/experiment-1/dispatch");
+    assert.deepEqual(view.requests[0].payload, content
+      ? { subagent: "developer", message: "  Improve the policy.  ", message_id: "user-message-1" }
+      : { subagent: "developer" });
+  }
+});
+
+test("a rejected send retains the draft and reuses its message id on retry", async () => {
+  const view = composerHarness("Try a different learning rate.");
+  const payloads = [];
+  view.context.fetchJson = async (_url, options) => {
+    payloads.push(JSON.parse(options.body));
+    if (payloads.length === 1) throw new Error("Another job is running.");
+  };
+
+  await view.context.sendConversationMessage(view.form, true);
+
+  assert.equal(view.feedback.textContent, "Another job is running.");
+  assert.equal(view.context.state.conversationDrafts[experiment.id].content, view.field.value);
+  assert.equal(view.field.disabled, false);
+  await view.context.sendConversationMessage(view.form, true);
+  assert.equal(payloads.length, 2);
+  assert.deepEqual(payloads[0], payloads[1]);
+});
+
+test("empty saves do not submit and a pending send prevents double dispatch", async () => {
+  const empty = composerHarness("   ");
+  await empty.context.sendConversationMessage(empty.form);
+  assert.equal(empty.requests.length, 0);
+  assert.equal(empty.feedback.textContent, "Enter a message to save.");
+
+  const view = composerHarness("Train the candidate.");
+  let release;
+  let submissions = 0;
+  view.context.fetchJson = async () => {
+    submissions++;
+    await new Promise((resolve) => { release = resolve; });
+  };
+  const pending = view.context.sendConversationMessage(view.form, true);
+  await view.context.sendConversationMessage(view.form, true);
+  assert.equal(submissions, 1);
+  assert.equal(view.form.elements.every((control) => control.disabled), true);
+  release();
+  await pending;
 });
