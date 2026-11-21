@@ -20,8 +20,8 @@ from acp.schema import (
     ToolCallUpdate,
 )
 
-import inventory_arena.services.subagents.backends.acp as acp_backend_module
-import inventory_arena.services.subagents.backends.acp_process as acp_process_module
+import inventory_arena.services.subagents.backends.acp.backend as acp_backend_module
+import inventory_arena.services.subagents.backends.acp.process as acp_process_module
 from inventory_arena.config import (
     ACPSubagentConfig,
     ClaudeCodeSubagentConfig,

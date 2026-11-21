@@ -33,18 +33,6 @@ class SubagentActivityUpdate:
 SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
 
 
-class SubagentOperationNotSupported(RuntimeError):
-    """Raised when a backend does not support a requested operation."""
-
-
-class SubagentPermissionError(RuntimeError):
-    """Raised when a pending permission request cannot be resolved."""
-
-
-class SubagentNotConnectedError(RuntimeError):
-    """Raised when a backend operation needs a running connection."""
-
-
 @dataclass(frozen=True, slots=True)
 class SubagentStatus:
     """Current runtime status for a subagent backend."""

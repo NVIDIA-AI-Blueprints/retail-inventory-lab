@@ -32,11 +32,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
+from ...errors import SubagentOperationNotSupported
 from ...models import SubagentActivityKind, SubagentJob, SubagentJobStatus
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
-    SubagentOperationNotSupported,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,

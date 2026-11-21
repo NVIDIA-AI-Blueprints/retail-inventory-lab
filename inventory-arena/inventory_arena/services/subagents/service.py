@@ -24,12 +24,12 @@ from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,
     SubagentBackend,
-    SubagentPermissionError,
     SubagentStatus,
     build_subagent_backends,
 )
 from .backends.evaluation import EvaluationProcessBackend
 from .backends.protocol import SubagentTurnState
+from .errors import SubagentPermissionError, SubagentThreadBusyError
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
     EXPERIMENT_JOB_ROLE_METADATA_KEY,
@@ -55,20 +55,6 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_ACTIVITY_ITEMS = 100
 _MAX_ACTIVITY_MESSAGE_CHARS = 4_000
 _ACTIVITY_FLUSH_INTERVAL_SECONDS = 1.0
-
-
-class SubagentThreadBusyError(RuntimeError):
-    """Raised when a new turn targets a subagent thread with active work."""
-
-    def __init__(self, subagent_name: str, thread_id: str, active_run_ids: tuple[str, ...]) -> None:
-        self.subagent_name: str = subagent_name
-        self.thread_id: str = thread_id
-        self.active_run_ids: tuple[str, ...] = active_run_ids
-        runs = ", ".join(active_run_ids)
-        super().__init__(
-            f"Subagent thread {thread_id} is busy with active run(s): {runs}. "
-            "Cancel the current work with stop_subagent before retrying."
-        )
 
 
 class SubagentService(ApplicationService):
