@@ -462,10 +462,8 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "highlightExperiment" in dashboard_script.text
         assert "renderArtifactActions" in dashboard_script.text
         assert "data-job-run-id" in dashboard_script.text
-        assert "new Date(right.created_at) - new Date(left.created_at)" in dashboard_script.text
-        assert "subagent-job-card" in dashboard_script.text
-        assert ".subagent-job-card {" in dashboard.text
-        assert "height: auto !important;" in dashboard.text
+        assert "renderConversation" in dashboard_script.text
+        assert ".conversation-log {" in dashboard.text
         assert "showJobDetail" in dashboard_script.text
         assert "function scrollJobActivityToBottom()" in dashboard_script.text
         assert "content.scrollTop = content.scrollHeight" in dashboard_script.text
