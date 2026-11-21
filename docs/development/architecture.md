@@ -66,6 +66,13 @@ the MCP and ACP connections between agents and Arena.
 | `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
 | `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
+Arena service packages generally use `errors.py` for exceptions, `events.py`
+for notifications, `models.py` for data structures, `service.py` for behavior
+and state ownership, `reconciler.py` for recovering external work after a
+restart, and `operations.py` for adapting service calls for API or MCP callers.
+Each file is optional: a service includes only the pieces it needs and may add
+other files, such as prompt builders or backend implementations.
+
 Project skills own agent operating instructions; user documentation explains
 workflows without duplicating those instructions.
 
