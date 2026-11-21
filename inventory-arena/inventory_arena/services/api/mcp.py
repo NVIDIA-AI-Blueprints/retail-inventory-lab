@@ -23,9 +23,13 @@ from ..experiments import ExperimentService
 from ..experiments.models import ExperimentSubagent, MetricValue
 from ..experiments.operations import ExperimentOperations
 from ..inbox import JudgeInboxService
-from ..subagents import SubagentService
+from ..subagents import (
+    SubagentNotConnectedError,
+    SubagentPermissionError,
+    SubagentService,
+    SubagentThreadBusyError,
+)
 from ..subagents.operations import SubagentOperations
-from .errors import SERVICE_ERRORS, error_details
 
 ExperimentId = Annotated[str, Field(description="Experiment id.")]
 ExperimentName = Annotated[str, Field(description="Human-readable experiment name.")]
@@ -66,14 +70,17 @@ _R = TypeVar("_R")
 
 
 def _tool_errors(function: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitable[_R]]:
-    """Translate explicit operation failures at the MCP boundary."""
+    """Expose service rejection messages as MCP tool errors."""
 
     @wraps(function)
     async def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return await function(*args, **kwargs)
-        except SERVICE_ERRORS as error:
-            raise ToolError(tool_response_json(error_details(error, function.__name__, kwargs))) from error
+        except (
+            KeyError, ValueError, FileExistsError,
+            SubagentNotConnectedError, SubagentPermissionError, SubagentThreadBusyError,
+        ) as error:
+            raise ToolError(str(error)) from error
 
     return wrapped
 

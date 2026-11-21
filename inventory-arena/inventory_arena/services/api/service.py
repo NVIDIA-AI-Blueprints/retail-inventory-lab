@@ -34,7 +34,6 @@ from ..subagents import (
     SubagentService,
     SubagentThreadBusyError,
 )
-from .errors import error_details
 from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
@@ -301,10 +300,7 @@ class APIService(ApplicationService):
                     status_code = status.HTTP_503_SERVICE_UNAVAILABLE
                 else:
                     status_code = status.HTTP_409_CONFLICT
-                details = error_details(
-                    exc, "dispatch_experiment", {"experiment_id": experiment_id, **arguments.model_dump()},
-                )
-                raise HTTPException(status_code=status_code, detail=details) from exc
+                raise HTTPException(status_code=status_code, detail=str(exc)) from exc
             return ExperimentDispatchReceipt.model_validate_json(receipt)
 
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)

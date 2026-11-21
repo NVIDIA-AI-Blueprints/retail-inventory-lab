@@ -704,8 +704,8 @@ def test_api_dispatch_rejects_invalid_arguments_without_mutation(
 
     assert response.status_code == expected_status
     if expected_status == 409:
-        assert response.json()["detail"]["scheduled"] is False
-        assert response.json()["detail"]["error"]
+        assert isinstance(response.json()["detail"], str)
+        assert response.json()["detail"]
     assert service._experiments.get(experiment.id) == experiment
     assert service._subagents.list_jobs() == original_jobs
     assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
@@ -716,7 +716,7 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Shared operation errors preserve useful HTTP status and backend failure details."""
+    """Service failures retain their HTTP status and original messages."""
     service, _ = _api_service(tmp_path, monkeypatch)
     experiment = service._experiments.list_all()[0]
     subagents = service._subagents
@@ -735,13 +735,9 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
         )
 
     assert missing.status_code == 404
-    assert missing.json()["detail"]["found"] is False
+    assert "missing" in missing.json()["detail"]
     assert unavailable.status_code == 503
-    details = unavailable.json()["detail"]
-    assert details["scheduled"] is False
-    assert details["stage"] == "development"
-    assert details["error"] == "Developer backend could not initialize."
-    assert "inventory-arena logs" in details["suggested_action"]
+    assert unavailable.json()["detail"] == "Developer backend could not initialize."
     saved = service._experiments.get(experiment.id)
     assert saved.status == experiment.status
     assert saved.metrics == experiment.metrics

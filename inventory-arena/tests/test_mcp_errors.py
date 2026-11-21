@@ -20,7 +20,7 @@ from inventory_arena.services.api.mcp import build_judge_mcp_server, build_mcp_s
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.experiments.service import ExperimentNotFoundError, ExperimentParentRequiredError
+from inventory_arena.services.experiments.service import ExperimentNotFoundError
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.subagents import SubagentThreadBusyError
 
@@ -213,55 +213,23 @@ def test_operations_propagate_original_service_rejections() -> None:
     assert raised.value is cause
 
 
-def test_mcp_formats_service_rejection_with_recovery_details() -> None:
-    """MCP adds actionable context directly to the original service failure."""
+def test_mcp_preserves_busy_thread_message() -> None:
+    """Busy-thread errors identify the active work and explain how to stop it."""
     experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
-    experiments.finalize.side_effect = ValueError("Missing required metrics.")
+    error = SubagentThreadBusyError("developer", "thread-1", ("active-run",))
+    experiments.dispatch = AsyncMock(side_effect=error)
 
     async def run() -> None:
         async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
             result = await client.call_tool(
-                "finish_experiment", {"experiment_id": "experiment-1", "metrics": {}}, raise_on_error=False,
+                "dispatch_experiment",
+                {"experiment_id": "experiment-1", "subagent": "developer"},
+                raise_on_error=False,
             )
         assert result.is_error
-        details = json.loads(result.content[0].text)
-        assert details["error"] == "Missing required metrics."
-        assert details["experiment_id"] == "experiment-1"
-        assert details["finalized"] is False
-        assert details["suggested_action"]
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize(
-    ("tool", "arguments", "error", "expected"),
-    [
-        (
-            "create_experiment", {"name": "Child", "slug": "child"},
-            ExperimentParentRequiredError(["parent-1", "parent-2"]),
-            {"created": False, "slug": "child", "available_parent_ids": ["parent-1", "parent-2"]},
-        ),
-        (
-            "dispatch_experiment", {"experiment_id": "experiment-1", "subagent": "developer"},
-            SubagentThreadBusyError("developer", "thread-1", ("active-run",)),
-            {"scheduled": False, "thread_id": "thread-1", "active_run_ids": ["active-run"]},
-        ),
-    ],
-)
-def test_mcp_preserves_domain_recovery_fields(tool, arguments, error, expected) -> None:
-    """Original domain exceptions retain the identifiers needed to correct a call."""
-    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
-    if tool == "dispatch_experiment":
-        experiments.dispatch = AsyncMock(side_effect=error)
-    else:
-        experiments.create.side_effect = error
-
-    async def run() -> None:
-        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
-            result = await client.call_tool(tool, arguments, raise_on_error=False)
-        assert result.is_error
-        details = json.loads(result.content[0].text)
-        assert {key: details[key] for key in expected} == expected
-        assert details["suggested_action"]
+        assert result.content[0].text == str(error)
+        assert "thread-1" in result.content[0].text
+        assert "active-run" in result.content[0].text
+        assert "stop_subagent" in result.content[0].text
 
     asyncio.run(run())

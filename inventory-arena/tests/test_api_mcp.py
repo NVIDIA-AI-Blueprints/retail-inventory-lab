@@ -317,13 +317,11 @@ def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
                 raise_on_error=False,
             )
         assert result.is_error is True
-        payload = json.loads(result.content[0].text)
-        assert payload["scheduled"] is False
-        assert payload["stage"] == ("development" if arguments["subagent"] == "developer" else "evaluation")
+        error_message = result.content[0].text
         if arguments["subagent"] == "developer":
-            assert "message" in payload["error"]
+            assert "message" in error_message
         else:
-            assert ("message" if "message" in arguments else "thread") in payload["error"]
+            assert ("message" if "message" in arguments else "thread") in error_message
 
     asyncio.run(call_tool())
     assert experiments.get(experiment.id).model_dump() == original
@@ -352,8 +350,8 @@ def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
     experiments.finalize.assert_not_called()
 
 
-def test_mcp_preserves_corrective_domain_results() -> None:
-    """Service validation errors retain their details and carry the MCP error flag."""
+def test_mcp_preserves_service_rejection_messages() -> None:
+    """Service validation messages remain visible with the MCP error flag."""
     experiments, subagents, judge_inbox = _services()
     experiments.create.side_effect = ValueError("invalid slug")
 
@@ -365,7 +363,7 @@ def test_mcp_preserves_corrective_domain_results() -> None:
                 raise_on_error=False,
             )
         assert result.is_error is True
-        assert json.loads(result.content[0].text)["created"] is False
+        assert result.content[0].text == "invalid slug"
 
     asyncio.run(call_tool())
 
@@ -388,12 +386,8 @@ def test_mcp_returns_actionable_subagent_startup_errors() -> None:
                 raise_on_error=False,
             )
         assert result.is_error is True
-        payload = json.loads(result.content[0].text)
-        assert payload["scheduled"] is False
-        assert payload["stage"] == "development"
-        assert "Connection closed" in payload["error"]
-        assert "npm error package not found" in payload["error"]
-        assert "inventory-arena logs" in payload["suggested_action"]
+        assert "Connection closed" in result.content[0].text
+        assert "npm error package not found" in result.content[0].text
 
     asyncio.run(call_tool())
 
@@ -566,8 +560,7 @@ def test_mcp_preserves_finalization_errors() -> None:
                 "finish_experiment", {"experiment_id": "experiment-1", "metrics": {}}, raise_on_error=False
             )
         assert result.is_error is True
-        payload = json.loads(result.content[0].text)
-        assert payload["error"] == "Report is missing."
+        assert result.content[0].text == "Report is missing."
 
     asyncio.run(call_tool())
     judge_inbox.clear_blocked_for_experiment.assert_not_called()
