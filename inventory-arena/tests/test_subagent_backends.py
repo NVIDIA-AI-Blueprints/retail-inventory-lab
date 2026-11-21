@@ -21,6 +21,7 @@ from acp.schema import (
 )
 
 import inventory_arena.services.subagents.backends.acp.backend as acp_backend_module
+import inventory_arena.services.subagents.backends.acp.client as acp_client_module
 import inventory_arena.services.subagents.backends.acp.process as acp_process_module
 from inventory_arena.config import (
     ACPSubagentConfig,
@@ -700,7 +701,7 @@ def test_acp_client_rejects_unsupported_mcp_proxy_calls(
     method: str, arguments: dict[str, str], wire_method: str
 ) -> None:
     """SDK-required MCP proxy callbacks cannot silently accept unsupported operations."""
-    client = acp_backend_module._ACPBackendClient("deny")
+    client = acp_client_module._ACPBackendClient("deny")
     with pytest.raises(RequestError) as caught:
         asyncio.run(getattr(client, method)(**arguments))
     assert caught.value.code == -32601
