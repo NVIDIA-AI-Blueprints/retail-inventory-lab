@@ -5,7 +5,8 @@
 
 Each invocation owns a process group and a durable launch record. The script
 owns input validation, hashing, output layout, and evaluation semantics. Stdout
-becomes the final worker message; stderr is retained in the execution log.
+becomes the final response on success. Stderr is retained in the execution log
+and included in the response on a nonzero exit.
 Submitted work is never replayed automatically after restart.
 """
 
@@ -392,13 +393,22 @@ class EvaluationProcessBackend:
         self._write_record(thread_id, record)
 
     def _completed_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
-        """Use the exit code for process success and return stdout unchanged."""
+        """Return stdout on success, or the exit code and captured stderr on failure."""
         request = record.request
         if record.return_code != 0:
+            output = f"Evaluation command exited with code {record.return_code}. Log: {request.log_path.as_posix()}."
+            try:
+                stderr = resolve_project_path(self._workspace_root, request.log_path).read_text(
+                    encoding="utf-8", errors="replace",
+                )
+            except OSError as error:
+                output += f"\n\nCannot read process stderr: {error}"
+            else:
+                output += f"\n\n{stderr.strip() or 'No stderr output was captured.'}"
             return SubagentTurnResult(
                 thread_id=thread_id,
                 state="failed",
-                output=f"Evaluation command exited with code {record.return_code}. Log: {request.log_path.as_posix()}.",
+                output=output,
             )
         response_path = resolve_project_path(self._workspace_root, request.response_path)
         try:

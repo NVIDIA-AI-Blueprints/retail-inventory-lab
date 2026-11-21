@@ -2,6 +2,10 @@
 
 Guidance for coding agents working at the repository root.
 
+See the [development documentation](CONTRIBUTING.md#development-documentation)
+and [architecture](docs/development/architecture.md) for contributor guidance
+and service boundaries.
+
 This repository is a `uv` workspace with two primary projects:
 
 - `inventory-arena/`: the Arena service, including experiment and subagent

@@ -201,6 +201,8 @@ def test_process_completion_does_not_interpret_runner_output(tmp_path: Path, mod
             assert json.loads(result.output) == {"score": 3.25}
         else:
             assert "code 7" in result.output
+            assert "worker ready\nworker finished" in result.output
+            assert '"score"' not in result.output
 
     asyncio.run(run())
 

@@ -20,6 +20,10 @@ const detailSource = source.slice(
   source.indexOf("function jobRoleLabel("),
   source.indexOf('detailContent.addEventListener("input"'),
 );
+const markdownSource = source.slice(
+  source.indexOf("function renderMarkdown("),
+  source.indexOf("function renderArtifactActions("),
+);
 const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "SUCCESS", "FAIL"].map((status) => ({
   status,
   label: status === "EVALUATE" ? "Evaluation" : status,
@@ -104,7 +108,9 @@ function detailHarness(activity, jobDetail) {
     scrollJobActivityToBottom: () => {},
     detailBlock: (value) => metrics.escapeHtml(value ?? ""),
     jsonDetailBlock: (value) => metrics.escapeHtml(JSON.stringify(value)),
+    window: {},
   });
+  vm.runInContext(markdownSource, context);
   vm.runInContext(detailSource, context);
   return { context, requests };
 }
@@ -224,6 +230,35 @@ test("conversation orders final messages, labels authors, and escapes their cont
   assert.match(html, /View Judge run details/);
   assert.doesNotMatch(html, /<script>/);
   assert.doesNotMatch(html, /conversation-message__spinner/);
+});
+
+test("evaluation replies use the sanitized Markdown renderer for JSON code blocks", () => {
+  const { context } = detailHarness({ experiment });
+  const content = 'The evaluation completed successfully:\n\n```json\n{\n  "metrics": {\n    "score": 2\n  }\n}\n```';
+  const rendered = '<p>The evaluation completed successfully:</p><pre><code class="language-json">{\n  "metrics": {\n    "score": 2\n  }\n}\n</code></pre>';
+  const calls = [];
+  context.window.marked = { parse: (markdown) => { calls.push(markdown); return rendered; } };
+  context.window.DOMPurify = { sanitize: (html) => { calls.push(html); return html; } };
+
+  const html = context.renderConversationMessage({ author: "evaluator", content, run_id: "evaluation-1" });
+
+  assert.deepEqual(calls, [content, rendered]);
+  assert.match(html, /<pre><code class="language-json">/);
+  assert.match(html, /\n    "score": 2\n/);
+  assert.match(html, /data-job-run-id="evaluation-1"/);
+  assert.doesNotMatch(html, /```/);
+});
+
+test("evaluation failures escape stderr when Markdown dependencies are unavailable", () => {
+  const { context } = detailHarness({ experiment });
+  const html = context.renderConversationMessage({
+    author: "evaluator", content: 'The evaluation failed:\n\n```text\n<script>alert("stderr")</script>\n```',
+    run_id: "evaluation-1",
+  });
+
+  assert.match(html, /The evaluation failed:/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.doesNotMatch(html, /<script>/);
 });
 
 test("judge activity appears in the conversation and a draft survives refresh", async () => {

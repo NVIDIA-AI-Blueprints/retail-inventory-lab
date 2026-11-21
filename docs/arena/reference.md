@@ -450,9 +450,11 @@ candidate files, validate their format, compute hashes, or choose result paths.
 Those responsibilities belong to the project script.
 
 Write progress to stderr and print one JSON object to stdout as the final
-response. Arena returns stdout unchanged as the evaluation job's final message.
-A zero exit marks the process successful; finalizing an experiment additionally
-requires a JSON response containing:
+response. On a zero exit, Arena retains stdout unchanged as the evaluation job's
+response and adds a success message with formatted JSON to the experiment chat.
+On a nonzero exit, the response and chat message include the exit code and
+captured stderr. Finalizing an experiment additionally requires a successful
+job and a JSON response containing:
 
 | Field | Meaning |
 | --- | --- |

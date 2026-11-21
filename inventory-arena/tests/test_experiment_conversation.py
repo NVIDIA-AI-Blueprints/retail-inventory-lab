@@ -106,6 +106,62 @@ def test_job_completion_is_recorded_once_and_recovered_after_restart(tmp_path: P
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("status", "output", "expected"),
+    [
+        (
+            SubagentJobStatus.DONE, '{"metrics":{"score":2}}',
+            'The evaluation completed successfully:\n\n```json\n{\n  "metrics": {\n    "score": 2\n  }\n}\n```',
+        ),
+        (
+            SubagentJobStatus.DONE, "Unexpected stdout",
+            "The evaluation completed successfully:\n\n```text\nUnexpected stdout\n```",
+        ),
+        (
+            SubagentJobStatus.DONE, "",
+            "The evaluation completed successfully:\n\n```text\nNo output was captured.\n```",
+        ),
+        (
+            SubagentJobStatus.FAIL, "Invalid input\n```\n<script>alert(1)</script>",
+            "The evaluation failed:\n\n````text\nInvalid input\n```\n<script>alert(1)</script>\n````",
+        ),
+        (
+            SubagentJobStatus.CANCELLED, "Cancelled by user.",
+            "The evaluation was cancelled:\n\n```text\nCancelled by user.\n```",
+        ),
+        (
+            SubagentJobStatus.INTERRUPTED, "Process interrupted.",
+            "The evaluation was interrupted:\n\n```text\nProcess interrupted.\n```",
+        ),
+    ],
+)
+def test_evaluation_chat_formats_output_without_rewriting_job_response(
+    tmp_path: Path, status: SubagentJobStatus, output: str, expected: str,
+) -> None:
+    """Chat stores a readable, replay-safe summary independently of raw results."""
+
+    async def scenario() -> None:
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Evaluation reply", slug="evaluation-reply")
+        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        _evaluation_inputs(tmp_path)
+        job = await service.dispatch(experiment.id, "evaluator")
+        job.status = status
+        job.response = output
+
+        await service.handle_events(JobEnd(job_event_payload(job)))
+        messages = service.get_messages(experiment.id)
+        assert len(messages) == 1
+        assert messages[0].content == expected
+        assert messages[0].author == "evaluator"
+        assert messages[0].run_id == job.run_id
+        assert job.response == output
+        assert _service(tmp_path, subagents=subagents).get_messages(experiment.id) == messages
+
+    asyncio.run(scenario())
+
+
 def test_dispatch_retry_reuses_latest_attempt_and_rejects_changed_text(tmp_path: Path) -> None:
     """Retrying a failed request cannot duplicate its replacement worker or message."""
 

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 
@@ -167,11 +168,21 @@ def test_project_evaluator_runs_without_inventory_lab(
             assert "input_hashes" not in request
             assert "Project evaluator completed." in experiments.artifact_path(spec.log_path).read_text()
             assert report.read_bytes() == original_report
+            message = experiments.get_messages(experiment.id)[-1]
+            assert message.author == "evaluator"
+            assert message.run_id == finished.run_id
             if failure:
+                assert message.content.startswith("The evaluation failed:\n\n```text\n")
+                assert "Project evaluator completed." in message.content
                 with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
                     experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 12})
                 assert experiments.get(experiment.id).status is ExperimentStatus.EVALUATE
             else:
+                assert message.content == (
+                    "The evaluation completed successfully:\n\n```json\n"
+                    + json.dumps(json.loads(finished.response or ""), indent=2)
+                    + "\n```"
+                )
                 completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 12})
                 assert completed.status is ExperimentStatus.SUCCESS
                 assert completed.metrics == {"score": 12}

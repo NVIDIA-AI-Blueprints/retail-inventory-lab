@@ -806,6 +806,8 @@ function conversationAuthorLabel(author) {
 /** Render final messages and active-worker placeholders in the same conversation. */
 function renderConversationMessage(message, pending = false) {
   const label = conversationAuthorLabel(message.author);
+  const content = message.author === "evaluator" && !pending
+    ? renderMarkdown(message.content) : escapeHtml(message.content);
   const tag = message.run_id ? "button" : "div";
   const attributes = message.run_id
     ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="View ${escapeHtml(label)} run details"`
@@ -818,7 +820,7 @@ function renderConversationMessage(message, pending = false) {
           ${pending ? '<span class="conversation-message__spinner" aria-hidden="true"></span>' : ""}
           ${message.created_at ? `<time class="ml-auto text-[10px] text-slate-400" datetime="${escapeHtml(message.created_at)}">${escapeHtml(formatDate(message.created_at))}</time>` : ""}
         </span>
-        <span class="conversation-message__content">${escapeHtml(message.content)}</span>
+        <div class="conversation-message__content">${content}</div>
         ${message.run_id ? '<span class="mt-2 block text-[10px] text-slate-400">View run details ↗</span>' : ""}
       </${tag}>
     </li>`;

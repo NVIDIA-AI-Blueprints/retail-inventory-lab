@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -245,6 +246,8 @@ class ExperimentService(ApplicationService):
                 content = self.artifact_path(job.response_path).read_text(encoding="utf-8")
             except (OSError, ValueError):
                 return
+        if job.experiment_role == _EVALUATOR_ROLE:
+            content = _evaluation_message(job.status, content or "")
         if content is not None and content.strip():
             self.add_message(
                 experiment_id, content, message_id=message_id,
@@ -762,3 +765,28 @@ class ExperimentService(ApplicationService):
         if job.experiment_role != role:
             raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another subagent role.")
         return job
+
+
+def _evaluation_message(status: SubagentJobStatus, output: str) -> str:
+    """Present process output in chat without changing the saved result payload."""
+    headings = {
+        SubagentJobStatus.DONE: "The evaluation completed successfully:",
+        SubagentJobStatus.CANCELLED: "The evaluation was cancelled:",
+        SubagentJobStatus.INTERRUPTED: "The evaluation was interrupted:",
+    }
+    heading = headings.get(status, "The evaluation failed:")
+    language = "text"
+    if status is SubagentJobStatus.DONE:
+        try:
+            output = json.dumps(json.loads(output), indent=2, ensure_ascii=False)
+            language = "json"
+        except ValueError:
+            # Process success does not guarantee a valid evaluation payload.
+            # Preserve unexpected stdout for diagnosis; finalization validates it.
+            pass
+    output = output.strip() or "No output was captured."
+    # Runner output can contain Markdown fences. Keep it inside the code block.
+    fence = "```"
+    while fence in output:
+        fence += "`"
+    return f"{heading}\n\n{fence}{language}\n{output}\n{fence}"
