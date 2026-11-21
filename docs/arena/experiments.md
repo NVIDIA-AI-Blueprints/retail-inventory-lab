@@ -72,12 +72,15 @@ judging is activity, rather than an additional Board column.
 
 Open an experiment to read its conversation, plan, and report. The conversation
 contains user messages, worker final responses, and judge replies, labelled by
-author. Add a message to guide the next worker; each agent receives the shared
-history when it starts. Evaluation keeps using the project scripts and settings.
+author with distinct avatars and colors. Add a message to guide the next worker;
+each agent receives the shared history when it starts. Evaluation keeps using
+the project scripts and settings.
 Evaluation replies show the process outcome, with formatted JSON on success or
 the exit code and stderr on failure.
 Running workers show a pending message with a spinner. Select a worker message
-to open that run's details, including its input history and available activity.
+to open that run's execution details and available activity. The conversation
+has a bounded height; long messages show a ten-line preview with **More** and
+**Less** controls.
 A **WAITING** job may need your permission decision;
 see [permissions and recovery](operations.md#permissions-and-recovery).
 

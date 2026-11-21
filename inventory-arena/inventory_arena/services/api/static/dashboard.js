@@ -81,6 +81,7 @@ const state = {
   refreshTimer: null,
   movingExperimentId: null,
   conversationDrafts: {},
+  expandedConversationMessages: new Set(),
   submittingMessageFor: null,
 };
 
@@ -806,6 +807,10 @@ function conversationAuthorLabel(author) {
 /** Render final messages and active-worker placeholders in the same conversation. */
 function renderConversationMessage(message, pending = false) {
   const label = conversationAuthorLabel(message.author);
+  const avatar = ["user", "developer", "evaluator", "judge"].includes(message.author) ? message.author : "agent";
+  const messageKey = `${state.selectedExperimentId ?? ""}:${message.id ?? message.run_id ?? `pending:${message.author}`}`;
+  const contentId = `message-content-${encodeURIComponent(messageKey)}`;
+  const expanded = state.expandedConversationMessages?.has(messageKey) ?? false;
   const content = message.author === "evaluator" && !pending
     ? renderMarkdown(message.content) : escapeHtml(message.content);
   const tag = message.run_id ? "button" : "div";
@@ -813,17 +818,42 @@ function renderConversationMessage(message, pending = false) {
     ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="View ${escapeHtml(label)} run details"`
     : "";
   return `
-    <li class="conversation-message${message.author === "user" ? " conversation-message--user" : ""}">
-      <${tag} ${attributes} class="conversation-message__bubble">
-        <span class="flex flex-wrap items-center gap-2">
-          <span class="text-xs font-semibold">${escapeHtml(label)}</span>
-          ${pending ? '<span class="conversation-message__spinner" aria-hidden="true"></span>' : ""}
-          ${message.created_at ? `<time class="ml-auto text-[10px] text-slate-400" datetime="${escapeHtml(message.created_at)}">${escapeHtml(formatDate(message.created_at))}</time>` : ""}
-        </span>
-        <div class="conversation-message__content">${content}</div>
-        ${message.run_id ? '<span class="mt-2 block text-[10px] text-slate-400">View run details ↗</span>' : ""}
-      </${tag}>
+    <li class="conversation-message${message.author === "user" ? " conversation-message--user" : ""}" data-author="${avatar}">
+      <img class="conversation-message__avatar" src="${appUrl(`avatar-${avatar}.svg`)}" width="36" height="36" alt="">
+      <div class="conversation-message__entry" data-conversation-message-id="${escapeHtml(messageKey)}">
+        <${tag} ${attributes} class="conversation-message__bubble">
+          <span class="flex flex-wrap items-center gap-2">
+            <span class="conversation-message__author text-xs font-semibold">${escapeHtml(label)}</span>
+            ${pending ? '<span class="conversation-message__spinner" aria-hidden="true"></span>' : ""}
+            ${message.created_at ? `<time class="ml-auto text-[10px] text-slate-400" datetime="${escapeHtml(message.created_at)}">${escapeHtml(formatDate(message.created_at))}</time>` : ""}
+          </span>
+          <div id="${escapeHtml(contentId)}" class="conversation-message__content" data-expanded="${expanded}">${content}</div>
+          ${message.run_id ? '<span class="mt-2 block text-[10px] text-slate-400">View run details ↗</span>' : ""}
+        </${tag}>
+        <button type="button" data-toggle-message aria-controls="${escapeHtml(contentId)}" aria-expanded="${expanded}" class="conversation-message__toggle" hidden>${expanded ? "Less" : "More"}</button>
+      </div>
     </li>`;
+}
+
+/** Offer expansion only when a message exceeds its ten-line preview. */
+function updateConversationMessageLimits() {
+  for (const entry of detailContent.querySelectorAll("[data-conversation-message-id]")) {
+    const content = entry.querySelector(".conversation-message__content");
+    const limit = parseFloat(getComputedStyle(content).lineHeight) * 10;
+    entry.querySelector("[data-toggle-message]").hidden = content.scrollHeight <= limit + 1;
+  }
+}
+
+/** Expand a message independently of its linked run-detail action. */
+function toggleConversationMessage(button) {
+  const entry = button.closest("[data-conversation-message-id]");
+  const expanded = button.getAttribute("aria-expanded") !== "true";
+  state.expandedConversationMessages ??= new Set();
+  if (expanded) state.expandedConversationMessages.add(entry.dataset.conversationMessageId);
+  else state.expandedConversationMessages.delete(entry.dataset.conversationMessageId);
+  entry.querySelector(".conversation-message__content").dataset.expanded = String(expanded);
+  button.setAttribute("aria-expanded", String(expanded));
+  button.textContent = expanded ? "Less" : "More";
 }
 
 function renderConversation(activity) {
@@ -847,7 +877,7 @@ function renderConversation(activity) {
   return `
     <section class="mt-6" aria-labelledby="conversation-heading">
       <h2 id="conversation-heading" class="mb-4 text-sm font-semibold">Conversation</h2>
-      ${rendered.length ? `<ol class="space-y-4" role="log" aria-label="Experiment conversation" aria-live="polite" aria-relevant="additions text">${rendered.join("")}</ol>`
+      ${rendered.length ? `<ol class="conversation-log space-y-4" data-conversation-log role="log" tabindex="0" aria-label="Experiment conversation" aria-live="polite" aria-relevant="additions text">${rendered.join("")}</ol>`
         : '<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">Add a message to start the conversation.</p>'}
     </section>`;
 }
@@ -977,10 +1007,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         ${renderJobActivity(state.selectedJobActivity, job.status)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
-          <p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : job.messages?.length ? "Conversation" : "Prompt"}</p>
-          ${job.subagent !== "evaluator" && job.messages?.length
-            ? `<ol class="mt-3 space-y-3">${job.messages.map((message) => renderConversationMessage({ ...message, run_id: null })).join("")}</ol>`
-            : detailBlock(job.prompt)}
+          ${job.prompt ? `<p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : "Prompt"}</p>${detailBlock(job.prompt)}` : ""}
           <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Launch metadata</p>
           ${jsonDetailBlock(job.launch_metadata)}
         </section>
@@ -1029,6 +1056,9 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
   await customElements.whenDefined("wa-drawer");
   const scrollContainer = refreshInPlace ? detailDrawer.shadowRoot?.querySelector('[part="body"]') : null;
   const scrollTop = scrollContainer?.scrollTop ?? 0;
+  const previousLog = refreshInPlace ? detailContent.querySelector("[data-conversation-log]") : null;
+  const logScrollTop = previousLog?.scrollTop ?? 0;
+  const followReplies = !previousLog || previousLog.scrollHeight - previousLog.clientHeight - logScrollTop <= 24;
   const composer = refreshInPlace ? detailContent.querySelector?.("[data-experiment-message]") : null;
   const composerHadFocus = composer != null && composer === globalThis.document?.activeElement;
   const selectionStart = composer?.selectionStart;
@@ -1075,6 +1105,9 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
           ${renderJobs("Evaluation jobs", activity.evaluator_jobs ?? [])}
         </details>
       </article>`;
+    updateConversationMessageLimits();
+    const conversationLog = detailContent.querySelector("[data-conversation-log]");
+    if (conversationLog) conversationLog.scrollTop = followReplies ? conversationLog.scrollHeight : logScrollTop;
     if (scrollContainer) scrollContainer.scrollTop = scrollTop;
     if (composerHadFocus) {
       const refreshedComposer = detailContent.querySelector("[data-experiment-message]");
@@ -1160,6 +1193,11 @@ detailContent.addEventListener("submit", (event) => {
 });
 
 detailContent.addEventListener("click", (event) => {
+  const toggleTarget = event.target.closest("[data-toggle-message]");
+  if (toggleTarget) {
+    toggleConversationMessage(toggleTarget);
+    return;
+  }
   const messageButton = event.target.closest("[data-save-message], [data-send-developer]");
   if (messageButton) {
     event.preventDefault();
@@ -1187,6 +1225,8 @@ detailContent.addEventListener("click", (event) => {
   const jobTarget = event.target.closest("[data-job-run-id]");
   if (jobTarget) showJobDetail(jobTarget.dataset.jobRunId);
 });
+
+detailDrawer.addEventListener("wa-after-show", updateConversationMessageLimits);
 
 jobContent.addEventListener("click", (event) => {
   const permissionTarget = event.target.closest("[data-permission-option-id]");
@@ -1525,6 +1565,7 @@ systemTheme.addEventListener("change", (event) => {
   if (themeOverride == null) applyTheme(event.matches);
 });
 window.addEventListener("resize", () => {
+  updateConversationMessageLimits();
   window.clearTimeout(state.lineageResizeTimer);
   state.lineageResizeTimer = window.setTimeout(() => {
     if (state.view === "lineage" && state.lineageGraph) {

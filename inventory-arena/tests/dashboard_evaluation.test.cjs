@@ -87,7 +87,7 @@ function detailHarness(activity, jobDetail) {
   const context = vm.createContext({
     state: { statuses, definitions: [] },
     detailDrawer: { open: false },
-    detailContent: { innerHTML: "" },
+    detailContent: { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] },
     jobDialog: { open: false },
     jobContent: { innerHTML: "" },
     customElements: { whenDefined: async () => {} },
@@ -249,6 +249,20 @@ test("evaluation replies use the sanitized Markdown renderer for JSON code block
   assert.doesNotMatch(html, /```/);
 });
 
+test("conversation participants have distinct local avatars and safe role styling", () => {
+  const { context } = detailHarness({ experiment });
+  for (const author of ["user", "developer", "evaluator", "judge"]) {
+    const html = context.renderConversationMessage({ author, content: "Ready." });
+    assert.ok(html.includes(`src="/proxy/8081/avatar-${author}.svg"`));
+    assert.ok(html.includes(`data-author="${author}"`));
+    assert.match(html, /width="36" height="36" alt=""/);
+  }
+  const unknown = context.renderConversationMessage({ author: "custom-worker", content: "Ready." });
+  assert.match(unknown, /avatar-agent\.svg/);
+  assert.match(unknown, /data-author="agent"/);
+  assert.doesNotMatch(unknown, /avatar-custom-worker/);
+});
+
 test("evaluation failures escape stderr when Markdown dependencies are unavailable", () => {
   const { context } = detailHarness({ experiment });
   const html = context.renderConversationMessage({
@@ -280,19 +294,61 @@ test("judge activity appears in the conversation and a draft survives refresh", 
   assert.doesNotMatch(context.detailContent.innerHTML, /data-save-message[^>]* disabled/);
 });
 
-test("developer job details show the dispatched conversation snapshot", async () => {
+test("developer job details omit the sidebar conversation and retain execution output", async () => {
   const job = {
     run_id: "run-1", subagent: "developer", status: "DONE", prompt: "",
-    created_at: experiment.created_at, launch_metadata: {},
+    created_at: experiment.created_at, launch_metadata: {}, response: "Policy exported.",
     messages: [{ id: "user-1", author: "user", content: "Train this policy.", created_at: experiment.created_at }],
   };
   const { context } = detailHarness({}, { job, activity: [], judge: null });
 
   await context.showJobDetail(job.run_id);
 
-  assert.match(context.jobContent.innerHTML, />Conversation<\/p>/);
-  assert.match(context.jobContent.innerHTML, /Train this policy\./);
-  assert.match(context.jobContent.innerHTML, /User<\/span>/);
+  assert.doesNotMatch(context.jobContent.innerHTML, />Conversation<\/p>/);
+  assert.doesNotMatch(context.jobContent.innerHTML, /Train this policy\./);
+  assert.match(context.jobContent.innerHTML, /Policy exported\./);
+  assert.match(context.jobContent.innerHTML, /Launch metadata/);
+});
+
+test("long messages expand independently and keep their state when rendered again", () => {
+  const { context } = detailHarness({ experiment });
+  const content = { scrollHeight: 260, dataset: { expanded: "false" } };
+  const shortContent = { scrollHeight: 40 };
+  const attributes = new Map([["aria-expanded", "false"]]);
+  const button = {
+    hidden: true,
+    getAttribute: (name) => attributes.get(name),
+    setAttribute: (name, value) => attributes.set(name, value),
+    closest: () => entry,
+  };
+  const shortButton = { hidden: true };
+  const entry = {
+    dataset: { conversationMessageId: ":long-message" },
+    querySelector: (selector) => selector === "[data-toggle-message]" ? button : content,
+  };
+  const shortEntry = {
+    querySelector: (selector) => selector === "[data-toggle-message]" ? shortButton : shortContent,
+  };
+  context.getComputedStyle = () => ({ lineHeight: "20px" });
+  context.detailContent.querySelectorAll = () => [entry, shortEntry];
+
+  context.updateConversationMessageLimits();
+  assert.equal(button.hidden, false);
+  assert.equal(shortButton.hidden, true);
+
+  context.toggleConversationMessage(button);
+  assert.equal(content.dataset.expanded, "true");
+  assert.equal(attributes.get("aria-expanded"), "true");
+  assert.equal(button.textContent, "Less");
+  assert.match(context.renderConversationMessage({
+    id: "long-message", author: "developer", content: "Long response", run_id: "run-1",
+  }), /data-expanded="true"/);
+
+  context.toggleConversationMessage(button);
+  assert.equal(content.dataset.expanded, "false");
+  assert.equal(attributes.get("aria-expanded"), "false");
+  assert.equal(button.textContent, "More");
+  assert.equal(context.state.expandedConversationMessages.size, 0);
 });
 
 function composerHarness(content, { running = false } = {}) {
