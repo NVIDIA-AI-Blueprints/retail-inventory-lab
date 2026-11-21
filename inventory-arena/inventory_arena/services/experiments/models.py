@@ -17,7 +17,7 @@ from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
-ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
+ExperimentSubagent: TypeAlias = str
 
 
 class ExperimentStatus(StrEnum):
@@ -25,13 +25,15 @@ class ExperimentStatus(StrEnum):
 
     description: str
     tone: ExperimentStatusTone
+    label: str
 
-    def __new__(cls, value: str, description: str, tone: ExperimentStatusTone) -> Self:
+    def __new__(cls, value: str, description: str, tone: ExperimentStatusTone, label: str | None = None) -> Self:
         """Create a status with its manager-facing lifecycle description."""
         member = str.__new__(cls, value)
         member._value_ = value
         member.description = description
         member.tone = tone
+        member.label = label or value.title()
         return member
 
     DRAFT = (
@@ -40,7 +42,12 @@ class ExperimentStatus(StrEnum):
         "neutral",
     )
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
-    EVALUATE = ("EVALUATE", "Evaluate the frozen candidate with the configured runner and persist its results.", "info")
+    EVALUATE = (
+        "EVALUATE",
+        "Evaluate the frozen candidate with the configured runner and persist its results.",
+        "info",
+        "Evaluation",
+    )
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",

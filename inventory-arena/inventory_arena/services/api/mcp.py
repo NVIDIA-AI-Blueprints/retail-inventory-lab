@@ -203,15 +203,15 @@ def build_mcp_server(
         experiment_id: ExperimentId,
         subagent: Annotated[
             ExperimentSubagent,
-            Field(description="Worker role: developer agent or evaluator process."),
+            Field(description="Configured experiment step; developer or evaluator by default."),
         ],
         prompt: Annotated[
             str | None,
-            Field(description="Required developer instructions; omit for evaluation."),
+            Field(description="Instructions for agent-backed steps; omit for evaluation."),
         ] = None,
         thread_id: ThreadId = None,
     ) -> str:
-        """Dispatch development instructions or run the project's explicit evaluator."""
+        """Dispatch a configured experiment step through its backend."""
         return await experiment_operations.dispatch_experiment(
             experiment_id,
             subagent,

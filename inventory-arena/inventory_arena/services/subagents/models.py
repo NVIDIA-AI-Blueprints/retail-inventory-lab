@@ -13,7 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
-ExperimentJobRole: TypeAlias = Literal["developer", "evaluator"]
+ExperimentJobRole: TypeAlias = str
 SubagentPermissionOptionKind: TypeAlias = Literal[
     "allow_once", "allow_always", "reject_once", "reject_always"
 ]
@@ -86,8 +86,8 @@ class SubagentJob(BaseModel):
     def experiment_role(self) -> ExperimentJobRole:
         """Return and validate the persisted experiment role metadata."""
         role = self.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
-        if role in ("developer", "evaluator"):
-            return role  # pyright: ignore[reportReturnType]
+        if isinstance(role, str) and role.strip():
+            return role
         raise ValueError(f"Subagent job {self.run_id} has invalid experiment role metadata: {role!r}.")
 
 

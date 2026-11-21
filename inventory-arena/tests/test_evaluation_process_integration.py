@@ -132,13 +132,13 @@ def test_project_evaluator_runs_without_inventory_lab(
             backends={},
             registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
             workspace_root=tmp_path,
+            evaluation_config=EvaluationConfig(runner=runner),
         )
         experiments = ExperimentService(
             registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda experiment: experiment.id),
             repo_root=tmp_path,
             subagents=subagents,
             metric_catalog=_metric_catalog(),
-            evaluation_config=EvaluationConfig(runner=runner),
         )
         experiment = experiments.create(name="Custom evaluation", slug="custom-evaluation")
         experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -282,19 +282,22 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
 
     async def run_test() -> None:
         """Use the same project and registry with two unrelated evaluator commands."""
-        subagents = SubagentService(
-            backends={},
-            registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
-            workspace_root=tmp_path,
-        )
+        subagent_services = []
         registry = Registry(tmp_path / "experiments", record_type=Experiment, key=lambda experiment: experiment.id)
         previous_id = None
         specs = []
         try:
             for index, runner in enumerate(runners):
+                subagents = SubagentService(
+                    backends={},
+                    registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
+                    workspace_root=tmp_path,
+                    evaluation_config=EvaluationConfig(runner=runner),
+                )
+                subagent_services.append(subagents)
                 experiments = ExperimentService(
                     registry=registry, repo_root=tmp_path, subagents=subagents,
-                    evaluation_config=EvaluationConfig(runner=runner), metric_catalog=_metric_catalog(),
+                    metric_catalog=_metric_catalog(),
                 )
                 experiment = experiments.create(name=f"Tool {index}", slug=f"tool-{index}", parent_id=previous_id)
                 previous_id = experiment.id
@@ -321,6 +324,7 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
             assert [spec.runner for spec in specs] == runners
             assert specs[0].request_id != specs[1].request_id
         finally:
-            await subagents.stop_all()
+            for subagents in subagent_services:
+                await subagents.stop_all()
 
     asyncio.run(run_test())

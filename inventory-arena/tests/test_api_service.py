@@ -26,6 +26,7 @@ from inventory_arena.services.api.service import APIService, _EmbeddedUvicornSer
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentStatus
 from inventory_arena.services.experiments.service import ExperimentService
+from inventory_arena.services.experiments.steps import EXPERIMENT_STEPS, ExperimentStep
 from inventory_arena.services.inbox import JudgeBlock, JudgeInboxItem
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
@@ -37,12 +38,14 @@ from inventory_arena.services.subagents import (
     SubagentPermissionOption,
 )
 from inventory_arena.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
+from test_experiment_service import _FakeSubagents
 
 
-class _FakeSubagentService:
+class _FakeSubagentService(_FakeSubagents):
     """Return persisted jobs for experiment activity queries."""
 
     def __init__(self) -> None:
+        super().__init__()
         self.jobs: dict[str, SubagentJob] = {}
         self.activity: dict[str, list[SubagentActivity]] = {}
         self.permission_resolution: tuple[str, str, str] | None = None
@@ -204,7 +207,13 @@ def test_api_stop_event_topic() -> None:
     assert Stop.topic == "api.stop"
 
 
-def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
+def _api_service(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    steps: dict[str, ExperimentStep] | None = None,
+) -> tuple[APIService, EventBus]:
+    """Build a Dashboard API over isolated records and prepared worker tasks."""
     monkeypatch.chdir(tmp_path)
     event_bus = EventBus()
     subagents = _FakeSubagentService()
@@ -214,6 +223,7 @@ def _api_service(tmp_path: Path, monkeypatch) -> tuple[APIService, EventBus]:
         repo_root=tmp_path,
         subagents=subagents,  # type: ignore[arg-type]
         event_bus=event_bus,
+        steps=steps,
     )
     experiment = experiments.create(name="Baseline", slug="baseline")
     experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
@@ -631,7 +641,7 @@ def test_api_dispatches_workers_through_shared_experiment_operations(
     ("arguments", "expected_status"),
     [
         ({}, 422),
-        ({"subagent": "success"}, 422),
+        ({"subagent": "success"}, 409),
         ({"subagent": "developer", "prompt": "Implement.", "status": "SUCCESS"}, 422),
         ({"subagent": "developer"}, 409),
         ({"subagent": "developer", "prompt": "   "}, 409),
@@ -697,6 +707,32 @@ def test_api_dispatch_returns_missing_experiment_and_backend_diagnostics(
     assert "inventory-arena logs" in details["suggested_action"]
     assert service._experiments.get(experiment.id) == experiment
     assert not service._judge_inbox.cleared_experiment_ids  # type: ignore[attr-defined]
+
+
+def test_api_dispatches_an_additional_configured_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new step reaches shared dispatch without a transport worker-name enum."""
+    steps = {
+        **EXPERIMENT_STEPS,
+        "analyst": ExperimentStep(
+            status=ExperimentStatus.DEVELOP,
+            allowed_statuses=frozenset(ExperimentStatus),
+        ),
+    }
+    service, _ = _api_service(tmp_path, monkeypatch, steps=steps)
+    experiment = service._experiments.list_all()[0]
+
+    with TestClient(service.app) as client:
+        response = client.post(
+            f"/api/experiments/{experiment.id}/dispatch",
+            json={"subagent": "analyst", "prompt": "Analyze the plan."},
+        )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["job"]["subagent"] == "analyst"
+    assert payload["job"]["prompt"] == "Analyze the plan."
+    assert payload["experiment"]["status"] == "DEVELOP"
+    assert payload["message"].startswith("Analyst")
 
 
 def test_api_cancels_experiment_and_active_subagents(tmp_path: Path, monkeypatch) -> None:

@@ -47,6 +47,7 @@ from .... import config as inventory_config
 from ....config import ACPBackendConfig
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
 from .acp_process import spawn_isolated_agent_process
+from .preparation import ExperimentTaskContext, PreparedExperimentTask
 from .protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -449,6 +450,20 @@ class ACPSubagentBackend:
     def response_cache(self) -> Path | None:
         """Return the configured response cache directory."""
         return self.config.response_cache
+
+    def prepare_experiment_task(
+        self,
+        context: ExperimentTaskContext,
+        *,
+        prompt: str | None = None,
+        thread_id: str | None = None,
+    ) -> PreparedExperimentTask:
+        """Keep step instructions intact after checking ACP dispatch arguments."""
+        if prompt is None or not prompt.strip():
+            raise ValueError(f"{self.name.capitalize()} dispatch requires a nonblank prompt.")
+        if thread_id is not None and not self.resumable:
+            raise ValueError(f"Subagent {self.name} does not support resuming a thread.")
+        return PreparedExperimentTask(task=prompt)
 
     @property
     def command(self) -> str:

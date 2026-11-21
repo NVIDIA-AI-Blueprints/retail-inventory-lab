@@ -16,7 +16,7 @@ from typing import ClassVar
 
 from typing_extensions import override
 
-from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
+from ...config import REPO_ROOT, SUBAGENT_STORE, EvaluationConfig, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
@@ -28,6 +28,7 @@ from .backends import (
     build_subagent_backends,
 )
 from .backends.evaluation import EvaluationProcessBackend
+from .backends.preparation import ExperimentTaskContext, PreparedExperimentTask
 from .backends.protocol import SubagentTurnState
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
@@ -85,12 +86,13 @@ class SubagentService(ApplicationService):
         max_concurrent: int = 4,
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
+        evaluation_config: EvaluationConfig | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
-        self._backends.setdefault("evaluator", EvaluationProcessBackend())
+        self._backends.setdefault("evaluator", EvaluationProcessBackend(config=evaluation_config or EvaluationConfig()))
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -139,6 +141,7 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
+        evaluation_config: EvaluationConfig | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path."""
         return cls(
@@ -150,6 +153,7 @@ class SubagentService(ApplicationService):
             ),
             max_concurrent=config.max_concurrent if max_concurrent is None else max_concurrent,
             event_bus=event_bus,
+            evaluation_config=evaluation_config,
         )
 
     @override
@@ -194,6 +198,23 @@ class SubagentService(ApplicationService):
     def subagent_status(self, subagent_name: str) -> SubagentStatus:
         """Return current status for a configured subagent."""
         return self._get_backend(subagent_name).status()
+
+    def is_resumable(self, subagent_name: str) -> bool:
+        """Return the selected backend's conversation continuation capability."""
+        return self._get_backend(subagent_name).resumable
+
+    def prepare_experiment_task(
+        self,
+        subagent_name: str,
+        context: ExperimentTaskContext,
+        *,
+        prompt: str | None = None,
+        thread_id: str | None = None,
+    ) -> PreparedExperimentTask:
+        """Prepare backend inputs without launching or scheduling external work."""
+        return self._get_backend(subagent_name).prepare_experiment_task(
+            context, prompt=prompt, thread_id=thread_id,
+        )
 
     ## JOB INTERACTIONS
 
@@ -313,14 +334,8 @@ class SubagentService(ApplicationService):
         )
         return self.get_job(job.run_id)
 
-    async def continue_interrupted_job(
-        self,
-        run_id: str,
-        prompt: str,
-        *,
-        launch_metadata: dict[str, object] | None = None,
-    ) -> SubagentJob:
-        """Continue an interrupted job as a new run on its existing subagent thread."""
+    def validate_continuation(self, run_id: str) -> SubagentJob:
+        """Check continuation eligibility before preparing or persisting work."""
         interrupted_job = self.get_job(run_id)
         if (
             interrupted_job.subagent == "evaluator"
@@ -335,6 +350,17 @@ class SubagentService(ApplicationService):
             raise ValueError(f"Subagent job was already continued by {interrupted_job.resolution_run_id}")
         if interrupted_job.thread_id is None:
             raise ValueError(f"Interrupted subagent job has no thread ID: {run_id}")
+        return interrupted_job
+
+    async def continue_interrupted_job(
+        self,
+        run_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
+        """Continue an interrupted job as a new run on its existing subagent thread."""
+        interrupted_job = self.validate_continuation(run_id)
         continued_job = await self.dispatch(
             interrupted_job.subagent,
             prompt,

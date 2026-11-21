@@ -7,23 +7,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
-from uuid import uuid4
 
 from typing_extensions import override
 
-from ...config import EXPERIMENT_STORE, REPO_ROOT, EvaluationConfig, ExperimentConfig, MetricCatalog, MetricDefinition
+from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..registry import Registry
-from ..subagents.backends.evaluation.contract import (
-    EvaluationRequest,
-    evaluation_input_hashes,
-    validate_evaluation_result,
-    validate_policy_bundle,
-)
+from ..subagents.backends.evaluation.contract import validate_evaluation_result
+from ..subagents.backends.preparation import ExperimentTaskContext
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob, SubagentJobStatus
 from .events import (
     ExperimentCreated,
@@ -32,23 +28,14 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, ExperimentSubagent, MetricValue
+from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, MetricValue
+from .steps import EXPERIMENT_STEPS, ExperimentStep
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
 
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
-_DEVELOPER_ROLE = "developer"
-_EVALUATOR_ROLE = "evaluator"
-_DEVELOPER_REPORT_PROMPT = (
-    "Write the full experiment report to {report_path}. "
-    "Publish the final model and all files required to load it at {policy_bundle_path}. "
-    "This fixed policy-bundle directory is the only handoff to official evaluation; "
-    "update it to the final candidate before completing development. "
-    "Use a real policy-bundle directory containing regular files and directories only; "
-    "do not use symlinks for the handoff, its ancestor directories, or any bundled files."
-)
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -105,7 +92,7 @@ class ExperimentService(ApplicationService):
         registry: Registry[Experiment],
         repo_root: Path = REPO_ROOT,
         metric_catalog: MetricCatalog | None = None,
-        evaluation_config: EvaluationConfig | None = None,
+        steps: Mapping[str, ExperimentStep] | None = None,
         subagents: SubagentService | None = None,
         event_bus: EventBus | None = None,
     ) -> None:
@@ -116,7 +103,7 @@ class ExperimentService(ApplicationService):
             (metric_catalog or MetricCatalog()).model_copy(deep=True).metrics
         )
         self._subagents: SubagentService | None = subagents
-        self._evaluation_runner: tuple[str, ...] = tuple((evaluation_config or EvaluationConfig()).runner)
+        self._steps = dict(EXPERIMENT_STEPS if steps is None else steps)
         self._dispatch_locks: dict[str, asyncio.Lock] = {}
         # Validate the whole loaded registry before rewriting legacy absolute paths.
         normalized = [self._normalize_paths(record) for record in registry.list_all()]
@@ -130,7 +117,7 @@ class ExperimentService(ApplicationService):
         cls,
         *,
         experiment_config: ExperimentConfig | None = None,
-        evaluation_config: EvaluationConfig | None = None,
+        steps: Mapping[str, ExperimentStep] | None = None,
         registry_path: Path | str | None = None,
         repo_root: Path = REPO_ROOT,
         subagents: SubagentService | None = None,
@@ -145,7 +132,7 @@ class ExperimentService(ApplicationService):
             ),
             repo_root=repo_root,
             metric_catalog=(experiment_config or ExperimentConfig()).metric_catalog,
-            evaluation_config=evaluation_config,
+            steps=steps,
             subagents=subagents,
             event_bus=event_bus,
         )
@@ -337,7 +324,7 @@ class ExperimentService(ApplicationService):
         return [
             ExperimentStatusDetail(
                 status=status,
-                label="Evaluation" if status is ExperimentStatus.EVALUATE else status.value.title(),
+                label=status.label,
                 description=status.description,
                 terminal=status in TERMINAL_EXPERIMENT_STATUSES,
                 tone=status.tone,
@@ -496,157 +483,126 @@ class ExperimentService(ApplicationService):
     async def dispatch(
         self,
         experiment_id: str,
-        subagent: ExperimentSubagent,
+        subagent: str,
         *,
         prompt: str | None = None,
         thread_id: str | None = None,
         action_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch the selected worker with arguments appropriate to its role.
+        """Prepare and dispatch one step using its declared lifecycle rules.
 
-        Development receives instructions and may reuse a resumable thread.
-        Official evaluation consumes the fixed policy bundle and always starts a new
-        managed process. Reject mixed arguments before persisting or launching work.
+        The selected backend prepares its task and evidence. Persist backend
+        evidence before scheduling external work so restart recovery retains
+        the exact attempt identity. Prompt-only work updates the column after
+        dispatch accepts it, preserving results if connection setup fails.
         """
-        if subagent == "developer":
-            if prompt is None or not prompt.strip():
-                raise ExperimentActionRejectedError("Developer dispatch requires a nonblank prompt.")
-            return await self._dispatch_development(
-                experiment_id, prompt, thread_id=thread_id, action_id=action_id,
-            )
-        if subagent == "evaluator":
-            if prompt is not None or thread_id is not None:
-                raise ExperimentActionRejectedError("Evaluator dispatch does not accept a prompt or thread_id.")
-            return await self._dispatch_evaluation(experiment_id, action_id=action_id)
-        raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.")
-
-    async def _dispatch_development(
-        self,
-        experiment_id: str,
-        prompt: str,
-        *,
-        thread_id: str | None = None,
-        action_id: str | None = None,
-    ) -> SubagentJob:
-        """Dispatch development and link the new job to its experiment."""
+        step = self._step(subagent)
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
-            experiment = self.get(experiment_id)
-            if existing := self._existing_action_job(experiment_id, _DEVELOPER_ROLE, action_id):
-                return existing
-            if any(
-                job.experiment_role == _EVALUATOR_ROLE
-                for job in self._require_subagents().list_jobs(
-                    alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id}
-                )
-            ):
-                raise ExperimentActionRejectedError("Stop or finish the active evaluation before development.")
-            job = await self._dispatch(
-                _DEVELOPER_ROLE,
-                experiment_id,
-                self._developer_prompt(experiment, prompt),
-                thread_id=thread_id,
-                action_id=action_id,
-            )
-            self.set_status(experiment_id, ExperimentStatus.DEVELOP)
-            self._clear_evaluation(experiment_id)
-            return job
-
-    async def _dispatch_evaluation(
-        self,
-        experiment_id: str,
-        *,
-        action_id: str | None = None,
-    ) -> SubagentJob:
-        """Dispatch the project evaluator against frozen experiment inputs.
-
-        Every attempt owns a fresh output directory and process job. Input
-        hashes and the request identity bind finalization to this exact attempt.
-        Completed experiments may be evaluated again without starting new
-        development; earlier receipts and jobs remain part of their history.
-        """
-        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
-        async with lock:
-            stored_experiment = self._registry.get(experiment_id)
-            if stored_experiment is None:
+            stored = self._registry.get(experiment_id)
+            if stored is None:
                 raise ExperimentNotFoundError(experiment_id)
-            experiment = self._normalize_paths(stored_experiment)
-            if existing := self._existing_action_job(experiment_id, _EVALUATOR_ROLE, action_id):
+            experiment = self._normalize_paths(stored)
+            if existing := self._existing_action_job(experiment_id, subagent, action_id):
                 return existing
-            if experiment.status not in {
-                ExperimentStatus.DEVELOP,
-                ExperimentStatus.EVALUATE,
-                ExperimentStatus.SUCCESS,
-                ExperimentStatus.FAIL,
-            }:
-                raise InvalidExperimentTransitionError(experiment_id, experiment.status, ExperimentStatus.EVALUATE)
-            if self._require_subagents().list_jobs(
-                alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id}
-            ):
-                raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
-            if experiment.run_dir_path is None or experiment.report_md_path is None:
-                raise ExperimentActionRejectedError("Experiment must have run and report paths before evaluation.")
-            evaluation_path = Path("evaluation")
-            if not self.artifact_path(evaluation_path).is_dir():
-                raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
-            run_dir = experiment.run_dir_path
-            bundle_path = run_dir / "policy-bundle"
-            if not self.artifact_path(bundle_path).is_dir():
-                raise ExperimentActionRejectedError(
-                    f"Final policy bundle is missing: {bundle_path}. Complete development before evaluation."
+            self._check_active_jobs(experiment_id, step)
+            subagents = self._require_subagents()
+            try:
+                prepared = subagents.prepare_experiment_task(
+                    subagent,
+                    self._task_context(stored),
+                    prompt=self._step_prompt(step, experiment, prompt),
+                    thread_id=thread_id,
                 )
-            # Normalizing a saved run path resolves its ancestors. Check the
-            # original path too, before that normalization can hide a link.
-            stored_run_dir = stored_experiment.run_dir_path or run_dir
-            validate_policy_bundle(self._repo_root, stored_run_dir / "policy-bundle")
-            declared_inputs = {"policy_bundle": bundle_path}
-            request_id = str(uuid4())
-            # Persist the receipt destination for this attempt. Later candidate
-            # changes must not rewrite the paths in the earlier job's history.
-            result_path = self.artifact_path(bundle_path / "eval" / request_id / "evaluation.json")
-            result_path = result_path.relative_to(self._repo_root)
-            spec = EvaluationRequest(
-                request_id=request_id,
-                run_dir_path=run_dir,
-                evaluation_path=evaluation_path,
-                inputs=declared_inputs,
-                input_hashes=evaluation_input_hashes(
-                    self._repo_root, evaluation_path, declared_inputs, run_dir_path=run_dir,
-                ),
-                runner=list(self._evaluation_runner),
-                result_path=result_path,
-                log_path=run_dir / f"evaluation-{request_id}.log",
+            except ValueError as exc:
+                raise ExperimentActionRejectedError(str(exc)) from exc
+            if experiment.status not in step.allowed_statuses:
+                raise InvalidExperimentTransitionError(experiment_id, experiment.status, step.status)
+
+            metadata: dict[str, object] = {
+                **prepared.launch_metadata,
+                EXPERIMENT_ID_METADATA_KEY: experiment_id,
+                EXPERIMENT_JOB_ROLE_METADATA_KEY: subagent,
+            }
+            if action_id is not None:
+                metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
+            if prepared.record_updates:
+                self._record_step(experiment, step, prepared.record_updates)
+            job = await subagents.dispatch(
+                subagent,
+                prepared.task,
+                thread_id=thread_id,
+                launch_metadata=metadata,
             )
-            task = self._evaluation_task(spec)
-            # Persist intent before backend startup can create external work.
-            # A failed startup leaves a visible attempt that can be redispatched
-            # with a fresh output directory; it can never satisfy finalization.
-            experiment.evaluation = spec
-            experiment.metrics = {}
-            self._registry.save(experiment)
-            self.set_status(experiment_id, ExperimentStatus.EVALUATE)
-            self._publish(ExperimentResultsChanged(self.get(experiment_id).to_dict()))
-            job = await self._dispatch(
-                _EVALUATOR_ROLE,
-                experiment_id,
-                task,
-                action_id=action_id,
-                evaluation=spec,
-            )
+            if not prepared.record_updates:
+                self._record_step(experiment, step, {})
+            _LOGGER.info("Dispatched %s job %s for experiment %s.", subagent, job.run_id, experiment_id)
             return job
 
-    def _clear_evaluation(self, experiment_id: str) -> None:
-        """Invalidate evaluation evidence when development changes the candidate."""
-        current = self.get(experiment_id)
-        if current.evaluation is not None or current.metrics:
-            current.evaluation = None
-            current.metrics = {}
-            self._registry.save(current)
-            self._publish(ExperimentResultsChanged(current.to_dict()))
+    def _step(self, subagent: str) -> ExperimentStep:
+        """Look up workflow policy without branching on worker names."""
+        try:
+            return self._steps[subagent]
+        except KeyError as exc:
+            raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.") from exc
 
-    def _evaluation_task(self, spec: EvaluationRequest) -> str:
-        """Serialize the exact process request without natural-language instructions."""
-        return spec.model_dump_json()
+    def _check_active_jobs(self, experiment_id: str, step: ExperimentStep) -> None:
+        """Enforce exclusive steps in either direction before preparing work."""
+        active_jobs = self._require_subagents().list_jobs(
+            alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+        )
+        # Work from a removed step remains active until stopped or completed.
+        # Without its policy, require an idle experiment before starting more.
+        active_steps = [self._steps.get(job.experiment_role) for job in active_jobs]
+        blocked = any(active_step is None or active_step.exclusive for active_step in active_steps)
+        if active_jobs and (step.exclusive or blocked):
+            raise ExperimentActionRejectedError("Stop or finish active experiment work before dispatch.")
+
+    @staticmethod
+    def _task_context(experiment: Experiment) -> ExperimentTaskContext:
+        """Retain stored path spelling for backend filesystem validation."""
+        return ExperimentTaskContext(
+            experiment_id=experiment.id,
+            run_dir_path=experiment.run_dir_path,
+            report_md_path=experiment.report_md_path,
+        )
+
+    @staticmethod
+    def _step_prompt(step: ExperimentStep, experiment: Experiment, prompt: str | None) -> str | None:
+        """Attach optional step instructions to a caller's nonblank prompt."""
+        if step.prompt_template is None or prompt is None or not prompt.strip():
+            return prompt
+        if experiment.report_md_path is None or experiment.run_dir_path is None:
+            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report or run path.")
+        instructions = step.prompt_template.format(
+            report_path=experiment.report_md_path,
+            policy_bundle_path=experiment.run_dir_path / "policy-bundle",
+            run_dir_path=experiment.run_dir_path,
+        )
+        return f"{prompt}\n\n{instructions}"
+
+    def _record_step(
+        self,
+        experiment: Experiment,
+        step: ExperimentStep,
+        record_updates: Mapping[str, object],
+    ) -> None:
+        """Persist the accepted step's lifecycle state and prepared evidence."""
+        cleared: dict[str, object] = {"evaluation": None, "metrics": {}} if step.clears_results else {}
+        updated = Experiment.model_validate({
+            **experiment.model_dump(),
+            **cleared,
+            **record_updates,
+            "status": step.status,
+            "updated_at": datetime.now(UTC),
+        })
+        self._registry.save(updated)
+        if updated.status is not experiment.status:
+            payload = updated.to_dict()
+            payload["previous_status"] = experiment.status.value
+            self._publish(ExperimentStatusChanged(payload))
+        if updated.evaluation != experiment.evaluation or updated.metrics != experiment.metrics:
+            self._publish(ExperimentResultsChanged(updated.to_dict()))
 
     def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
         """Require current generic results and successful runner completion."""
@@ -667,8 +623,8 @@ class ExperimentService(ApplicationService):
                 "evaluation_request_id": spec.request_id,
             })
             if not any(
-                job.subagent == _EVALUATOR_ROLE
-                and job.experiment_role == _EVALUATOR_ROLE
+                job.subagent == "evaluator"
+                and job.experiment_role == "evaluator"
                 and job.status is SubagentJobStatus.DONE
                 for job in jobs
             ):
@@ -700,29 +656,35 @@ class ExperimentService(ApplicationService):
             if any(job.run_id != run_id for job in active_jobs):
                 raise ExperimentActionRejectedError("Stop or finish active experiment work before continuing a job.")
 
-            role = original.experiment_role
-            if role == _DEVELOPER_ROLE:
-                prompt = self._developer_prompt(experiment, prompt)
-            elif role == _EVALUATOR_ROLE:
+            step = self._step(original.experiment_role)
+            if not subagents.is_resumable(original.experiment_role):
                 raise ExperimentActionRejectedError(
-                    "Evaluation processes cannot be continued; dispatch a new evaluation attempt."
+                    "This step cannot be continued; dispatch a new attempt."
                 )
-
-            job = await subagents.continue_interrupted_job(run_id, prompt)
-            if role == _DEVELOPER_ROLE:
-                self.set_status(experiment_id, ExperimentStatus.DEVELOP)
-                self._clear_evaluation(experiment_id)
+            subagents.validate_continuation(run_id)
+            task = self._step_prompt(step, experiment, prompt)
+            prepared = subagents.prepare_experiment_task(
+                original.experiment_role,
+                self._task_context(experiment),
+                prompt=task,
+                thread_id=original.thread_id,
+            )
+            if experiment.status not in step.allowed_statuses:
+                raise InvalidExperimentTransitionError(experiment_id, experiment.status, step.status)
+            if prepared.record_updates:
+                self._record_step(experiment, step, prepared.record_updates)
+            job = await subagents.continue_interrupted_job(
+                run_id,
+                prepared.task,
+                launch_metadata={
+                    **prepared.launch_metadata,
+                    EXPERIMENT_ID_METADATA_KEY: experiment_id,
+                    EXPERIMENT_JOB_ROLE_METADATA_KEY: original.experiment_role,
+                },
+            )
+            if not prepared.record_updates:
+                self._record_step(experiment, step, {})
             return job
-
-    def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
-        """Attach the experiment-owned report destination to developer work."""
-        if experiment.report_md_path is None or experiment.run_dir_path is None:
-            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report or run path.")
-        report_instruction = _DEVELOPER_REPORT_PROMPT.format(
-            report_path=experiment.report_md_path,
-            policy_bundle_path=experiment.run_dir_path / "policy-bundle",
-        )
-        return f"{prompt}\n\n{report_instruction}"
 
     def _publish(
         self,
@@ -765,36 +727,4 @@ class ExperimentService(ApplicationService):
             raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another experiment.")
         if job.experiment_role != role:
             raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another subagent role.")
-        return job
-
-    async def _dispatch(
-        self,
-        role: str,
-        experiment_id: str,
-        prompt: str,
-        *,
-        thread_id: str | None = None,
-        action_id: str | None = None,
-        evaluation: EvaluationRequest | None = None,
-    ) -> SubagentJob:
-        """Dispatch experiment work with durable routing metadata."""
-        metadata: dict[str, object] = {
-            EXPERIMENT_ID_METADATA_KEY: experiment_id,
-            EXPERIMENT_JOB_ROLE_METADATA_KEY: role,
-        }
-        if action_id is not None:
-            metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
-
-        if evaluation is not None:
-            metadata["evaluation_request_id"] = evaluation.request_id
-            metadata["evaluation_result_path"] = evaluation.result_path.as_posix()
-            metadata["evaluation_log_path"] = evaluation.log_path.as_posix()
-
-        job = await self._require_subagents().dispatch(
-            _EVALUATOR_ROLE if evaluation is not None else _DEVELOPER_ROLE,
-            prompt,
-            thread_id=thread_id,
-            launch_metadata=metadata,
-        )
-        _LOGGER.info("Dispatched %s job %s for experiment %s.", role, job.run_id, experiment_id)
         return job

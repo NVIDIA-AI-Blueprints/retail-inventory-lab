@@ -30,8 +30,10 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
 from ...models import SubagentActivityKind, SubagentJob, SubagentJobStatus
+from ..preparation import ExperimentTaskContext, PreparedExperimentTask
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -46,6 +48,7 @@ from .contract import (
     evaluation_input_hashes,
     validate_evaluation_paths,
     validate_evaluation_result,
+    validate_policy_bundle,
 )
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
@@ -83,6 +86,8 @@ class EvaluationProcessBackend:
         default="Run the configured evaluation runner as a managed process.",
         init=False,
     )
+    config: EvaluationConfig = field(default_factory=EvaluationConfig)
+    _runner: tuple[str, ...] = field(init=False)
     _workspace_root: Path = field(default_factory=Path.cwd)
     _activity_sink: SubagentActivitySink | None = None
     _known_threads: set[str] = field(default_factory=set)
@@ -92,6 +97,10 @@ class EvaluationProcessBackend:
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     _results: dict[str, SubagentTurnResult] = field(default_factory=dict)
     _closed: bool = False
+
+    def __post_init__(self) -> None:
+        """Snapshot runner arguments for this backend's lifetime."""
+        self._runner = tuple(self.config.runner)
 
     @property
     def type(self) -> Literal["process"]:
@@ -107,6 +116,64 @@ class EvaluationProcessBackend:
     def response_cache(self) -> None:
         """Keep evaluator artifacts in their explicit project locations."""
         return None
+
+    def prepare_experiment_task(
+        self,
+        context: ExperimentTaskContext,
+        *,
+        prompt: str | None = None,
+        thread_id: str | None = None,
+    ) -> PreparedExperimentTask:
+        """Bind a fresh evaluation attempt to its candidate and project runner.
+
+        Preparation hashes the current inputs and reserves their receipt paths
+        in the returned record updates. It neither writes files nor launches a
+        process; the experiment service persists the attempt before dispatch.
+        """
+        if prompt is not None or thread_id is not None:
+            raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+        if context.run_dir_path is None or context.report_md_path is None:
+            raise ValueError("Experiment must have run and report paths before evaluation.")
+        evaluation_path = Path("evaluation")
+        if not resolve_project_path(self._workspace_root, evaluation_path).is_dir():
+            raise ValueError("Project evaluation directory is missing; initialize evaluation/ before dispatch.")
+
+        # Inspect stored path ancestors before resolution can conceal a link.
+        raw_bundle = context.run_dir_path / "policy-bundle"
+        if not (self._workspace_root / raw_bundle).is_dir():
+            raise ValueError(
+                f"Final policy bundle is missing: {raw_bundle}. Complete development before evaluation."
+            )
+        validate_policy_bundle(self._workspace_root, raw_bundle)
+        run_dir = resolve_project_path(self._workspace_root, context.run_dir_path).relative_to(self._workspace_root)
+        bundle_path = run_dir / "policy-bundle"
+        declared_inputs = {"policy_bundle": bundle_path}
+        request_id = str(uuid4())
+        result_path = resolve_project_path(
+            self._workspace_root, bundle_path / "eval" / request_id / "evaluation.json",
+        ).relative_to(self._workspace_root)
+        spec = EvaluationRequest(
+            request_id=request_id,
+            run_dir_path=run_dir,
+            evaluation_path=evaluation_path,
+            inputs=declared_inputs,
+            input_hashes=evaluation_input_hashes(
+                self._workspace_root, evaluation_path, declared_inputs, run_dir_path=run_dir,
+            ),
+            runner=list(self._runner),
+            result_path=result_path,
+            log_path=run_dir / f"evaluation-{request_id}.log",
+        )
+        self._validate_request(spec)
+        return PreparedExperimentTask(
+            task=spec.model_dump_json(),
+            launch_metadata={
+                "evaluation_request_id": spec.request_id,
+                "evaluation_result_path": spec.result_path.as_posix(),
+                "evaluation_log_path": spec.log_path.as_posix(),
+            },
+            record_updates={"evaluation": spec.model_dump(mode="json"), "metrics": {}},
+        )
 
     async def new(self) -> str:
         """Allocate an evaluation thread without launching external work."""

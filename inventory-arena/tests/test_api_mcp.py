@@ -25,6 +25,7 @@ from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentNotConnectedError
+from test_experiment_service import _FakeSubagents
 
 _EXPECTED_TOOLS = {
     "list_experiments",
@@ -135,7 +136,8 @@ def test_mcp_lists_stable_tool_surface_tags_and_annotations() -> None:
             "thread_id",
         }
         assert set(dispatch.input_schema["required"]) == {"experiment_id", "subagent"}
-        assert dispatch.input_schema["properties"]["subagent"]["enum"] == ["developer", "evaluator"]
+        assert dispatch.input_schema["properties"]["subagent"]["type"] == "string"
+        assert "enum" not in dispatch.input_schema["properties"]["subagent"]
         assert "dispatch_experiment_development" not in tool_names
         assert "dispatch_experiment_evaluation" not in tool_names
         finish = next(item for item in tools if item.name == "finish_experiment")
@@ -168,7 +170,7 @@ def test_mcp_and_shared_operation_return_identical_results() -> None:
 
 @pytest.mark.parametrize("subagent", ["developer", "evaluator"])
 def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> None:
-    """One public tool routes development or the fixed policy handoff without paths."""
+    """One public tool forwards any selected step to the owning service."""
     experiments, subagents, judge_inbox = _services()
     prompt = "Implement the approved plan." if subagent == "developer" else None
     thread_id = "developer-thread" if subagent == "developer" else None
@@ -208,7 +210,7 @@ def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> No
     if subagent == "evaluator":
         judge_inbox.clear_blocked_for_experiment.assert_called_once_with("experiment-1")
         judge_inbox.clear_blocked_for_thread.assert_not_called()
-    else:
+    elif subagent == "developer":
         judge_inbox.clear_blocked_for_thread.assert_called_once_with(thread_id)
         judge_inbox.clear_blocked_for_experiment.assert_not_called()
 
@@ -219,13 +221,12 @@ def test_mcp_dispatches_selected_worker_role(subagent: ExperimentSubagent) -> No
         {},
         {"experiment_id": "experiment-1"},
         {"subagent": "developer", "prompt": "Implement the plan."},
-        {"experiment_id": "experiment-1", "subagent": "judge", "prompt": "Implement the plan."},
         {"experiment_id": "experiment-1", "subagent": "evaluator", "inputs": {}},
         {"experiment_id": "experiment-1", "subagent": "developer", "prompt": "Implement.", "inputs": {}},
     ],
 )
-def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dict[str, object]) -> None:
-    """Missing fields and unsupported worker names fail before reaching the service."""
+def test_mcp_dispatch_requires_an_experiment_and_valid_arguments(arguments: dict[str, object]) -> None:
+    """Missing fields and unsupported arguments fail before reaching the service."""
     experiments, subagents, judge_inbox = _services()
     experiments.dispatch = AsyncMock()
 
@@ -252,10 +253,13 @@ def test_mcp_dispatch_requires_an_experiment_and_supported_worker(arguments: dic
 )
 def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
     arguments: dict[str, object],
 ) -> None:
     """Invalid argument combinations cannot launch a worker, mutate state, or clear blocks."""
     _mock_experiments, subagents, judge_inbox = _services()
+    monkeypatch.chdir(tmp_path)
+    subagents.prepare_experiment_task.side_effect = _FakeSubagents().prepare_experiment_task
     subagents.dispatch = AsyncMock()
     experiments = ExperimentService(
         registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id),
@@ -283,6 +287,35 @@ def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
     subagents.dispatch.assert_not_awaited()
     judge_inbox.clear_blocked_for_thread.assert_not_called()
     judge_inbox.clear_blocked_for_experiment.assert_not_called()
+
+
+def test_mcp_rejects_unknown_steps_through_experiment_service(tmp_path: Path) -> None:
+    """Step names reach service policy validation instead of a closed MCP enum."""
+    _mock_experiments, subagents, judge_inbox = _services()
+    subagents.dispatch = AsyncMock()
+    experiments = ExperimentService(
+        registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id),
+        repo_root=tmp_path,
+        subagents=subagents,
+    )
+    experiment = experiments.create(name="Unknown step", slug="unknown-step")
+
+    async def call_tool() -> None:
+        """Inspect the domain rejection returned through the actual transport."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            result = await client.call_tool(
+                "dispatch_experiment",
+                {"experiment_id": experiment.id, "subagent": "reviewer", "prompt": "Review the result."},
+                raise_on_error=False,
+            )
+        assert result.is_error is True
+        payload = json.loads(result.content[0].text)
+        assert payload["scheduled"] is False
+        assert "Unknown experiment subagent: reviewer" in payload["error"]
+
+    asyncio.run(call_tool())
+    subagents.prepare_experiment_task.assert_not_called()
+    subagents.dispatch.assert_not_awaited()
 
 
 def test_mcp_rejects_non_json_metric_values_before_finalization() -> None:
@@ -680,7 +713,7 @@ def test_judge_mcp_prevents_overlapping_actions_without_serializing_experiments(
 
 @pytest.mark.parametrize("subagent", ["developer", "evaluator"])
 def test_judge_mcp_limits_unified_dispatch_for_each_worker_role(
-    tmp_path: Path, subagent: ExperimentSubagent,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, subagent: ExperimentSubagent,
 ) -> None:
     """Both development and official code evaluation spend one judge action allowance."""
     expected_lifecycle_tools = {
@@ -688,6 +721,8 @@ def test_judge_mcp_limits_unified_dispatch_for_each_worker_role(
     }
     assert expected_lifecycle_tools == JUDGE_LIFECYCLE_TOOL_NAMES
     experiments, subagents, _ = _services()
+    monkeypatch.chdir(tmp_path)
+    subagents.prepare_experiment_task.side_effect = _FakeSubagents().prepare_experiment_task
     job = SubagentJob(subagent=subagent, prompt="Managed worker.")
     experiments.dispatch = AsyncMock(side_effect=[ValueError("Worker handoff is not ready."), job])
     arguments = {"experiment_id": "experiment-1", "subagent": subagent}
@@ -702,7 +737,8 @@ def test_judge_mcp_limits_unified_dispatch_for_each_worker_role(
             tools = await client.list_tools()
             assert {tool.name for tool in tools} == JUDGE_LIFECYCLE_TOOL_NAMES | {"list_experiment_metrics"}
             dispatch = next(tool for tool in tools if tool.name == "dispatch_experiment")
-            assert dispatch.input_schema["properties"]["subagent"]["enum"] == ["developer", "evaluator"]
+            assert dispatch.input_schema["properties"]["subagent"]["type"] == "string"
+            assert "enum" not in dispatch.input_schema["properties"]["subagent"]
             assert "inputs" not in dispatch.input_schema["properties"]
             inactive = await client.call_tool(
                 "dispatch_experiment", {**arguments, "experiment_id": "other-experiment"}, raise_on_error=False,
