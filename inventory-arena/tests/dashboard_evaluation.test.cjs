@@ -228,7 +228,7 @@ test("conversation orders final messages, labels authors, and escapes their cont
   assert.match(html, /conversation-message--user/);
   assert.match(html, /View Developer run details/);
   assert.match(html, /View Judge run details/);
-  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(html, /<script\b/i);
   assert.doesNotMatch(html, /conversation-message__spinner/);
 });
 
@@ -252,13 +252,13 @@ test("evaluation replies use the sanitized Markdown renderer for JSON code block
 test("evaluation failures escape stderr when Markdown dependencies are unavailable", () => {
   const { context } = detailHarness({ experiment });
   const html = context.renderConversationMessage({
-    author: "evaluator", content: 'The evaluation failed:\n\n```text\n<script>alert("stderr")</script>\n```',
+    author: "evaluator", content: 'The evaluation failed:\n\n```text\n<ScRiPt>alert("stderr")</ScRiPt>\n```',
     run_id: "evaluation-1",
   });
 
   assert.match(html, /The evaluation failed:/);
-  assert.match(html, /&lt;script&gt;/);
-  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;/i);
+  assert.doesNotMatch(html, /<script\b/i);
 });
 
 test("judge activity appears in the conversation and a draft survives refresh", async () => {
