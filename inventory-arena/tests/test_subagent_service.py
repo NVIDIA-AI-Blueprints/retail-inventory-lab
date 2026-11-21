@@ -78,6 +78,11 @@ class _FakeBackend:
             raise RuntimeError("developer failed")
         return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
 
+    async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+        """Execute the persisted task without adding backend-owned instructions."""
+        assert job.thread_id is not None
+        return await self.prompt(job.thread_id, job.prompt)
+
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Return the restart policy expected from a resumable local backend."""
         if job.status is SubagentJobStatus.PENDING:
@@ -375,13 +380,8 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
         assert finished_job.response == "done"
         assert service.list_jobs() == [finished_job]
         assert service.list_jobs(alive_only=True) == []
-        expected_prompt = (
-            "You are a developer agent working for Inventory Agent.\n"
-            f"Your persisted Arena job ID is {job.run_id}.\n\n"
-            "implement the plan"
-        )
         assert finished_job.prompt == "implement the plan"
-        assert backend.prompts == [("thread-1", expected_prompt)]
+        assert backend.prompts == [("thread-1", "implement the plan")]
 
     with caplog.at_level(logging.INFO, logger="inventory_arena.services.subagents"):
         asyncio.run(run_dispatch())
@@ -517,12 +517,7 @@ def test_subagent_service_dispatches_follow_up_on_existing_thread(tmp_path: Path
         await _wait_for_job(service, job.run_id)
 
         assert backend.resumed_threads == ["developer-thread-1"]
-        expected_prompt = (
-            "You are a developer agent working for Inventory Agent.\n"
-            f"Your persisted Arena job ID is {job.run_id}.\n\n"
-            "review and fix the tests"
-        )
-        assert backend.prompts == [("developer-thread-1", expected_prompt)]
+        assert backend.prompts == [("developer-thread-1", "review and fix the tests")]
         assert service.get_job(job.run_id).thread_id == "developer-thread-1"
 
     asyncio.run(run_dispatch())

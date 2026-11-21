@@ -152,8 +152,9 @@ class SubagentServiceReconciler:
         thread_id = outcome.thread_id or job.thread_id
         if thread_id is None:
             thread_id = await backend.new()
-            job = self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
-        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id, job.prompt))
+        if job.thread_id != thread_id:
+            self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
+        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id))
 
     def _apply_monitor(
         self,

@@ -28,7 +28,6 @@ from .backends import (
     build_subagent_backends,
 )
 from .backends.evaluation import EvaluationProcessBackend
-from .backends.evaluation.contract import EvaluationRequest
 from .backends.protocol import SubagentTurnState
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
@@ -201,13 +200,6 @@ class SubagentService(ApplicationService):
         """Return current status for a configured subagent."""
         return self._get_backend(subagent_name).status()
 
-    def prepare_evaluation(self, run_dir_path: Path) -> EvaluationRequest:
-        """Build a typed evaluator request without launching external work."""
-        backend = self._get_backend("evaluator")
-        if not isinstance(backend, EvaluationProcessBackend):
-            raise ValueError("Official evaluation requires the managed evaluation process backend.")
-        return backend.prepare_request(run_dir_path)
-
     ## JOB INTERACTIONS
 
     def list_jobs(
@@ -277,14 +269,61 @@ class SubagentService(ApplicationService):
     async def dispatch(
         self,
         subagent_name: str,
-        task: str,
+        prompt: str | None = None,
         *,
+        experiment_id: str | None = None,
+        run_dir: Path | None = None,
+        src_dir: Path | None = None,
+        report_path: Path | None = None,
+        plan_path: Path | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch a task to a subagent and return the persisted job handle."""
+        """Persist experiment metadata and dispatch an optional user prompt.
+
+        Agent backends receive the saved job and build their own instructions.
+        Evaluation saves its exact process request instead of a user prompt.
+        After scheduling, return without yielding so the experiment service can
+        persist its lifecycle state before the backend invokes the job.
+        """
         backend = self._get_backend(subagent_name)
+        metadata = dict(launch_metadata or {})
+        if experiment_id is not None:
+            if not experiment_id.strip() or run_dir is None or src_dir is None:
+                raise ValueError("Experiment dispatch requires an ID, run_dir, and src_dir.")
+            metadata["experiment_id"] = experiment_id
+            metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = subagent_name
+        paths = {
+            "run_dir": run_dir,
+            "src_dir": src_dir,
+            "report_path": report_path,
+            "plan_path": plan_path,
+        }
+        for name, path in paths.items():
+            if path is not None:
+                # Check the project boundary without losing stored symlink
+                # spelling needed by the evaluator's candidate validation.
+                resolve_project_path(self._workspace_root, path)
+                metadata[name] = Path(path).as_posix()
+        if isinstance(backend, EvaluationProcessBackend):
+            if prompt is not None or thread_id is not None:
+                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+            saved_run_dir = metadata.get("run_dir")
+            if not isinstance(saved_run_dir, str):
+                raise ValueError("Evaluator dispatch requires an experiment run directory.")
+            request = backend.prepare_request(Path(saved_run_dir))
+            task = request.model_dump_json()
+            metadata.update(
+                evaluation_request_id=request.request_id,
+                evaluation_result_path=request.result_path.as_posix(),
+                evaluation_log_path=request.log_path.as_posix(),
+            )
+        else:
+            if prompt is None or not prompt.strip():
+                raise ValueError(f"{subagent_name.capitalize()} dispatch requires a nonblank prompt.")
+            task = prompt
+        launch_metadata = metadata
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -317,7 +356,7 @@ class SubagentService(ApplicationService):
         if self._event_bus is not None:
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
-        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, job.prompt))
+        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id))
         _LOGGER.info(
             "Scheduled subagent job %s for %s on thread %s.",
             job.run_id,

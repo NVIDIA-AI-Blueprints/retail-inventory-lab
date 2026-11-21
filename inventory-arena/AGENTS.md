@@ -52,10 +52,13 @@ Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work
 must provide explicit startup, reconciliation, and shutdown behavior.
 
-Keep experiment dispatch straightforward: the experiment service owns prompts,
-lifecycle changes, and evidence persistence. The evaluator backend builds its
-typed request and owns runner configuration, input hashing, and execution.
-Persist each evaluation request before dispatching its process.
+Dispatch subagents with an experiment ID, run directory, source directory, and
+an optional user prompt. Supply report and plan paths when available. Persist
+this context in the job metadata; each backend's `invoke(job)` builds its own
+instructions or executes its saved request. The experiment service owns
+lifecycle changes and evidence persistence. Dispatch must return without an
+await after scheduling so the experiment service can save the accepted job's
+evaluation pointer and status before the backend starts.
 
 ## Local Development
 

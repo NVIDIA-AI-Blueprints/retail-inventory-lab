@@ -69,25 +69,50 @@ class _FakeSubagents:
         """Use the fixture's project boundary when preparing evaluation inputs."""
         self._evaluation_backend.set_workspace_root(workspace_root)
 
-    def prepare_evaluation(self, run_dir_path: Path) -> EvaluationRequest:
-        """Prepare real evaluation requests without launching external work."""
-        return self._evaluation_backend.prepare_request(run_dir_path)
-
     async def dispatch(
         self,
         subagent_name: str,
-        task: str,
+        prompt: str | None = None,
         *,
+        experiment_id: str | None = None,
+        run_dir: Path | None = None,
+        src_dir: Path | None = None,
+        report_path: Path | None = None,
+        plan_path: Path | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
     ) -> SubagentJob:
-        """Create a fake persisted subagent job."""
+        """Persist raw agent prompts or a prepared evaluator request."""
+        metadata = dict(launch_metadata or {})
+        if experiment_id is not None:
+            metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
+            metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = subagent_name
+        for name, path in (
+            ("run_dir", run_dir), ("src_dir", src_dir),
+            ("report_path", report_path), ("plan_path", plan_path),
+        ):
+            if path is not None:
+                metadata[name] = path.as_posix()
+        task = prompt or ""
+        if subagent_name == "evaluator":
+            if prompt is not None or thread_id is not None:
+                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+            assert run_dir is not None
+            request = self._evaluation_backend.prepare_request(run_dir)
+            task = request.model_dump_json()
+            metadata.update(
+                evaluation_request_id=request.request_id,
+                evaluation_result_path=request.result_path.as_posix(),
+                evaluation_log_path=request.log_path.as_posix(),
+            )
+        elif prompt is None or not prompt.strip():
+            raise ValueError("Developer dispatch requires a nonblank prompt.")
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id or f"{subagent_name}-thread",
             prompt=task,
-            launch_metadata=launch_metadata or {},
+            launch_metadata=metadata,
             parent_run_id=parent_run_id,
         )
         self.jobs[job.run_id] = job
@@ -96,7 +121,7 @@ class _FakeSubagents:
                 "subagent_name": subagent_name,
                 "task": task,
                 "thread_id": thread_id,
-                "launch_metadata": launch_metadata,
+                "launch_metadata": metadata,
             }
         )
         return job
@@ -125,14 +150,20 @@ class _FakeSubagents:
             job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
         ]
 
-    async def continue_interrupted_job(self, run_id: str, prompt: str) -> SubagentJob:
+    async def continue_interrupted_job(
+        self,
+        run_id: str,
+        prompt: str,
+        *,
+        launch_metadata: dict[str, object] | None = None,
+    ) -> SubagentJob:
         """Create a continuation run for a fake job."""
         original = self.jobs[run_id]
         return await self.dispatch(
             original.subagent,
             prompt,
             thread_id=original.thread_id,
-            launch_metadata=original.launch_metadata,
+            launch_metadata={**original.launch_metadata, **(launch_metadata or {})},
             parent_run_id=run_id,
         )
 
@@ -818,11 +849,11 @@ def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
 
         assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
         assert [job for job in jobs if job.experiment_role == "developer"] == [development]
-        assert development.prompt.startswith("Implement the completed plan.\n\n")
-        assert f"Write the full experiment report to {experiment.report_md_path}." in development.prompt
-        assert f"{experiment.run_dir_path}/policy-bundle" in development.prompt
-        assert "only handoff to official evaluation" in development.prompt
-        assert "do not use symlinks" in development.prompt
+        assert development.prompt == "Implement the completed plan."
+        assert development.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
+        assert development.launch_metadata["src_dir"] == experiment.src_dir_path.as_posix()
+        assert development.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
+        assert development.launch_metadata["plan_path"] == experiment.plan_md_path.as_posix()
 
     asyncio.run(run_test())
 
@@ -867,6 +898,8 @@ def test_dispatch_rejects_invalid_worker_arguments_before_mutation(
         subagents = _FakeSubagents()
         service = _service(tmp_path, subagents=subagents)
         experiment = service.create(name="Dispatch arguments", slug="dispatch-arguments")
+        if subagent == "evaluator":
+            experiment = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
 
         with pytest.raises(ExperimentActionRejectedError, match=message):
             await service.dispatch(experiment.id, subagent, **arguments)
@@ -1286,21 +1319,18 @@ def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_p
     asyncio.run(run_test())
 
 
-def test_failed_evaluation_startup_preserves_durable_attempt(tmp_path: Path) -> None:
-    """A backend startup failure cannot leave external work without its request."""
+def test_failed_evaluation_dispatch_preserves_experiment_state(tmp_path: Path) -> None:
+    """An unaccepted evaluation cannot replace experiment evidence or status."""
 
     class FailingSubagents(_FakeSubagents):
-        """Check request persistence at the point backend dispatch begins."""
+        """Reject dispatch before a subagent job has been accepted."""
 
         async def dispatch(self, *args: object, **kwargs: object) -> SubagentJob:
-            """Fail only after confirming that the attempt is durable."""
-            current = service.get(experiment.id)
-            assert current.status is ExperimentStatus.EVALUATE
-            assert current.evaluation is not None
+            """Fail before persisting a job or scheduling external work."""
             raise RuntimeError("backend unavailable")
 
     async def run_test() -> None:
-        """Attempt dispatch and retain a recoverable evaluation request."""
+        """Attempt dispatch without changing the current experiment."""
         with pytest.raises(RuntimeError, match="backend unavailable"):
             await service.dispatch(
                 experiment.id, "evaluator",
@@ -1310,12 +1340,10 @@ def test_failed_evaluation_startup_preserves_durable_attempt(tmp_path: Path) -> 
     experiment = service.create(name="Failed startup", slug="failed-startup")
     service.set_status(experiment.id, ExperimentStatus.DEVELOP)
     _evaluation_inputs(tmp_path)
+    before = service.get(experiment.id)
     asyncio.run(run_test())
 
-    current = service.get(experiment.id)
-    assert current.status is ExperimentStatus.EVALUATE
-    assert current.evaluation is not None
-    assert not service.artifact_path(current.evaluation.result_path).exists()
+    assert service.get(experiment.id) == before
 
 
 def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
@@ -1349,9 +1377,43 @@ def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> 
 
         continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
 
-        assert continued.prompt.startswith("Finish the evaluation.\n\n")
-        assert f"Write the full experiment report to {experiment.report_md_path}." in continued.prompt
-        assert f"{experiment.run_dir_path}/policy-bundle" in continued.prompt
+        assert continued.prompt == "Finish the evaluation."
+        assert continued.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
+        assert continued.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
+
+    asyncio.run(run_test())
+
+
+def test_developer_continuation_refreshes_missing_experiment_paths(tmp_path: Path) -> None:
+    """Older jobs receive current artifact paths when their work resumes."""
+
+    async def run_test() -> None:
+        """Continue a persisted job that predates experiment path metadata."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Resume development", slug="resume-development")
+        original = SubagentJob(
+            subagent="developer",
+            thread_id="previous-thread",
+            status=SubagentJobStatus.INTERRUPTED,
+            prompt="Implement the policy.",
+            launch_metadata={
+                EXPERIMENT_ID_METADATA_KEY: experiment.id,
+                EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
+            },
+        )
+        subagents.jobs[original.run_id] = original
+
+        continued = await service.continue_job(experiment.id, original.run_id, "Finish the policy.")
+
+        assert continued.prompt == "Finish the policy."
+        assert continued.parent_run_id == original.run_id
+        assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+        assert continued.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
+        assert continued.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
+        assert continued.launch_metadata["src_dir"] == experiment.src_dir_path.as_posix()
+        assert continued.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
+        assert continued.launch_metadata["plan_path"] == experiment.plan_md_path.as_posix()
 
     asyncio.run(run_test())
 

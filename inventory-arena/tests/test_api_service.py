@@ -37,7 +37,6 @@ from inventory_arena.services.subagents import (
     SubagentPermissionOption,
 )
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 
 
@@ -52,24 +51,51 @@ class _FakeSubagentService:
         self._evaluation_backend = EvaluationProcessBackend()
         self._evaluation_backend.set_workspace_root(Path.cwd())
 
-    def prepare_evaluation(self, run_dir_path: Path) -> EvaluationRequest:
-        """Use real request validation without launching an evaluator process."""
-        return self._evaluation_backend.prepare_request(run_dir_path)
-
     async def dispatch(
         self,
         subagent_name: str,
-        prompt: str,
+        prompt: str | None = None,
         *,
+        experiment_id: str | None = None,
+        run_dir: Path | None = None,
+        src_dir: Path | None = None,
+        report_path: Path | None = None,
+        plan_path: Path | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
+        parent_run_id: str | None = None,
     ) -> SubagentJob:
         """Persist a dispatched job without launching any external work."""
+        metadata = dict(launch_metadata or {})
+        if experiment_id is not None:
+            metadata["experiment_id"] = experiment_id
+            metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = subagent_name
+        for name, path in (
+            ("run_dir", run_dir), ("src_dir", src_dir),
+            ("report_path", report_path), ("plan_path", plan_path),
+        ):
+            if path is not None:
+                metadata[name] = path.as_posix()
+        task = prompt or ""
+        if subagent_name == "evaluator":
+            if prompt is not None or thread_id is not None:
+                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+            assert run_dir is not None
+            request = self._evaluation_backend.prepare_request(run_dir)
+            task = request.model_dump_json()
+            metadata.update(
+                evaluation_request_id=request.request_id,
+                evaluation_result_path=request.result_path.as_posix(),
+                evaluation_log_path=request.log_path.as_posix(),
+            )
+        elif prompt is None or not prompt.strip():
+            raise ValueError("Developer dispatch requires a nonblank prompt.")
         job = SubagentJob(
             subagent=subagent_name,
-            prompt=prompt,
+            prompt=task,
             thread_id=thread_id or f"{subagent_name}-thread",
-            launch_metadata=launch_metadata or {},
+            launch_metadata=metadata,
+            parent_run_id=parent_run_id,
         )
         self.jobs[job.run_id] = job
         return job

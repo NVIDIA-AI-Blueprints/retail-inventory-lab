@@ -19,7 +19,7 @@ from inventory_arena.services.experiments import (
     ExperimentStatus,
 )
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService
+from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService, SubagentTurnResult
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest, evaluation_input_hashes
 
@@ -180,6 +180,127 @@ def test_project_evaluator_runs_without_inventory_lab(
         finally:
             await subagents.stop_all()
 
+    asyncio.run(run_test())
+
+
+def test_evaluator_invocation_observes_persisted_experiment_attempt(tmp_path: Path) -> None:
+    """Scheduled execution starts after the caller persists its accepted attempt."""
+    runner = _write_runner(tmp_path, "observed_evaluator.py", "sum(numbers)")
+    observed_run_ids: list[str] = []
+
+    class ObservedEvaluationBackend(EvaluationProcessBackend):
+        """Inspect durable experiment state at the execution boundary."""
+
+        async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+            """Require the exact request and lifecycle state before launching."""
+            request = EvaluationRequest.model_validate_json(job.prompt)
+            stored = Registry(
+                tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id,
+            ).get(experiment.id)
+            assert stored is not None
+            assert stored.status is ExperimentStatus.EVALUATE
+            assert stored.evaluation == request
+            assert job.launch_metadata["experiment_id"] == experiment.id
+            assert job.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
+            assert job.launch_metadata["evaluation_request_id"] == request.request_id
+            assert job.launch_metadata["evaluation_result_path"] == request.result_path.as_posix()
+            observed_run_ids.append(job.run_id)
+            return await super().invoke(job)
+
+    async def run_test() -> None:
+        """Use the real scheduler and process runner to exercise task ordering."""
+        try:
+            job = await experiments.dispatch(experiment.id, "evaluator")
+            finished = await _wait_for_completion(subagents, job.run_id)
+
+            assert finished.status is SubagentJobStatus.DONE, finished.response
+            assert observed_run_ids == [job.run_id]
+        finally:
+            await subagents.stop_all()
+
+    backend = ObservedEvaluationBackend(config=EvaluationConfig(runner=runner))
+    subagents = SubagentService(
+        backends={"evaluator": backend},
+        registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
+        workspace_root=tmp_path,
+    )
+    experiments = ExperimentService(
+        registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id),
+        repo_root=tmp_path,
+        subagents=subagents,
+        metric_catalog=_metric_catalog(),
+    )
+    experiment = experiments.create(name="Observed evaluation", slug="observed-evaluation")
+    experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.run_dir_path is not None
+    bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
+    bundle.mkdir()
+    (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("failed_save", ["pointer", "status"])
+def test_failed_attempt_persistence_cancels_evaluation_before_invocation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_save: str,
+) -> None:
+    """A scheduled evaluator cannot execute without its experiment receipt pointer."""
+    runner = _write_runner(tmp_path, "cancelled_evaluator.py", "sum(numbers)")
+    invoked_run_ids: list[str] = []
+
+    class ObservedEvaluationBackend(EvaluationProcessBackend):
+        """Record whether execution passes the invocation boundary."""
+
+        async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+            """Expose a launch that would outlive a failed experiment update."""
+            invoked_run_ids.append(job.run_id)
+            return await super().invoke(job)
+
+    def fail_attempt_save(record: Experiment) -> None:
+        """Leave the job store writable while failing the experiment update."""
+        if record.evaluation is not None and (
+            failed_save == "pointer" or record.status is ExperimentStatus.EVALUATE
+        ):
+            raise OSError(f"evaluation {failed_save} write failed")
+        save_experiment(record)
+
+    async def run_test() -> None:
+        """Allow scheduled tasks to run after the failed dispatch is handled."""
+        try:
+            with pytest.raises(OSError, match=f"evaluation {failed_save} write failed"):
+                await experiments.dispatch(experiment.id, "evaluator")
+            await asyncio.sleep(0)
+
+            jobs = subagents.list_jobs()
+            assert len(jobs) == 1
+            assert jobs[0].status is SubagentJobStatus.CANCELLED
+            assert invoked_run_ids == []
+            current = experiments.get(experiment.id)
+            assert current.status is ExperimentStatus.DEVELOP
+            if failed_save == "pointer":
+                assert current.evaluation is None
+            else:
+                assert current.evaluation == EvaluationRequest.model_validate_json(jobs[0].prompt)
+            assert not (bundle / "eval").exists()
+            assert not list(bundle.parent.glob("evaluation-*.log"))
+        finally:
+            await subagents.stop_all()
+
+    backend = ObservedEvaluationBackend(config=EvaluationConfig(runner=runner))
+    subagents = SubagentService(
+        backends={"evaluator": backend},
+        registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
+        workspace_root=tmp_path,
+    )
+    registry = Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id)
+    experiments = ExperimentService(registry=registry, repo_root=tmp_path, subagents=subagents)
+    experiment = experiments.create(name="Cancelled evaluation", slug="cancelled-evaluation")
+    experiments.set_status(experiment.id, ExperimentStatus.DEVELOP)
+    assert experiment.run_dir_path is not None
+    bundle = experiments.artifact_path(experiment.run_dir_path / "policy-bundle")
+    bundle.mkdir()
+    (bundle / "candidate.txt").write_text("1 2 3\n", encoding="utf-8")
+    save_experiment = registry.save
+    monkeypatch.setattr(registry, "save", fail_attempt_save)
     asyncio.run(run_test())
 
 

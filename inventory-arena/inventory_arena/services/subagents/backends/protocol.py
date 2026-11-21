@@ -125,8 +125,8 @@ class SubagentBackend(Protocol):
         """Resume a thread and return the active thread ID."""
         ...
 
-    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
-        """Send a prompt and return when a response is received."""
+    async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+        """Execute persisted work with the backend's required job context."""
         ...
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:

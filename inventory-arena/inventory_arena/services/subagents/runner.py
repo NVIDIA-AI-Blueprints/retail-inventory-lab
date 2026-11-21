@@ -19,10 +19,6 @@ from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStat
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
-_DEVELOPER_PROMPT_TEMPLATE = """You are a developer agent working for Inventory Agent.
-Your persisted Arena job ID is {job_id}.
-
-{task}"""
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -78,18 +74,14 @@ class SubagentJobRunner:
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._workspace_root: Path = workspace_root.expanduser().resolve()
 
-    async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
+    async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            # Only agent-backed development receives natural-language context.
             job = self._get_job(run_id)
-            if job.subagent == "developer":
-                prompt = _DEVELOPER_PROMPT_TEMPLATE.format(job_id=job.run_id, task=prompt)
-
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             _ = self._update_lifecycle(run_id, SubmissionStarted())
-            prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
+            prompt_task = asyncio.create_task(backend.invoke(job))
             try:
                 # Let the backend establish its active state before polling,
                 # so a prior turn cannot win the first observation.

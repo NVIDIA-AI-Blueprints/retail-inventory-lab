@@ -167,6 +167,12 @@ class EvaluationProcessBackend:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
 
+    async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+        """Execute the exact request saved before this evaluation was scheduled."""
+        if job.thread_id is None:
+            raise ValueError(f"Subagent job {job.run_id} has no thread ID.")
+        return await self.prompt(job.thread_id, job.prompt)
+
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationRequest.model_validate_json(message)

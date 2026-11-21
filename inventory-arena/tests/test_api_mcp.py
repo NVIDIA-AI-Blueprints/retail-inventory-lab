@@ -17,6 +17,7 @@ from fastmcp import Client
 from langchain_core.messages import AIMessage
 
 from inventory_arena.cli import project_setup
+from inventory_arena.config import ACPSubagentConfig
 from inventory_arena.services.api.mcp import JUDGE_LIFECYCLE_TOOL_NAMES, build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments.models import Experiment, ExperimentSubagent
@@ -24,7 +25,12 @@ from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentJob, SubagentNotConnectedError
+from inventory_arena.services.subagents import (
+    ACPSubagentBackend,
+    SubagentJob,
+    SubagentNotConnectedError,
+    SubagentService,
+)
 
 _EXPECTED_TOOLS = {
     "list_experiments",
@@ -256,7 +262,18 @@ def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
 ) -> None:
     """Invalid argument combinations cannot launch a worker, mutate state, or clear blocks."""
     _mock_experiments, subagents, judge_inbox = _services()
-    subagents.dispatch = AsyncMock()
+    real_subagents = SubagentService(
+        backends={
+            "developer": ACPSubagentBackend(
+                name="developer",
+                config=ACPSubagentConfig(type="acp", command="agent"),
+                description="Develop a policy",
+            ),
+        },
+        registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda record: record.run_id),
+        workspace_root=tmp_path,
+    )
+    subagents.dispatch = AsyncMock(side_effect=real_subagents.dispatch)
     experiments = ExperimentService(
         registry=Registry(tmp_path / "experiments", record_type=Experiment, key=lambda record: record.id),
         repo_root=tmp_path,
@@ -277,10 +294,18 @@ def test_mcp_rejects_incompatible_worker_arguments_before_dispatch(
         payload = json.loads(result.content[0].text)
         assert payload["scheduled"] is False
         assert payload["stage"] == ("development" if arguments["subagent"] == "developer" else "evaluation")
+        if arguments["subagent"] == "developer":
+            assert "requires a nonblank prompt" in payload["error"]
+        else:
+            assert "does not accept a prompt or thread_id" in payload["error"]
 
     asyncio.run(call_tool())
     assert experiments.get(experiment.id).model_dump() == original
-    subagents.dispatch.assert_not_awaited()
+    if arguments["subagent"] == "developer":
+        subagents.dispatch.assert_awaited_once()
+    else:
+        subagents.dispatch.assert_not_awaited()
+    assert real_subagents.list_jobs() == []
     judge_inbox.clear_blocked_for_thread.assert_not_called()
     judge_inbox.clear_blocked_for_experiment.assert_not_called()
 
