@@ -101,6 +101,57 @@ the same owning services; the judge endpoint permits one successful lifecycle
 action per active review. Durable blocks wait for explicit manager recovery
 through Arena.
 
+### Subagent Execution
+
+The service selects a backend from its dictionary and passes it into the
+scheduled runner coroutine. The three runner boxes below are concurrent calls
+on one `SubagentJobRunner` instance. Each ACP backend instance has its own
+client and server subprocess.
+
+```mermaid
+flowchart TB
+    Service["service.SubagentService"]
+    Registry[("registry.Registry")]
+    Backends["backend dict"]
+    Tasks["task_manager.RunTaskManager"]
+
+    Runner1["runner.SubagentJobRunner<br/>task 1"]
+    Runner2["runner.SubagentJobRunner<br/>task 2"]
+    Runner3["runner.SubagentJobRunner<br/>task 3"]
+
+    ACP1["acp.backend.ACPSubagentBackend<br/>#1"]
+    ACP2["acp.backend.ACPSubagentBackend<br/>#2"]
+    Eval["evaluation.backend.EvaluationProcessBackend"]
+
+    Client1["acp.client._ACPBackendClient<br/>#1"]
+    Client2["acp.client._ACPBackendClient<br/>#2"]
+    Server1["ACP server subprocess #1"]
+    Server2["ACP server subprocess #2"]
+    EvalProcess["External subprocess<br/>evaluation/run.sh"]
+
+    Service -->|reads and saves jobs| Registry
+    Service -->|owns and selects from| Backends
+    Service -->|schedules work with selected backend| Tasks
+
+    Tasks -->|runs coroutine| Runner1
+    Tasks -->|runs coroutine| Runner2
+    Tasks -->|runs coroutine| Runner3
+
+    Backends -->|contains| ACP1
+    Backends -->|contains| ACP2
+    Backends -->|contains| Eval
+
+    Runner1 -->|invokes and monitors| ACP1
+    Runner2 -->|invokes and monitors| ACP2
+    Runner3 -->|invokes and monitors| Eval
+
+    ACP1 -->|owns| Client1
+    ACP2 -->|owns| Client2
+    Client1 <-->|via ACP connection| Server1
+    Client2 <-->|via ACP connection| Server2
+    Eval -->|launches and monitors| EvalProcess
+```
+
 ### Manager and Worker Boundary
 
 Project initialization installs an Arena MCP configuration plus repository
@@ -112,15 +163,17 @@ advance subsequent work. The manager contract lives in
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
 Code. Evaluation jobs use a built-in process backend to launch the configured
 runner with explicit arguments from a persisted, typed request. The default is
-`bash evaluation/run.sh` with the experiment's absolute run directory. Arena
-hashes the root `evaluation/` directory and fixed `policy-bundle/` handoff,
-excluding prior results and caches, then validates a generic receipt. Inventory
-Lab is the default adapter; project scripts own tool-specific settings and
-commands. See the [runner contract](../arena/reference.md#evaluation-runner).
+`bash evaluation/run.sh` with the experiment's absolute run and source
+directories. Project scripts own input validation, hashing, settings, and result
+files. Stdout becomes the final job response; stderr is retained in the log.
+Inventory Lab is the default adapter, using the `policy-bundle/` convention. See
+the [runner contract](../arena/reference.md#evaluation-runner).
 
 The implementation lives in `services/subagents/backends/evaluation/`:
-`backend.py` manages execution, while `contract.py` defines request/result
-models, input hashing, and result validation.
+`backend.py` manages execution, while `contract.py` defines the saved invocation
+request. Agent prompt builders live in `services/subagents/prompts.py`. Experiment
+models validate only the response's `status`, `request_id`, and finite numeric
+`metrics`; other JSON fields remain project-owned.
 
 Evaluation uses no model or ACP session. The subagent service owns execution,
 logs, cancellation, and recovery for both kinds of jobs. The runner starts
@@ -169,9 +222,10 @@ development evaluation, including smoke checks and, where applicable, a matched
 baseline comparison at an appropriate budget, on seeds separate from the
 official protocol. It labels bounded checks, publishes a portable final
 candidate at `<experiment.run_dir_path>/policy-bundle`, and writes a report.
-Arena requires real directories and regular files throughout the handoff's
-project-relative path and contents. Project adapters define candidate contents;
-the [Inventory Lab contract](../lab/evaluation.md#bundle-contract) uses `policy.py`.
+The default project runner requires real directories and regular files throughout
+the handoff's project-relative path and contents. Project adapters define
+candidate contents; the [Inventory Lab contract](../lab/evaluation.md#bundle-contract)
+uses `policy.py`.
 
 After development completes, the judge dispatches `subagent="evaluator"`,
 moving to `EVALUATE`. Arena persists the request and collects a generic receipt

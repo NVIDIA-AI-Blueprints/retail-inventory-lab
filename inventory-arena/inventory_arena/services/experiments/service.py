@@ -18,10 +18,7 @@ from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..messages import ConversationMessage
 from ..registry import Registry
-from ..subagents.backends.evaluation.contract import (
-    EvaluationRequest,
-    EvaluationResult,
-)
+from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
 from ..subagents.models import SubagentJob, SubagentJobStatus
@@ -38,7 +35,14 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, ExperimentSubagent, MetricValue
+from .models import (
+    EvaluationResult,
+    Experiment,
+    ExperimentStatus,
+    ExperimentStatusDetail,
+    ExperimentSubagent,
+    MetricValue,
+)
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService

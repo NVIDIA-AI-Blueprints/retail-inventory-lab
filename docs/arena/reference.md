@@ -460,10 +460,10 @@ requires a JSON response containing:
 | `request_id` | The supplied attempt ID. |
 | `metrics` | Configured metric keys mapped to finite JSON numbers. |
 
-The response may also contain `schema_version: 1`, a project-relative
-`result_path`, `input_hashes`, output-relative `artifacts`, and tool-specific
-`metadata`. The experiment service checks the attempt and metrics against the
-completed job's saved response. The runner owns validation of hashes and files.
+Additional JSON fields are project-owned and remain in the saved job response.
+Arena reads only `status`, `request_id`, and `metrics`. The default adapter also
+includes `schema_version`, `result_path`, `input_hashes`, `artifacts`, and
+`metadata`; their formats and validation belong to the runner.
 
 The default `evaluation/evaluation_contract.py` helper locates `policy-bundle/`,
 rejects symlinks, hashes policy and evaluation files, verifies they remain

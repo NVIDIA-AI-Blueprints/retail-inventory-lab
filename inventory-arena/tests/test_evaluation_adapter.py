@@ -14,18 +14,21 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 import yaml
 
 from inventory_arena.cli.project_setup import create_project_files
 from inventory_arena.project_template.evaluation.evaluation_contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationResult
+from inventory_arena.services.experiments.models import EvaluationResult
 
 
-def _read_result(request: EvaluationRequest) -> EvaluationResult:
-    """Read the receipt written by the project script, without backend validation."""
-    return EvaluationResult.model_validate_json((request.output_directory / "evaluation.json").read_text())
+def _read_result(request: EvaluationRequest) -> dict[str, Any]:
+    """Check required experiment fields and retain project-owned evidence for assertions."""
+    result: dict[str, Any] = json.loads((request.output_directory / "evaluation.json").read_text())
+    EvaluationResult.model_validate(result)
+    return result
 
 
 _EXAMPLES_ROOT = Path(__file__).resolve().parents[2] / "examples"
@@ -202,17 +205,17 @@ def test_inventory_lab_adapter_publishes_generic_result(
     assert json.loads(capsys.readouterr().out) == json.loads(
         (request.output_directory / "evaluation.json").read_text(),
     )
-    assert result.metrics == {"mean_total_cost": 12.5}
-    assert result.input_hashes == request.input_hashes
-    assert result.artifacts == {
-        "native_receipt": Path("native/evaluation.json"),
-        "native_outputs": Path("native"),
-        "settings": Path("settings.json"),
+    assert result["metrics"] == {"mean_total_cost": 12.5}
+    assert result["input_hashes"] == request.input_hashes
+    assert result["artifacts"] == {
+        "native_receipt": "native/evaluation.json",
+        "native_outputs": "native",
+        "settings": "settings.json",
     }
-    assert result.metadata["evaluator"] == "inventory-lab"
+    assert result["metadata"]["evaluator"] == "inventory-lab"
     output = request.output_directory
     settings = json.loads((output / "settings.json").read_text())
-    assert settings == result.metadata["settings"]
+    assert settings == result["metadata"]["settings"]
     assert settings == {
         "scenario": "example",
         "horizon": 3,
@@ -269,7 +272,7 @@ def test_adapter_snapshots_inputs_when_execution_starts(
     _run_adapter(adapter, tmp_path, request)
 
     assert len(commands) == 1
-    assert _read_result(request).input_hashes == contract.input_hashes(
+    assert _read_result(request)["input_hashes"] == contract.input_hashes(
         tmp_path, tmp_path / "evaluation", request.policy_bundle,
     )
 
@@ -415,7 +418,7 @@ def test_adapter_records_hashes_for_cache_like_evaluator_inputs(
     _run_adapter(adapter, tmp_path, request)
 
     result = _read_result(request)
-    assert result.input_hashes == hashes
+    assert result["input_hashes"] == hashes
     assert not (request.output_directory / "evaluator").exists()
 
 

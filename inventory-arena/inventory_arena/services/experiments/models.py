@@ -5,20 +5,50 @@
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import ClassVar, Literal, Self, TypeAlias
+from typing import Annotated, ClassVar, Literal, Self, TypeAlias, cast
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from ..messages import ConversationMessage
 from ..subagents.backends.evaluation.contract import EvaluationRequest
-from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
+
+
+def _json_number(value: object) -> float:
+    """Reject coercible values and nonfinite numbers in reported metrics."""
+    if type(value) not in (int, float):
+        raise ValueError("Metric values must be finite JSON numbers")
+    try:
+        number = float(cast(int | float, value))
+    except OverflowError:
+        raise ValueError("Metric values must be finite JSON numbers") from None
+    if not math.isfinite(number):
+        raise ValueError("Metric values must be finite JSON numbers")
+    return number
+
+
+MetricValue = Annotated[float, BeforeValidator(_json_number)]
+
+
+class EvaluationResult(BaseModel):
+    """Validate the evaluation fields needed to finalize an experiment.
+
+    Runner-specific provenance remains in the job's saved JSON response and is
+    ignored here. The runner owns its format and validation.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    status: Literal["complete"]
+    request_id: str = Field(min_length=1)
+    metrics: dict[str, MetricValue]
 
 
 class ExperimentStatus(StrEnum):

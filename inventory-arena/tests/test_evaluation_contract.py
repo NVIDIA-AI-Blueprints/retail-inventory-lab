@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest, EvaluationResult
+from inventory_arena.services.experiments.models import EvaluationResult
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 
 
 @pytest.mark.parametrize("runner", [[], [""], ["   "], ["bash", ""], ["bash", "bad\x00argument"]])
@@ -32,4 +33,15 @@ def test_result_does_not_require_policy_bundle_or_hashes() -> None:
     result = EvaluationResult(status="complete", request_id="attempt", metrics={"accuracy": 0.95})
 
     assert result.metrics == {"accuracy": 0.95}
-    assert result.input_hashes == {}
+    assert set(result.model_dump()) == {"status", "request_id", "metrics"}
+
+
+def test_experiment_result_leaves_other_fields_to_runner() -> None:
+    """Project-specific output fields have no Arena-imposed provenance schema."""
+    result = EvaluationResult.model_validate_json(
+        '{"status": "complete", "request_id": "attempt", "metrics": {"score": 2}, '
+        '"schema_version": "custom-v2", "artifacts": ["report.txt"], '
+        '"input_hashes": {"algorithm": "custom", "files": []}}'
+    )
+
+    assert result.model_dump() == {"status": "complete", "request_id": "attempt", "metrics": {"score": 2}}
