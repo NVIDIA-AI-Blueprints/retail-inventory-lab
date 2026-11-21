@@ -111,6 +111,9 @@ def evaluate_policy_bundle(
     output = Path(output_directory).absolute()
     if output.exists():
         raise FileExistsError(f"evaluation output already exists: {output}")
+
+    # Resolve paths before protecting source trees from generated output.
+    # The reserved eval/ subtree is excluded from the policy bundle hash.
     scenario_root = resolve_scenario_bundle(ScenarioReference(id=scenario), catalog_root=catalog_root)
     bundle_root = Path(bundle_directory).resolve()
     resolved_output = output.resolve()
@@ -121,6 +124,8 @@ def evaluate_policy_bundle(
         resolved_output.is_relative_to(root) for root in protected_roots
     ):
         raise ValueError("evaluation output must be outside bundle, scenario, and package sources, except bundle/eval")
+
+    # Claim a fresh attempt directory so earlier results remain untouched.
     output.mkdir(parents=True, exist_ok=False)
     receipt_path = output / "evaluation.json"
     receipt: dict[str, Any] = {
@@ -144,6 +149,9 @@ def evaluate_policy_bundle(
             "num_envs": num_envs,
             "policy_seed": policy_seed,
         }
+
+        # Record input identities before running policy code. Hash the same
+        # protocol bytes that are parsed into the execution settings.
         bundle = verify_policy_bundle(bundle_directory, project_root=project_root)
         protocol_file = Path(protocol_path).absolute()
         protocol_bytes = protocol_file.read_bytes()
@@ -169,6 +177,8 @@ def evaluate_policy_bundle(
         group_index = 0
         policy_group_seeds: list[int] = []
 
+        # Isolate each rollout group's policy state and random stream. The
+        # runner keeps that policy alive across warm-up and measurement.
         def policy_factory() -> BundlePolicyAdapter:
             """Derive a private stream seed for the next ordered native group."""
             nonlocal group_index
@@ -188,6 +198,9 @@ def evaluate_policy_bundle(
             retain_rollout_results=False,
             include_node_sku_records=False,
         )
+
+        # Reject results if the current inputs no longer match their recorded
+        # identities; otherwise the receipt could describe a different policy.
         if verify_policy_bundle(bundle.directory, project_root=bundle.project_root).bundle_hash != bundle.bundle_hash:
             raise ValueError("policy bundle changed during evaluation")
         if hashlib.sha256(protocol_file.read_bytes()).hexdigest() != protocol_sha256:
@@ -196,6 +209,8 @@ def evaluate_policy_bundle(
             raise ValueError("scenario source changed during evaluation")
         if _source_digest() != source_digest:
             raise ValueError("Inventory Lab sources changed during evaluation")
+
+        # Check that metrics are finite before saving native result artifacts.
         metrics = _metrics_for_receipt(result)
         manifest = build_scenario_manifest(
             scenario_components=components,
@@ -224,6 +239,8 @@ def evaluate_policy_bundle(
             "execution_identity": "execution_identity.json",
             "manifest": "manifest.json",
         }
+
+        # Keep artifact paths relative so the complete output can be moved.
         receipt.update(
             status="complete",
             metrics=metrics,
@@ -237,6 +254,8 @@ def evaluate_policy_bundle(
         _write_receipt(receipt_path, receipt)
         return receipt
     except BaseException as error:
+        # Record failures and Python interrupts in this attempt's receipt, then
+        # propagate the original exception to the caller.
         receipt.update(
             status="failed",
             error={"type": type(error).__name__, "message": str(error)},
