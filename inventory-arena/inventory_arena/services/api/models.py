@@ -5,8 +5,7 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..experiments import Experiment
-from ..experiments.models import ExperimentSubagent
+from ..experiments import Experiment, ExperimentSubagent
 from ..inbox import JudgeInboxItem
 from ..messages import ConversationMessage
 from ..subagents import SubagentActivity, SubagentJob
