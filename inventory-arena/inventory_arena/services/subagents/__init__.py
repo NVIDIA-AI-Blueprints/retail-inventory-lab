@@ -8,15 +8,18 @@ from .backends import (
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentBackend,
-    SubagentNotConnectedError,
-    SubagentOperationNotSupported,
-    SubagentPermissionError,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentStatus,
     SubagentTurnResult,
     build_subagent_backend,
     build_subagent_backends,
+)
+from .errors import (
+    SubagentNotConnectedError,
+    SubagentOperationNotSupported,
+    SubagentPermissionError,
+    SubagentThreadBusyError,
 )
 from .models import (
     SubagentActivity,
@@ -27,7 +30,7 @@ from .models import (
 )
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
-from .service import SubagentService, SubagentThreadBusyError
+from .service import SubagentService
 
 __all__ = [
     "ACPSubagentBackend",

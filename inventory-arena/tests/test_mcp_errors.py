@@ -17,18 +17,26 @@ from langchain_core.runnables import RunnableLambda
 
 from inventory_arena.agent import judge
 from inventory_arena.services.api.mcp import build_judge_mcp_server, build_mcp_server
-from inventory_arena.services.errors import OperationError
 from inventory_arena.services.eventbus import EventBus
+from inventory_arena.services.experiments.errors import ExperimentNotFoundError
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.experiments.service import ExperimentNotFoundError
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
+from inventory_arena.services.subagents import SubagentThreadBusyError
 
 _CASES = [
     ("list_experiments", {}, "experiments", "list_all", False),
     ("list_experiment_metrics", {}, "experiments", "list_metric_definitions", False),
     ("get_experiment", {"experiment_id": "missing"}, "experiments", "get", False),
     ("get_experiment_activity", {"experiment_id": "missing"}, "experiments", "get", False),
+    ("get_experiment_messages", {"experiment_id": "missing"}, "experiments", "get_messages", False),
+    (
+        "add_experiment_message",
+        {"experiment_id": "missing", "content": "Use the smaller model."},
+        "experiments",
+        "add_message",
+        False,
+    ),
     ("create_experiment", {"name": "test", "slug": "test"}, "experiments", "create", False),
     ("update_experiment", {"experiment_id": "missing"}, "experiments", "update", False),
     ("pause_experiment", {"experiment_id": "missing"}, "experiments", "pause", True),
@@ -38,15 +46,22 @@ _CASES = [
     ("finish_experiment", {"experiment_id": "missing", "metrics": {}}, "experiments", "finalize", False),
     ("block_experiment", {"experiment_id": "missing", "message": "help"}, "inbox", "block_experiment", False),
     (
-        "dispatch_experiment_development",
-        {"experiment_id": "missing", "prompt": "work"},
+        "dispatch_experiment",
+        {"experiment_id": "missing", "subagent": "developer", "message": "work"},
+        "experiments",
+        "dispatch",
+        True,
+    ),
+    (
+        "dispatch_experiment",
+        {"experiment_id": "missing", "subagent": "evaluator"},
         "experiments",
         "dispatch",
         True,
     ),
     (
         "continue_experiment_job",
-        {"experiment_id": "missing", "run_id": "missing", "prompt": "work"},
+        {"experiment_id": "missing", "run_id": "missing", "message": "work"},
         "experiments",
         "continue_job",
         True,
@@ -186,17 +201,36 @@ def test_query_error_field_is_data_not_a_tool_failure() -> None:
     asyncio.run(run())
 
 
-def test_operation_rejection_preserves_cause_and_recovery_details() -> None:
-    """Operations raise transport-neutral failures with the original cause."""
+def test_operations_propagate_original_service_rejections() -> None:
+    """Shared operations leave the original exception for each transport to handle."""
     experiments, subagents = MagicMock(), MagicMock()
     cause = ValueError("Missing required metrics.")
     experiments.finalize.side_effect = cause
     operations = ExperimentOperations(experiments, subagents)
 
-    with pytest.raises(OperationError) as raised:
+    with pytest.raises(ValueError) as raised:
         asyncio.run(operations.finish_experiment("experiment-1", {}))
 
-    assert raised.value.__cause__ is cause
-    assert raised.value.details["experiment_id"] == "experiment-1"
-    assert raised.value.details["error"] == str(cause)
-    assert raised.value.details["suggested_action"]
+    assert raised.value is cause
+
+
+def test_mcp_preserves_busy_thread_message() -> None:
+    """Busy-thread errors identify the active work and explain how to stop it."""
+    experiments, subagents, inbox = MagicMock(), MagicMock(), MagicMock()
+    error = SubagentThreadBusyError("developer", "thread-1", ("active-run",))
+    experiments.dispatch = AsyncMock(side_effect=error)
+
+    async def run() -> None:
+        async with Client(build_mcp_server(experiments, subagents, inbox)) as client:
+            result = await client.call_tool(
+                "dispatch_experiment",
+                {"experiment_id": "experiment-1", "subagent": "developer"},
+                raise_on_error=False,
+            )
+        assert result.is_error
+        assert result.content[0].text == str(error)
+        assert "thread-1" in result.content[0].text
+        assert "active-run" in result.content[0].text
+        assert "stop_subagent" in result.content[0].text
+
+    asyncio.run(run())

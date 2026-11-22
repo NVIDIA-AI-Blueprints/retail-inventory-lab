@@ -4324,12 +4324,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.109.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.109.0 sha256=15535bdf093d2133b81828cdabb4ca285f832f1a4a8f9c92acb3c102f380a4e6 -->
-## @agentclientprotocol/claude-agent-acp latest -> 0.109.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.109.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.109.1 sha256=bad60614914ab47ca398d273ad2643c9bbc18ef929ca82981e6f2a4101a6ce72 -->
+## @agentclientprotocol/claude-agent-acp latest -> 0.109.1 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.109.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.109.1
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.109.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.109.1
 
 ### Attribution Statements
 
@@ -4345,7 +4345,7 @@ Copyright 2025 Zed Industries, Inc. and contributors
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.109.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.109.1.tgz#package/LICENSE
 
 ````text
 
@@ -4543,12 +4543,12 @@ Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claud
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.8.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.8.0 sha256=da457687e7577386be228f743ff627d3d8a41badc75ac4f39ca2206b1c7dd40c -->
-## @agentclientprotocol/codex-acp latest -> 2.8.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.9.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.9.0 sha256=b2b6898d90a8db9c14231f8b13d459113e47645801ee731ac70a5016bddbd2c6 -->
+## @agentclientprotocol/codex-acp latest -> 2.9.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.8.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.9.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.8.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.9.0
 
 ### Attribution Statements
 
@@ -4564,7 +4564,7 @@ Copyright 2025 JetBrains s.r.o.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.8.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.9.0.tgz#package/LICENSE
 
 ````text
    Copyright 2025 JetBrains s.r.o.
@@ -8056,12 +8056,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cbracex%7C3.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fbracex%2F3.1%2F sha256=c57fc69e61bfeb0bc4a77dc05f26b7c26c512c132f37a4b5adacc9569f5286eb -->
-## bracex 3.1 (MIT)
+<!-- notice:start Python%7Cbracex%7C3.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fbracex%2F3.2.4%2F sha256=af32b97e40c2b0098f57d432bfaeed3b1707a614fad99823a687323cc54bdb8e -->
+## bracex 3.2.4 (MIT)
 
-Package: https://pypi.org/project/bracex/3.1/
+Package: https://pypi.org/project/bracex/3.2.4/
 
-License reference: https://pypi.org/pypi/bracex/3.1/json
+License reference: https://pypi.org/pypi/bracex/3.2.4/json
 
 ### Attribution Statements
 
@@ -8075,9 +8075,9 @@ Copyright (c) 2018 - 2026 Isaac Muse
 
 ### License Text
 
-#### bracex-3.1.dist-info/licenses/LICENSE.md
+#### bracex-3.2.4.dist-info/licenses/LICENSE.md
 
-Source: https://pypi.org/project/bracex/3.1/ (bracex-3.1.dist-info/licenses/LICENSE.md)
+Source: https://files.pythonhosted.org/packages/a1/5b/7b404360cc0946686cae68ee564d859a7c57379d190c88edec18fcdc9396/bracex-3.2.4-py3-none-any.whl#bracex-3.2.4.dist-info/licenses/LICENSE.md
 
 ````text
 MIT License
@@ -51177,12 +51177,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cwcmatch%7C11.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fwcmatch%2F11.1%2F sha256=125ed522f84396396c59d86a859a9445a0c19240cddd3204ffdfef847a66aa3b -->
-## wcmatch 11.1 (MIT)
+<!-- notice:start Python%7Cwcmatch%7C11.2%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fwcmatch%2F11.2%2F sha256=876d0bdb6d27f0a60648ad21f9941dc312bb58e4a84be7eeef466dc84d90fdb4 -->
+## wcmatch 11.2 (MIT)
 
-Package: https://pypi.org/project/wcmatch/11.1/
+Package: https://pypi.org/project/wcmatch/11.2/
 
-License reference: https://pypi.org/pypi/wcmatch/11.1/json
+License reference: https://pypi.org/pypi/wcmatch/11.2/json
 
 ### Attribution Statements
 
@@ -51196,9 +51196,9 @@ Copyright (c) 2018 - 2026 Isaac Muse
 
 ### License Text
 
-#### wcmatch-11.1.dist-info/licenses/LICENSE.md
+#### wcmatch-11.2.dist-info/licenses/LICENSE.md
 
-Source: https://pypi.org/project/wcmatch/11.1/ (wcmatch-11.1.dist-info/licenses/LICENSE.md)
+Source: https://files.pythonhosted.org/packages/34/96/b6cebd4bd75320743a291fed494c79f07c01b58fa9b187d12aeb5110f002/wcmatch-11.2-py3-none-any.whl#wcmatch-11.2.dist-info/licenses/LICENSE.md
 
 ````text
 MIT License

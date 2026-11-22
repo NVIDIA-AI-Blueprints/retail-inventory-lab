@@ -113,7 +113,7 @@
 - [attrs](https://pypi.org/project/attrs/26.1.0/) ([MIT](https://pypi.org/pypi/attrs/26.1.0/json))
 - [authlib](https://pypi.org/project/authlib/1.9.1/) ([BSD-3-Clause](https://pypi.org/pypi/authlib/1.9.1/json))
 - [beartype](https://pypi.org/project/beartype/0.23.1/) ([MIT](https://pypi.org/pypi/beartype/0.23.1/json))
-- [bracex](https://pypi.org/project/bracex/3.1/) ([MIT](https://pypi.org/pypi/bracex/3.1/json))
+- [bracex](https://pypi.org/project/bracex/3.2.4/) ([MIT](https://pypi.org/pypi/bracex/3.2.4/json))
 - [cachetools](https://pypi.org/project/cachetools/7.2.2/) ([MIT](https://pypi.org/pypi/cachetools/7.2.2/json))
 - [cachetools](https://pypi.org/project/cachetools/7.2.4/) ([MIT](https://pypi.org/pypi/cachetools/7.2.4/json))
 - [caio](https://pypi.org/project/caio/0.12.9/) ([Apache-2.0](https://pypi.org/pypi/caio/0.12.9/json))
@@ -269,7 +269,7 @@
 - [uuid-utils](https://pypi.org/project/uuid-utils/0.18.0/) ([BSD-3-Clause](https://pypi.org/pypi/uuid-utils/0.18.0/json))
 - [uvicorn](https://pypi.org/project/uvicorn/0.54.0/) ([BSD-3-Clause](https://pypi.org/pypi/uvicorn/0.54.0/json))
 - [watchfiles](https://pypi.org/project/watchfiles/1.3.0/) ([MIT](https://pypi.org/pypi/watchfiles/1.3.0/json))
-- [wcmatch](https://pypi.org/project/wcmatch/11.1/) ([MIT](https://pypi.org/pypi/wcmatch/11.1/json))
+- [wcmatch](https://pypi.org/project/wcmatch/11.2/) ([MIT](https://pypi.org/pypi/wcmatch/11.2/json))
 - [websockets](https://pypi.org/project/websockets/16.1.1/) ([BSD-3-Clause](https://pypi.org/pypi/websockets/16.1.1/json))
 - [xxhash](https://pypi.org/project/xxhash/4.0.1/) ([BSD-2-Clause](https://pypi.org/pypi/xxhash/4.0.1/json))
 - [xxhash](https://pypi.org/project/xxhash/4.0.2/) ([BSD-2-Clause](https://pypi.org/pypi/xxhash/4.0.2/json))
@@ -279,8 +279,8 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.109.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.109.0))
-- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.8.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.8.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.109.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.109.1))
+- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.9.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.9.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
 - [cytoscape](https://www.npmjs.com/package/cytoscape/v/3.34.0) ([MIT](https://registry.npmjs.org/cytoscape/3.34.0))

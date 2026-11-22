@@ -103,8 +103,12 @@ Exact replay also requires a fixed execution topology and runtime; see
 
 An external manager agent turns your inventory strategy into an experiment plan
 and dispatches a developer through Arena’s Model Context Protocol (MCP) tools.
-Developer agents implement policy code, run simulator evaluations, and train
-models when needed. Arena manages experiment state, worker execution,
+Developer agents implement policy code, validate it, and train models when
+needed. Official evaluation runs the project's `evaluation/run.sh` against the
+final candidate in `runs/<slug>/policy-bundle/`, with settings shared across the
+project. See [evaluation runners](docs/arena/evaluation-runners.md) to customize
+the tool or run locally, through SSH, or on Slurm.
+Arena manages experiment state, worker execution,
 permissions, and artifacts. An automated judge reviews completed jobs and
 requests follow-up work, records success or failure, or pauses for human
 intervention.
@@ -125,12 +129,15 @@ algorithmic discovery in inventory optimization. Track parallel experiments,
 monitor subagent activity, compare outcomes, and identify work that needs human
 intervention.
 
-The **Board** organizes experiments across **Draft**, **Develop**, **Success**,
-and **Fail** states. Each card shows activity and evaluation metrics, including
-mean total cost, fill rate, service level, cost variability, and conditional
+The **Board** organizes experiments across **Draft**, **Develop**, **Evaluation**,
+**Success**, and **Fail** states. Each card shows activity and evaluation metrics,
+including mean total cost, fill rate, service level, cost variability, and conditional
 value at risk (CVaR). Use the **Leaderboard** to compare results and the
 **Lineage** and **Metrics** views to explore experiment history and performance.
 Open an experiment to inspect its plan, linked jobs, and reports.
+
+Move cards between columns to dispatch or restart work, run evaluation, or
+cancel an experiment. **Success** follows successful evaluation and review.
 
 Each experiment retains policy code, evaluation reports, reproduction scripts,
 and trained weights when applicable. Follow the [experiment guide](docs/arena/experiments.md)

@@ -18,6 +18,7 @@ from inventory_arena.config import (
     APIConfig,
     ClaudeCodeSubagentConfig,
     CodexSubagentConfig,
+    EvaluationConfig,
     InventoryAgentConfig,
     InventoryAgentConfigError,
     JudgeConfig,
@@ -344,6 +345,40 @@ subagents:
 
     assert isinstance(config.subagents.developer, CodexSubagentConfig)
     assert config.subagents.developer.model == "gpt-5.4"
+    assert config.evaluation.runner == ["bash", "evaluation/run.sh"]
+
+
+def test_evaluation_config_preserves_explicit_runner_arguments() -> None:
+    """Runner configuration keeps argument boundaries without shell parsing."""
+    runner = ["bash", "scripts/site runner.sh", "--partition=gpu;literal"]
+
+    parsed = EvaluationConfig.model_validate({"runner": runner})
+
+    assert parsed.runner == runner
+
+
+def test_inventory_arena_config_loads_custom_evaluation_runner(tmp_path: Path) -> None:
+    """A site runner is selectable through the public YAML configuration."""
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        yaml.safe_dump({
+            "judge": {"model": {"url": "http://localhost:11434/v1", "name": "test-model"}},
+            "subagents": {"developer": {"type": "codex"}},
+            "evaluation": {"runner": ["bash", "scripts/cluster.sh", "--partition=gpu"]},
+        }),
+        encoding="utf-8",
+    )
+
+    parsed = InventoryAgentConfig.from_yaml_file(path)
+
+    assert parsed.evaluation.runner == ["bash", "scripts/cluster.sh", "--partition=gpu"]
+
+
+@pytest.mark.parametrize("runner", [[], "bash script.sh", [""], ["bash", "  "], ["bash", "bad\0path"], [7]])
+def test_evaluation_config_rejects_invalid_runner_arguments(runner: object) -> None:
+    """Malformed commands fail configuration validation before job dispatch."""
+    with pytest.raises(ValidationError):
+        EvaluationConfig.model_validate({"runner": runner})
 
 
 def test_inventory_arena_config_parses_claude_code_subagent_type(tmp_path: Path) -> None:

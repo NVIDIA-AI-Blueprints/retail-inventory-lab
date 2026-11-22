@@ -1,31 +1,23 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Transport-neutral operations backed by experiment owning services."""
+"""Shared experiment operations that preserve the owning services' exceptions."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, Field
-
 from ...helpers import tool_response_json
-from ..errors import OperationError
 from ..subagents import (
     SubagentJob,
     SubagentJobStatus,
-    SubagentNotConnectedError,
     SubagentService,
-    SubagentThreadBusyError,
 )
-from .models import ExperimentStatus, MetricValue
+from .conversation import MAX_CONVERSATION_CHARS, format_conversation
+from .models import ExperimentStatus, ExperimentSubagent, MetricValue
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
-    ExperimentActionRejectedError,
-    ExperimentNotFoundError,
-    ExperimentParentRequiredError,
     ExperimentService,
-    InvalidExperimentTransitionError,
 )
 
 if TYPE_CHECKING:
@@ -36,12 +28,6 @@ _DISPATCH_RECEIPT_TEMPLATE = (
     "without waiting or polling. The judge will evaluate the completed job, and owning services "
     "will apply the next action."
 )
-
-
-class ExperimentIdArgs(BaseModel):
-    """Arguments identifying an experiment."""
-
-    experiment_id: str = Field(description="Experiment id.")
 
 
 class ExperimentOperations:
@@ -58,7 +44,7 @@ class ExperimentOperations:
         self._judge_inbox: JudgeInboxService | None = judge_inbox
 
     async def list_experiments(self) -> str:
-        """List all tracked experiments."""
+        """List experiment state without repeating every conversation."""
         active_experiment_ids = {
             experiment_id
             for job in self._subagents.list_jobs(alive_only=True)
@@ -69,7 +55,7 @@ class ExperimentOperations:
         }
         payloads = [
             {
-                **experiment.model_dump(mode="json"),
+                **experiment.model_dump(mode="json", exclude={"messages"}),
                 "is_running": experiment.id in active_experiment_ids,
             }
             for experiment in self._experiments.list_all()
@@ -84,38 +70,80 @@ class ExperimentOperations:
 
     async def get_experiment(self, experiment_id: str) -> str:
         """Return one tracked experiment by id."""
-        try:
-            experiment = self._experiments.get(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
+        self._experiments.get_messages(experiment_id)
+        experiment = self._experiments.get(experiment_id)
         is_running = bool(
             self._subagents.list_jobs(
                 alive_only=True,
                 launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
             )
         )
-        return tool_response_json({**experiment.model_dump(mode="json"), "is_running": is_running})
+        return tool_response_json({
+            **experiment.model_dump(mode="json", exclude={"messages"}),
+            "conversation": format_conversation(experiment.messages),
+            "is_running": is_running,
+        })
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
-        """Return an experiment with all linked developer jobs."""
-        try:
-            experiment = self._experiments.get(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
+        """Return bounded conversation context and linked worker summaries."""
+        messages = self._experiments.get_messages(experiment_id)
+        experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
         payload = {
             "experiment": {
-                **experiment.model_dump(mode="json"),
+                **experiment.model_dump(mode="json", exclude={"messages"}),
                 "is_running": any(
                     job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
                     for job in jobs
                 ),
             },
-            "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
+            "conversation": format_conversation(messages),
+            # Job snapshots and raw finals would repeat the full conversation.
+            # Individual results remain available through get_subagent_job.
+            "developer_jobs": [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in jobs if job.experiment_role == "developer"
+            ],
+            "evaluator_jobs": [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in jobs if job.experiment_role == "evaluator"
+            ],
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
         return tool_response_json(payload)
+
+    async def add_experiment_message(
+        self,
+        experiment_id: str,
+        content: str,
+        message_id: str | None = None,
+    ) -> str:
+        """Append user instructions to the experiment's shared conversation."""
+        message = self._experiments.add_message(experiment_id, content, message_id=message_id)
+        return tool_response_json(message.model_dump(mode="json"))
+
+    async def get_experiment_messages(
+        self, experiment_id: str, offset: int = 0, limit: int = MAX_CONVERSATION_CHARS,
+    ) -> str:
+        """Read the full attributed transcript in bounded character pages.
+
+        Character offsets also allow reading a single oversized message across
+        multiple pages. Follow ``next_offset`` until it is null.
+        """
+        if offset < 0 or not 1 <= limit <= MAX_CONVERSATION_CHARS:
+            raise ValueError(f"offset must be nonnegative and limit must be between 1 and {MAX_CONVERSATION_CHARS}.")
+        # Slice the full transcript so omitted and oversized messages remain
+        # readable. Prompt selection never changes the saved conversation.
+        transcript = format_conversation(self._experiments.get_messages(experiment_id), max_chars=None)
+        end = min(offset + limit, len(transcript))
+        return tool_response_json({
+            "experiment_id": experiment_id,
+            "text": transcript[offset:end],
+            "offset": offset,
+            "next_offset": end if end < len(transcript) else None,
+            "total_characters": len(transcript),
+        })
 
     async def create_experiment(
         self,
@@ -124,18 +152,11 @@ class ExperimentOperations:
         parent_id: str | None = None,
     ) -> str:
         """Create a draft experiment record and its standard artifacts."""
-        try:
-            experiment = self._experiments.create(
-                name=name,
-                slug=slug,
-                parent_id=parent_id,
-            )
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ExperimentParentRequiredError as exc:
-            raise _parent_required_error(exc, slug=slug) from exc
-        except (ValueError, FileExistsError) as exc:
-            raise _creation_error(exc, slug=slug, parent_id=parent_id) from exc
+        experiment = self._experiments.create(
+            name=name,
+            slug=slug,
+            parent_id=parent_id,
+        )
         return tool_response_json(experiment.model_dump(mode="json"))
 
     async def update_experiment(
@@ -145,78 +166,37 @@ class ExperimentOperations:
         parent_id: str | None = None,
     ) -> str:
         """Update an experiment's editable metadata."""
-        try:
-            self._experiments.update(
-                experiment_id,
-                name=name,
-                parent_id=parent_id,
-            )
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _update_error(exc, experiment_id=experiment_id) from exc
+        self._experiments.update(
+            experiment_id,
+            name=name,
+            parent_id=parent_id,
+        )
         return "success"
 
     async def pause_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and return the experiment to draft."""
-        try:
-            await self._experiments.pause(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _lifecycle_action_error(
-                exc,
-                experiment_id=experiment_id,
-                action="pause",
-            ) from exc
+        await self._experiments.pause(experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def restart_experiment(self, experiment_id: str) -> str:
-        """Reset a terminal experiment to draft and clear its metrics."""
-        try:
-            await self._experiments.restart(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _lifecycle_action_error(
-                exc,
-                experiment_id=experiment_id,
-                action="restart",
-            ) from exc
+        """Stop linked work and reset an experiment to a clean draft."""
+        await self._experiments.restart(experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def delete_experiment(self, experiment_id: str) -> str:
         """Remove an experiment record while preserving associated artifacts."""
-        try:
-            self._experiments.delete(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _lifecycle_action_error(
-                exc,
-                experiment_id=experiment_id,
-                action="delete",
-            ) from exc
+        self._experiments.delete(experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def cancel_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
-        try:
-            await self._experiments.cancel(experiment_id)
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        except ValueError as exc:
-            raise _lifecycle_action_error(
-                exc,
-                experiment_id=experiment_id,
-                action="cancel",
-            ) from exc
+        await self._experiments.cancel(experiment_id)
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -227,16 +207,11 @@ class ExperimentOperations:
         metrics: dict[str, MetricValue],
     ) -> str:
         """Use the persisted report and mark an experiment successful."""
-        try:
-            self._experiments.finalize(
-                experiment_id,
-                status=ExperimentStatus.SUCCESS,
-                metrics=metrics,
-            )
-        except ValueError as exc:
-            raise _finalization_error(exc, experiment_id=experiment_id) from exc
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
+        self._experiments.finalize(
+            experiment_id,
+            status=ExperimentStatus.SUCCESS,
+            metrics=metrics,
+        )
         if self._judge_inbox is not None:
             self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
@@ -244,89 +219,51 @@ class ExperimentOperations:
     async def block_experiment(self, experiment_id: str, message: str) -> str:
         """Block the pending judge item for an experiment."""
         if self._judge_inbox is None:
-            raise OperationError(
-                {
-                    "blocked": False,
-                    "error": "Judge inbox service is unavailable.",
-                    "experiment_id": experiment_id,
-                }
-            )
-        try:
-            self._judge_inbox.block_experiment(experiment_id, message)
-        except (KeyError, ValueError) as exc:
-            raise OperationError(
-                {
-                    "blocked": False,
-                    "error": str(exc),
-                    "experiment_id": experiment_id,
-                }
-            ) from exc
+            raise ValueError("Judge inbox service is unavailable.")
+        self._judge_inbox.block_experiment(experiment_id, message)
         return "success"
 
-    async def dispatch_experiment_development(
+    async def dispatch_experiment(
         self,
         experiment_id: str,
-        prompt: str,
+        subagent: ExperimentSubagent,
+        message: str | None = None,
         thread_id: str | None = None,
         *,
         action_id: str | None = None,
+        message_author: str = "user",
+        message_id: str | None = None,
     ) -> str:
-        """Dispatch a developer job and link it to an experiment."""
-        try:
-            job = await self._experiments.dispatch(
-                experiment_id,
-                prompt,
-                thread_id=thread_id,
-                action_id=action_id,
-            )
-        except SubagentThreadBusyError as exc:
-            raise _thread_busy_error(exc) from exc
-        except InvalidExperimentTransitionError as exc:
-            raise _dispatch_transition_error(exc, stage="development") from exc
-        except ExperimentActionRejectedError as exc:
-            raise _dispatch_rejected_error(
-                exc,
-                experiment_id=experiment_id,
-                stage="development",
-            ) from exc
-        except SubagentNotConnectedError as exc:
-            raise _backend_unavailable_error(exc, stage="development") from exc
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
-        if thread_id is not None and self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_thread(thread_id)
-        return _dispatch_response(
-            self._experiments,
+        """Dispatch one worker role through the experiment's owning service."""
+        stage = "development" if subagent == "developer" else "evaluation"
+        job = await self._experiments.dispatch(
             experiment_id,
-            job,
-            "Development",
+            subagent,
+            message=message,
+            thread_id=thread_id,
+            action_id=action_id,
+            message_author=message_author,
+            message_id=message_id,
         )
+        if self._judge_inbox is not None:
+            if subagent == "evaluator":
+                self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+            elif thread_id is not None:
+                self._judge_inbox.clear_blocked_for_thread(thread_id)
+        return _dispatch_response(self._experiments, experiment_id, job, stage.title())
 
     async def continue_experiment_job(
         self,
         experiment_id: str,
         run_id: str,
-        prompt: str,
+        message: str,
     ) -> str:
         """Continue an interrupted linked job."""
-        try:
-            job = await self._experiments.continue_job(
-                experiment_id,
-                run_id,
-                prompt,
-            )
-        except SubagentThreadBusyError as exc:
-            raise _thread_busy_error(exc) from exc
-        except SubagentNotConnectedError as exc:
-            raise _backend_unavailable_error(exc, stage="continuation") from exc
-        except ValueError as exc:
-            raise _continuation_error(
-                exc,
-                experiment_id=experiment_id,
-                run_id=run_id,
-            ) from exc
-        except ExperimentNotFoundError as exc:
-            raise _not_found_error(exc.experiment_id) from exc
+        job = await self._experiments.continue_job(
+            experiment_id,
+            run_id,
+            message,
+        )
         return _dispatch_response(
             self._experiments,
             experiment_id,
@@ -346,163 +283,5 @@ def _dispatch_response(
             "experiment": service.get(experiment_id).model_dump(mode="json"),
             "job": job.model_dump(mode="json"),
             "message": _DISPATCH_RECEIPT_TEMPLATE.format(label=label),
-        }
-    )
-
-
-def _thread_busy_error(exc: SubagentThreadBusyError) -> OperationError:
-    return OperationError(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "subagent": exc.subagent_name,
-            "thread_id": exc.thread_id,
-            "active_run_ids": list(exc.active_run_ids),
-            "suggested_action": "Use stop_subagent to cancel the current work, then retry.",
-        }
-    )
-
-
-def _backend_unavailable_error(exc: SubagentNotConnectedError, *, stage: str) -> OperationError:
-    return OperationError(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "stage": stage,
-            "suggested_action": (
-                "Check `inventory-arena logs`, correct the configured subagent command or environment, "
-                "restart Arena, and retry."
-            ),
-        }
-    )
-
-
-def _continuation_error(
-    exc: ValueError,
-    *,
-    experiment_id: str,
-    run_id: str,
-) -> OperationError:
-    return OperationError(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "run_id": run_id,
-        }
-    )
-
-
-def _not_found_error(experiment_id: str) -> OperationError:
-    return OperationError(
-        {
-            "found": False,
-            "error": f"Experiment {experiment_id} was not found.",
-            "experiment_id": experiment_id,
-            "suggested_action": "List experiments and retry with a current experiment ID.",
-        }
-    )
-
-
-def _creation_error(
-    exc: ValueError | FileExistsError,
-    *,
-    slug: str,
-    parent_id: str | None,
-) -> OperationError:
-    return OperationError(
-        {
-            "created": False,
-            "error": str(exc),
-            "slug": slug,
-            "parent_id": parent_id,
-            "suggested_action": "Correct the slug or choose unused artifact paths, then retry.",
-        }
-    )
-
-
-def _parent_required_error(exc: ExperimentParentRequiredError, *, slug: str) -> OperationError:
-    return OperationError(
-        {
-            "created": False,
-            "error": str(exc),
-            "slug": slug,
-            "parent_id": None,
-            "available_parent_ids": list(exc.available_parent_ids),
-            "suggested_action": "Choose an existing experiment as parent_id and retry.",
-        }
-    )
-
-
-def _update_error(exc: ValueError, *, experiment_id: str) -> OperationError:
-    return OperationError(
-        {
-            "updated": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "suggested_action": ("Provide a valid name or an existing parent that does not create a lineage cycle."),
-        }
-    )
-
-
-def _lifecycle_action_error(
-    exc: ValueError,
-    *,
-    experiment_id: str,
-    action: str,
-) -> OperationError:
-    return OperationError(
-        {
-            "updated": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "action": action,
-            "suggested_action": f"Inspect the experiment and retry the {action} operation.",
-        }
-    )
-
-
-def _dispatch_transition_error(
-    exc: InvalidExperimentTransitionError,
-    *,
-    stage: str,
-) -> OperationError:
-    return OperationError(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": exc.experiment_id,
-            "stage": stage,
-            "current_status": exc.current,
-            "requested_status": exc.requested,
-            "suggested_action": "Start or resume work only from a nonterminal experiment status.",
-        }
-    )
-
-
-def _dispatch_rejected_error(
-    exc: ExperimentActionRejectedError,
-    *,
-    experiment_id: str,
-    stage: str,
-) -> OperationError:
-    return OperationError(
-        {
-            "scheduled": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "stage": stage,
-            "suggested_action": "Inspect the experiment state and retry the development dispatch.",
-        }
-    )
-
-
-def _finalization_error(exc: ValueError, *, experiment_id: str) -> OperationError:
-    return OperationError(
-        {
-            "finalized": False,
-            "error": str(exc),
-            "experiment_id": experiment_id,
-            "suggested_action": ("Correct the final report, status, or evaluation metrics and retry finalization."),
         }
     )

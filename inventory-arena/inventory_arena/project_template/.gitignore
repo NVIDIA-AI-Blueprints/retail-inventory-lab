@@ -45,3 +45,12 @@ htmlcov/
 
 # Logs
 *.log
+
+# Keep final policy bundles; ignore other generated run artifacts.
+!/runs/
+/runs/*
+!/runs/.gitkeep
+!/runs/*/
+/runs/*/*
+!/runs/*/policy-bundle/
+!/runs/*/policy-bundle/**

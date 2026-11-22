@@ -330,10 +330,15 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("plans/.gitkeep"),
         Path("runs"),
         Path("runs/.gitkeep"),
+        Path("evaluation/run.sh"),
+        Path("evaluation/evaluate_inventory_lab.py"),
+        Path("evaluation/evaluation_contract.py"),
+        Path("evaluation/protocol.yaml"),
         Path("src"),
         Path("src/.gitkeep"),
         Path("AGENTS.md"),
         Path(".gitignore"),
+        Path(".gitattributes"),
         Path("pyproject.toml"),
         Path("uv.lock"),
         Path(".venv"),
@@ -379,7 +384,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     arena_lifecycle = (
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
-    assert "dispatch_experiment_development" in arena_lifecycle
+    assert "dispatch_experiment" in arena_lifecycle
     assert "restart_experiment" in arena_lifecycle
     assert "delete_experiment" in arena_lifecycle
     assert "resume_judge_item" in arena_lifecycle
@@ -387,11 +392,16 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,
     )
+    assert os.access(project / "evaluation" / "run.sh", os.X_OK)
     assert _git(project, "log", "-1", "--pretty=%s") == "Initialize Inventory Agent project"
     assert _git(project, "branch", "--show-current") == "main"
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "ls-files", ".venv") == ""
     assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
+    assert _git(project, "ls-files", "evaluation/run.sh") == "evaluation/run.sh"
+    assert _git(project, "ls-files", ".gitattributes") == ".gitattributes"
+    assert not (project / "configs" / "evaluation.yaml").exists()
+    assert not (project / ".arena" / "project.json").exists()
     project_data = tomllib.loads((project / "pyproject.toml").read_text(encoding="utf-8"))
     assert project_data["project"]["dependencies"] == [project_cli._INVENTORY_LAB_REQUIREMENT]
     assert "build-system" not in project_data
@@ -402,6 +412,66 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "inventory-arena start" in result.output
     assert "codex  # Launch the selected manager" in result.output
     assert "uv run python" not in result.output
+
+
+@pytest.mark.parametrize("source", ["project_template", "examples"])
+def test_project_git_defaults_track_only_final_policy_bundles(tmp_path: Path, source: str) -> None:
+    """Policy bundles survive inherited artifact exclusions and use LFS for weights."""
+    repository = tmp_path / "repository"
+    project = repository / "project"
+    project.mkdir(parents=True)
+    subprocess.run(["git", "init", str(repository)], check=True, capture_output=True)
+    (repository / ".gitignore").write_text("runs/\n*.pt\n*.ckpt\n*.log\n", encoding="utf-8")
+    if source == "project_template":
+        source_root = project_setup._PROJECT_TEMPLATE
+    else:
+        source_root = Path(__file__).resolve().parents[2] / "examples"
+    for name in (".gitignore", ".gitattributes"):
+        (project / name).write_bytes(source_root.joinpath(name).read_bytes())
+
+    tracked_paths = [
+        "runs/.gitkeep",
+        "runs/policy/policy-bundle/policy.py",
+        "runs/policy/policy-bundle/model.pt",
+        "runs/policy/policy-bundle/assets/embedding.pt",
+        "runs/policy/policy-bundle/checkpoints/model.ckpt",
+        "runs/policy/policy-bundle/eval/attempt/evaluation.json",
+        "runs/policy/policy-bundle/load.log",
+    ]
+    ignored_paths = [
+        "runs/training.log",
+        "runs/policy/progress.json",
+        "runs/policy/train-42/model.pt",
+        "runs/policy/other/policy-bundle/policy.py",
+        "runs/other/checkpoints/latest.pt",
+        "runs/not-directory/policy-bundle",
+    ]
+    for relative_path in [*tracked_paths, *ignored_paths]:
+        path = project / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+
+    # Only real bundle directories are portable handoffs; Git records links as links.
+    symlink = project / "runs" / "linked" / "policy-bundle"
+    symlink.parent.mkdir()
+    symlink.symlink_to("../policy/policy-bundle", target_is_directory=True)
+    ignored_paths.append("runs/linked/policy-bundle")
+    ignored = subprocess.run(
+        ["git", "check-ignore", "--no-index", "--stdin"],
+        cwd=project,
+        input="\n".join([*tracked_paths, *ignored_paths]),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ignored.returncode == 0, ignored.stderr
+    assert set(ignored.stdout.splitlines()) == set(ignored_paths)
+    assert _git(project, "check-attr", "filter", "diff", "merge", "text", "--", tracked_paths[2]).splitlines() == [
+        f"{tracked_paths[2]}: filter: lfs",
+        f"{tracked_paths[2]}: diff: lfs",
+        f"{tracked_paths[2]}: merge: lfs",
+        f"{tracked_paths[2]}: text: unset",
+    ]
 
 
 @pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
@@ -469,6 +539,86 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     assert [command[0] for command in commands] == ["init", "add"]
 
 
+@pytest.mark.parametrize("runner_kind", ["missing", "file", "symlink", "dangling_symlink"])
+def test_project_update_installs_only_missing_evaluation_runner(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runner_kind: str,
+) -> None:
+    """Updates add the default runner and retain project-owned scripts and links."""
+    project = tmp_path / "runner-project"
+    cli_runner = CliRunner()
+    initialized = cli_runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    evaluation_runner = project / "evaluation" / "run.sh"
+    evaluation_runner.unlink()
+    custom_content = "#!/usr/bin/env bash\n# Site-specific SSH and Slurm commands.\n"
+    linked_runner = tmp_path / "site-runner.sh"
+    if runner_kind == "file":
+        evaluation_runner.write_text(custom_content, encoding="utf-8")
+        evaluation_runner.chmod(0o640)
+    elif runner_kind in {"symlink", "dangling_symlink"}:
+        if runner_kind == "symlink":
+            linked_runner.write_text(custom_content, encoding="utf-8")
+        evaluation_runner.symlink_to(linked_runner)
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+
+    updated = cli_runner.invoke(main, ["project", "update"])
+
+    assert updated.exit_code == 0, updated.output
+    if runner_kind == "missing":
+        assert (
+            evaluation_runner.read_bytes()
+            == project_setup._PROJECT_TEMPLATE.joinpath("evaluation", "run.sh").read_bytes()
+        )
+        assert os.access(evaluation_runner, os.X_OK)
+    elif runner_kind == "file":
+        assert evaluation_runner.read_text(encoding="utf-8") == custom_content
+        assert evaluation_runner.stat().st_mode & 0o777 == 0o640
+    else:
+        assert evaluation_runner.is_symlink()
+        assert evaluation_runner.readlink() == linked_runner
+        if runner_kind == "dangling_symlink":
+            assert not linked_runner.exists()
+        else:
+            assert linked_runner.read_text(encoding="utf-8") == custom_content
+
+
+@pytest.mark.parametrize(
+    "legacy_marker", ['{"evaluator": "inventory-lab"}', '{"evaluator": "custom"}', "obsolete marker"]
+)
+def test_project_update_adds_evaluation_folder_without_removing_legacy_files(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    legacy_marker: str,
+) -> None:
+    """The new folder is additive and leaves previous project-owned execution files intact."""
+    project = tmp_path / "older-project"
+    runner = CliRunner()
+    initialized = runner.invoke(main, ["project", "init", "codex", str(project)])
+    assert initialized.exit_code == 0, initialized.output
+    shutil.rmtree(project / "evaluation")
+    legacy_runner = project / "scripts" / "run-evaluation.sh"
+    legacy_runner.parent.mkdir(exist_ok=True)
+    legacy_runner.write_text("# Existing site-specific runner.\n", encoding="utf-8")
+    legacy_config = project / "configs" / "evaluation.yaml"
+    legacy_config.write_text("site_setting: preserve\n", encoding="utf-8")
+    marker = project / ".arena" / "project.json"
+    marker.write_text(legacy_marker, encoding="utf-8")
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+
+    updated = runner.invoke(main, ["project", "update"])
+
+    assert updated.exit_code == 0, updated.output
+    assert legacy_runner.read_text() == "# Existing site-specific runner.\n"
+    assert legacy_config.read_text() == "site_setting: preserve\n"
+    assert os.access(project / "evaluation" / "run.sh", os.X_OK)
+    assert (project / "evaluation" / "evaluation_contract.py").is_file()
+    assert (project / "evaluation" / "protocol.yaml").is_file()
+    assert (project / "evaluation" / "evaluate_inventory_lab.py").is_file()
+    assert marker.read_text(encoding="utf-8") == legacy_marker
+
+
 def test_project_update_rejects_conflicting_mcp_configuration(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -521,6 +671,10 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
     existing_skill = existing / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md"
     existing_skill.parent.mkdir(parents=True)
     existing_skill.write_text("custom skill\n", encoding="utf-8")
+    evaluation_runner = existing / "evaluation" / "run.sh"
+    evaluation_runner.parent.mkdir()
+    evaluation_runner.write_text("custom evaluation runner\n", encoding="utf-8")
+    evaluation_runner.chmod(0o640)
 
     result = CliRunner().invoke(main, ["project", "init", "codex", str(existing)])
 
@@ -528,6 +682,8 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
     assert marker.read_text(encoding="utf-8") == "keep"
     assert (existing / "AGENTS.md").read_text(encoding="utf-8") == "custom instructions\n"
     assert existing_skill.read_text(encoding="utf-8") == "custom skill\n"
+    assert evaluation_runner.read_text(encoding="utf-8") == "custom evaluation runner\n"
+    assert evaluation_runner.stat().st_mode & 0o777 == 0o640
     assert (existing / ".git").is_dir()
     assert (existing / ".gitignore").read_text(encoding="utf-8") == "custom-output/\n"
     project_data = tomllib.loads((existing / "pyproject.toml").read_text(encoding="utf-8"))
@@ -546,6 +702,65 @@ def test_project_init_preserves_populated_directory(tmp_path: Path, fake_uv: Pat
         text=True,
     )
     assert head.returncode != 0
+
+
+@pytest.mark.parametrize("operation", ["init", "update"])
+@pytest.mark.parametrize("legacy_marker", ['{"evaluator": "custom"}', "obsolete marker"])
+def test_project_setup_preserves_custom_execution_and_ignores_legacy_marker(
+    tmp_path: Path,
+    fake_uv: Path,
+    fake_npx: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    legacy_marker: str,
+) -> None:
+    """Setup adds Lab defaults without replacing a project's existing evaluator."""
+    project = tmp_path / "custom-domain"
+    marker = project / ".arena" / "project.json"
+    marker.parent.mkdir(parents=True)
+    marker.write_text(legacy_marker, encoding="utf-8")
+    adapter = project / "evaluation" / "evaluate_custom.py"
+    adapter.parent.mkdir()
+    runner_script = adapter.parent / "run.sh"
+    runner_script.write_text('#!/usr/bin/env bash\nexec custom-evaluator "$@"\n', encoding="utf-8")
+    runner_script.chmod(0o640)
+    config_file = project / "evaluation" / "custom-settings.json"
+    adapter.write_text("# Project-specific adapter implementation.\n", encoding="utf-8")
+    config_file.write_text("custom_setting: 7\n", encoding="utf-8")
+    monkeypatch.setattr(config, "REPO_ROOT", project)
+    arguments = ["project", "init", "codex", str(project)] if operation == "init" else ["project", "update"]
+
+    result = CliRunner().invoke(main, arguments)
+
+    assert result.exit_code == 0, result.output
+    assert runner_script.read_text(encoding="utf-8") == '#!/usr/bin/env bash\nexec custom-evaluator "$@"\n'
+    assert runner_script.stat().st_mode & 0o777 == 0o640
+    assert adapter.read_text(encoding="utf-8") == "# Project-specific adapter implementation.\n"
+    assert config_file.read_text(encoding="utf-8") == "custom_setting: 7\n"
+    assert marker.read_text(encoding="utf-8") == legacy_marker
+    assert (project / "evaluation" / "evaluate_inventory_lab.py").is_file()
+    assert (project / "evaluation" / "evaluation_contract.py").is_file()
+    assert (project / "evaluation" / "protocol.yaml").is_file()
+    assert (project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md").is_file()
+    if operation == "init":
+        assert [json.loads(line)[0] for line in fake_uv.read_text().splitlines()] == ["init", "add"]
+        assert fake_npx.exists()
+    else:
+        assert not fake_uv.exists()
+        assert not fake_npx.exists()
+
+
+@pytest.mark.parametrize("evaluator", ["inventory-lab", "custom"])
+def test_project_init_rejects_removed_evaluator_option(tmp_path: Path, evaluator: str) -> None:
+    """The CLI has one scaffold and rejects the obsolete selector before writing."""
+    project = tmp_path / "removed-option"
+
+    result = CliRunner().invoke(main, ["project", "init", "--evaluator", evaluator, "codex", str(project)])
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+    assert "--evaluator" in result.output
+    assert not project.exists()
 
 
 def test_project_init_requires_uv_before_creating_target(

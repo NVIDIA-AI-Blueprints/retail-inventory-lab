@@ -158,3 +158,149 @@ bound retained KPI results or the complete evaluation's host memory.
 
 Use the [performance guide](../development/performance.md) to measure recording
 memory and transfer costs for your workload.
+
+## Explicit Portable Bundle Evaluation
+
+A portable policy bundle can be evaluated independently of the worker that
+trained or authored it. Run this command from the repository root:
+
+```bash
+uv run --project inventory-lab python -m inventory_lab.evaluation \
+  --bundle runs/my-experiment/policy-bundle \
+  --scenario constrained_economic_sku_classes \
+  --protocol /absolute/path/to/evaluation.yaml \
+  --horizon 455 \
+  --output runs/my-experiment/policy-bundle/eval/manual-001 \
+  --device cpu --num-envs 1 --policy-seed 0
+```
+
+`--project` selects the package environment while keeping paths relative to the
+repository root. Choose a fresh output directory for each run. The protocol
+must fill the explicit horizon: for example, 90 warm-up steps and
+365 measurement steps require `--horizon 455`. `--catalog PATH` optionally
+selects an alternate scenario catalog root. `--request-id ID` binds the receipt
+to a caller's evaluation job; Arena supplies it automatically. The CLI currently
+runs in one process. Its current directory bounds linked policy code and assets;
+`--project-root PATH` selects a different containment root when needed. Python
+callers can use `evaluate_policy_bundle` with the same separate inputs and an
+optional `project_root` (default: the policy folder's parent).
+
+The output directory must not exist. Outputs may live under the bundle's reserved
+`eval/` subtree, which is excluded from policy hashes, or outside the policy
+source tree. All destinations must stay outside scenario and package source
+directories. Successful execution writes `evaluation.json` at the selected
+output root and places the ordinary native result artifacts
+under `results/<scenario>/<timestamp>/`. Failures after claiming the output
+root write a receipt with `status: failed` and an error type and message, then
+return a nonzero CLI exit status. An existing output is never overwritten.
+
+Arena manages official attempts separately under
+`runs/<experiment>/policy-bundle/eval/<request-id>/`. See
+[evaluation runners](../arena/evaluation-runners.md) for the launcher and its
+official result layout.
+
+### Bundle Contract
+
+Developers leave the final model and its inference code at
+`runs/<experiment>/policy-bundle/`. This directory contains `policy.py` and every
+local source, configuration, or checkpoint asset needed for inference. Arena
+requires real directories throughout this handoff's project-relative path and
+contents, with regular files for all assets; symlinks are rejected even within
+the project. Export or copy the final inference files before handing off to
+Arena. The standalone Inventory Lab CLI retains the contained-link behavior
+described below. An authored `bundle.json` is not required.
+
+`policy.py` implements `load_policy(bundle_directory)` and returns an object
+with `reset(context)` and `act(observation)` methods. `close()` is optional. A
+minimal policy is:
+
+```python
+class ZeroPolicy:
+    """Return zero replenishment requests for an infrastructure check."""
+
+    def reset(self, context):
+        """Record the public action count for this rollout group."""
+        self.num_actions = context["num_actions"]
+
+    def act(self, observation):
+        """Return one action row per active environment."""
+        batch_size = observation.inventory.shape[0]
+        return observation.inventory.new_zeros((batch_size, self.num_actions))
+
+
+def load_policy(bundle_directory):
+    """Construct a fresh policy, loading local assets when needed."""
+    return ZeroPolicy()
+```
+
+The evaluator inventories and hashes every source and asset automatically.
+It excludes top-level `eval/`, `__pycache__`, `.pytest_cache`, `.mypy_cache`,
+`.ruff_cache`, `.cache`, and `.pyc`/`.pyo` bytecode files. Outside Arena, the
+standalone CLI follows file and directory symlinks only when their resolved
+targets stay inside the project root. Broken links, directory recursion, and
+symlink cycles are rejected.
+The top-level `eval` path must not be a symlink, and source aliases into that
+generated output subtree are rejected. Changes to a linked asset change the
+policy hash; new official results do not.
+
+The evaluator loads a verified snapshot of the inference files. Existing
+`staged-policy-v1` bundles with `bundle.json` remain supported, with their declared
+entrypoint and file hashes checked. New folders need only `policy.py` and their
+inference assets.
+
+The evaluator loads a fresh policy for every native rollout group, calls
+`reset` once before its first action, and calls `close` after the group,
+including after a rollout error. It does not copy policy instances, allowing
+solver handles and other resources that cannot be deep-copied. It keeps policy
+history and physical progression across the warm-up measurement boundary.
+
+`context` is a read-only mapping containing an isolated cloned `graph`,
+`num_actions`, `num_envs`, `device`, and `observation_contract`. Observations
+have a frozen envelope containing isolated cloned `inventory`, `pipeline`, and
+`policy_inputs`, a 15-day public operational `capacity_window`, and
+`weekday_phase` with sine/cosine weekday features. Policies can modify their
+private tensor copies without changing the simulator. Absolute episode age,
+horizon, seeds, accumulated metrics, and reset controls are excluded. Public
+calendar features follow physical progression; they do not restart when
+measurement begins.
+
+Actions must be finite, nonnegative `torch.float32` tensors on the simulation
+device, with shape `(active_batch_size, graph.num_actions)`. Broadcasting is
+rejected. The native simulator retains ownership of feasibility, shipments,
+costs, rewards, and KPI accumulation.
+
+`policy_seed` controls policy randomness independently of the simulator's demand
+and lead-time seeds. The evaluator isolates Python, NumPy, and Torch global
+random state and records the rollout-group seeds in the receipt.
+Policies that construct their own generators must seed them explicitly through
+their bundled configuration. Reproducibility requires the same execution
+topology and runtime versions.
+
+Bundles execute trusted local Python code; content hashing does not provide an
+operating-system security sandbox. The Python API executes in the calling process.
+
+### Evaluation Receipt
+
+`evaluation.json` records `schema_version: 1`, `status: complete`, the optional
+`request_id`, input hashes, execution settings, `metrics`, and `artifacts`.
+It identifies the bundle, protocol, scenario, and package sources used, and
+records the `inventory-lab-public-v1` observation contract. These inputs are
+verified before publishing success. Artifact paths are relative to the receipt
+and link the native summary and per-episode results. This entrypoint omits
+node/SKU rows and trajectories.
+
+`metrics` contains each selected native metric's mean, or its scalar `value`
+for `var_95` and `cvar_95`. When selected by the protocol, it also exposes Arena
+metric aliases:
+
+| Receipt metric | Native source |
+| --- | --- |
+| `mean_total_cost` | `total_cost.mean` |
+| `total_cost_std` | `total_cost.std` |
+| `mean_fill_rate_percentage` | `fill_rate.mean * 100` |
+| `mean_service_level_percentage` | `service_level.mean * 100` |
+| `cvar_95_total_cost` | `cvar_95.value` |
+
+Nonfinite aggregate metrics fail evaluation before native result persistence.
+Aliases change presentation units only. Tail risk and all accounting continue
+using the native evaluator's definitions.

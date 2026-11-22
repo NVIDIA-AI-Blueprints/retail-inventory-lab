@@ -31,6 +31,8 @@ judge:
 api:
   host: 127.0.0.1
   port: 57341
+evaluation:
+  runner: [bash, evaluation/run.sh]
 subagents:
   developer:
     type: codex

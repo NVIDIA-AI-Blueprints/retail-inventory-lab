@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -16,20 +16,23 @@ from typing import ClassVar
 
 from typing_extensions import override
 
-from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
+from ...config import REPO_ROOT, SUBAGENT_STORE, EvaluationConfig, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
+from ..experiments.conversation import ConversationMessage
 from ..registry import Registry
 from .backends import (
     SubagentActivityUpdate,
     SubagentBackend,
-    SubagentPermissionError,
     SubagentStatus,
     build_subagent_backends,
 )
+from .backends.evaluation import EvaluationProcessBackend
 from .backends.protocol import SubagentTurnState
+from .errors import SubagentPermissionError, SubagentThreadBusyError
 from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
 from .models import (
+    EXPERIMENT_JOB_ROLE_METADATA_KEY,
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
     SubagentActivityKind,
@@ -54,20 +57,6 @@ _MAX_ACTIVITY_MESSAGE_CHARS = 4_000
 _ACTIVITY_FLUSH_INTERVAL_SECONDS = 1.0
 
 
-class SubagentThreadBusyError(RuntimeError):
-    """Raised when a new turn targets a subagent thread with active work."""
-
-    def __init__(self, subagent_name: str, thread_id: str, active_run_ids: tuple[str, ...]) -> None:
-        self.subagent_name: str = subagent_name
-        self.thread_id: str = thread_id
-        self.active_run_ids: tuple[str, ...] = active_run_ids
-        runs = ", ".join(active_run_ids)
-        super().__init__(
-            f"Subagent thread {thread_id} is busy with active run(s): {runs}. "
-            "Cancel the current work with stop_subagent before retrying."
-        )
-
-
 class SubagentService(ApplicationService):
     """Manage configured subagents and their persisted job records."""
 
@@ -83,11 +72,15 @@ class SubagentService(ApplicationService):
         max_concurrent: int = 4,
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
+        evaluation_config: EvaluationConfig | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
+        self._backends.setdefault(
+            "evaluator", EvaluationProcessBackend(config=evaluation_config or EvaluationConfig()),
+        )
         self._registry: Registry[SubagentJob] = registry
         self._task_manager: RunTaskManager = RunTaskManager()
         self._thread_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -136,6 +129,7 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
+        evaluation_config: EvaluationConfig | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path."""
         return cls(
@@ -147,6 +141,7 @@ class SubagentService(ApplicationService):
             ),
             max_concurrent=config.max_concurrent if max_concurrent is None else max_concurrent,
             event_bus=event_bus,
+            evaluation_config=evaluation_config,
         )
 
     @override
@@ -261,14 +256,85 @@ class SubagentService(ApplicationService):
     async def dispatch(
         self,
         subagent_name: str,
-        task: str,
+        prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
+        experiment_id: str | None = None,
+        run_dir: Path | None = None,
+        src_dir: Path | None = None,
+        report_path: Path | None = None,
+        plan_path: Path | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
     ) -> SubagentJob:
-        """Dispatch a task to a subagent and return the persisted job handle."""
+        """Snapshot new conversation context and dispatch it with experiment metadata.
+
+        Agent backends receive the saved job and build their own instructions.
+        Reuse the experiment's thread when resumable, omitting confirmed
+        prior context and the worker's own previous final response.
+        Standalone callers may supply a prompt instead of a conversation.
+        Evaluation stores the history but executes its exact process request.
+        After scheduling, return without yielding so the experiment service can
+        persist its lifecycle state before the backend invokes the job.
+        """
         backend = self._get_backend(subagent_name)
+        saved_messages = [message.model_copy(deep=True) for message in messages or ()]
+        metadata = dict(launch_metadata or {})
+        if experiment_id is not None:
+            if not experiment_id.strip() or run_dir is None or src_dir is None:
+                raise ValueError("Experiment dispatch requires an ID, run_dir, and src_dir.")
+            metadata["experiment_id"] = experiment_id
+            metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = subagent_name
+        paths = {
+            "run_dir": run_dir,
+            "src_dir": src_dir,
+            "report_path": report_path,
+            "plan_path": plan_path,
+        }
+        for name, path in paths.items():
+            if path is not None:
+                # Validate metadata paths before scheduling external work.
+                resolve_project_path(self._workspace_root, path)
+                metadata[name] = Path(path).as_posix()
+        if isinstance(backend, EvaluationProcessBackend):
+            if prompt is not None or thread_id is not None:
+                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
+            saved_run_dir = metadata.get("run_dir")
+            saved_src_dir = metadata.get("src_dir")
+            if not isinstance(saved_run_dir, str) or not isinstance(saved_src_dir, str):
+                raise ValueError("Evaluator dispatch requires experiment run and source directories.")
+            request = backend.prepare_request(Path(saved_run_dir), Path(saved_src_dir))
+            task = request.model_dump_json()
+            metadata.update(
+                evaluation_request_id=request.request_id,
+                evaluation_log_path=request.log_path.as_posix(),
+            )
+        else:
+            if messages is None and (prompt is None or not prompt.strip()):
+                raise ValueError(f"{subagent_name.capitalize()} dispatch requires a nonblank prompt.")
+            task = prompt or ""
+        launch_metadata = metadata
+        # One experiment keeps one session per resumable worker. Stopping a turn
+        # does not replace that session; an active session hits the busy guard.
+        saved_experiment_id = metadata.get("experiment_id")
+        experiment_jobs = []
+        if isinstance(saved_experiment_id, str):
+            experiment_jobs = [
+                job for job in self.list_jobs(launch_metadata={"experiment_id": saved_experiment_id})
+                if job.subagent == subagent_name
+            ]
+        if backend.resumable and experiment_jobs:
+            latest = max(
+                (job for job in experiment_jobs if job.thread_id is not None),
+                key=lambda job: job.created_at, default=None,
+            )
+            if latest is not None:
+                if thread_id is not None and thread_id != latest.thread_id:
+                    raise ValueError(
+                        f"Experiment {saved_experiment_id} already uses {subagent_name} thread {latest.thread_id}."
+                    )
+                thread_id = latest.thread_id
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -281,9 +347,39 @@ class SubagentService(ApplicationService):
                 if active_run_ids:
                     raise SubagentThreadBusyError(subagent_name, thread_id, active_run_ids)
                 active_thread_id = await backend.resume(thread_id)
+                # Only omit prior messages when the same thread actually resumes.
+                # A fresh session still needs its bounded experiment history.
+                previous = max(
+                    (job for job in experiment_jobs if job.thread_id == active_thread_id),
+                    key=lambda job: job.created_at, default=None,
+                )
+                if previous is not None and active_thread_id == thread_id:
+                    # A successful turn confirms its input was delivered. Other
+                    # terminal states may have stopped before delivery, so replay
+                    # that turn's input as well as messages saved while it ran.
+                    if previous.messages:
+                        replay_previous = previous.status is not SubagentJobStatus.DONE
+                        boundary = previous.messages[0 if replay_previous else -1].id
+                        start = next(
+                            (index + (0 if replay_previous else 1) for index, message in enumerate(saved_messages)
+                             if message.id == boundary),
+                            0,
+                        )
+                    else:
+                        # Empty turns have no message ID to use as a boundary.
+                        start = next(
+                            (index for index, message in enumerate(saved_messages)
+                             if message.created_at >= previous.created_at),
+                            len(saved_messages),
+                        )
+                    saved_messages = [
+                        message for message in saved_messages[start:]
+                        if message.id != f"worker:{previous.run_id}"
+                    ]
                 job = self._create_job(
                     subagent_name,
                     task,
+                    messages=saved_messages,
                     thread_id=active_thread_id,
                     launch_metadata=launch_metadata,
                     parent_run_id=parent_run_id,
@@ -293,6 +389,7 @@ class SubagentService(ApplicationService):
             job = self._create_job(
                 subagent_name,
                 task,
+                messages=saved_messages,
                 thread_id=active_thread_id,
                 launch_metadata=launch_metadata,
                 parent_run_id=parent_run_id,
@@ -301,7 +398,7 @@ class SubagentService(ApplicationService):
         if self._event_bus is not None:
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
 
-        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id, job.prompt))
+        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend, active_thread_id))
         _LOGGER.info(
             "Scheduled subagent job %s for %s on thread %s.",
             job.run_id,
@@ -313,12 +410,18 @@ class SubagentService(ApplicationService):
     async def continue_interrupted_job(
         self,
         run_id: str,
-        prompt: str,
+        prompt: str | None = None,
         *,
+        messages: Sequence[ConversationMessage] | None = None,
         launch_metadata: dict[str, object] | None = None,
     ) -> SubagentJob:
         """Continue an interrupted job as a new run on its existing subagent thread."""
         interrupted_job = self.get_job(run_id)
+        if (
+            interrupted_job.subagent == "evaluator"
+            or interrupted_job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == "evaluator"
+        ):
+            raise ValueError("Evaluation processes cannot be continued; dispatch a new evaluation attempt.")
         if interrupted_job.status is not SubagentJobStatus.INTERRUPTED:
             raise ValueError(
                 f"Only interrupted jobs can be continued. Job {run_id} has status {interrupted_job.status.value}."
@@ -330,6 +433,7 @@ class SubagentService(ApplicationService):
         continued_job = await self.dispatch(
             interrupted_job.subagent,
             prompt,
+            messages=messages,
             thread_id=interrupted_job.thread_id,
             launch_metadata={
                 **interrupted_job.launch_metadata,
@@ -352,6 +456,16 @@ class SubagentService(ApplicationService):
         # Serialize stopping with dispatches targeting the same thread.
         lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
         async with lock:
+            # A queued invocation must not start while backend cancellation
+            # yields, for example when rolling back an unaccepted dispatch.
+            for job in self._registry.list_all():
+                if (
+                    job.subagent == subagent_name
+                    and job.thread_id == thread_id
+                    and job.status is SubagentJobStatus.PENDING
+                    and not job.submission_started
+                ):
+                    self._task_manager.cancel(job.run_id)
             # Stop backend work before recording its active jobs as cancelled.
             await backend.stop(thread_id)
             cancelled_jobs: list[SubagentJob] = []
@@ -370,6 +484,14 @@ class SubagentService(ApplicationService):
                     self._flush_activity(job.run_id)
                     # The backend has stopped, so its local watcher is no longer needed.
                     self._task_manager.cancel(job.run_id)
+            # Finish the old turn's local cleanup before another dispatch can
+            # acquire this thread lock and reuse the same agent session.
+            for job in self._registry.list_all():
+                if (
+                    job.subagent == subagent_name and job.thread_id == thread_id
+                    and self._task_manager.owns(job.run_id)
+                ):
+                    await asyncio.gather(self._task_manager[job.run_id], return_exceptions=True)
         # Notify subscribers after every affected registry record is terminal.
         for job in cancelled_jobs:
             self._publish_job_terminal(job)
@@ -612,6 +734,7 @@ class SubagentService(ApplicationService):
         subagent_name: str,
         task: str,
         *,
+        messages: list[ConversationMessage] | None = None,
         thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
@@ -622,6 +745,7 @@ class SubagentService(ApplicationService):
             subagent=subagent_name,
             thread_id=thread_id,
             prompt=task,
+            messages=messages or [],
             launch_metadata=launch_metadata or {},
             parent_run_id=parent_run_id,
             submission_started=False,

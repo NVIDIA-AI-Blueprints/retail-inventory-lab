@@ -48,6 +48,7 @@ _READ_ONLY_ARENA_TOOLS = (
     "list_experiment_metrics",
     "get_experiment",
     "get_experiment_activity",
+    "get_experiment_messages",
     "list_subagents",
     "get_subagent_status",
     "get_subagent_job",
@@ -64,7 +65,8 @@ _MUTATING_ARENA_TOOLS = (
     "cancel_experiment",
     "finish_experiment",
     "block_experiment",
-    "dispatch_experiment_development",
+    "dispatch_experiment",
+    "add_experiment_message",
     "continue_experiment_job",
     "resolve_subagent_permission",
     "stop_subagent",
@@ -72,17 +74,24 @@ _MUTATING_ARENA_TOOLS = (
 )
 
 
-def create_project_files(project_root: Path, agent_types: tuple[str, ...]) -> None:
-    """Merge the packaged project skeleton into a project."""
+def create_project_files(
+    project_root: Path,
+    agent_types: tuple[str, ...],
+) -> None:
+    """Add the Inventory Lab project skeleton without replacing existing files."""
     _copy_template_tree(_PROJECT_TEMPLATE, project_root)
     for agent_type in agent_types:
         write_mcp_config(project_root, agent_type)
 
 
 def reinstall_project_guidance(project_root: Path) -> None:
-    """Refresh bundled guidance and retire merged skills, preserving custom skills."""
+    """Refresh bundled guidance and install missing project execution scripts."""
     agents_source = _PROJECT_TEMPLATE.joinpath("AGENTS.md")
     _write_text_if_changed(project_root / "AGENTS.md", agents_source.read_text(encoding="utf-8"))
+
+    # Execution scripts belong to the project once installed. In particular,
+    # retain site-specific SSH, staging, and scheduler commands during updates.
+    _copy_template_tree(_PROJECT_TEMPLATE.joinpath("evaluation"), project_root / "evaluation")
 
     skills_source = _PROJECT_TEMPLATE.joinpath(".agents", "skills")
     skills_target = project_root / ".agents" / "skills"
@@ -351,7 +360,10 @@ def _write_text_if_changed(target: Path, content: str) -> None:
     target.write_text(content, encoding="utf-8")
 
 
-def _copy_template_tree(source: Traversable, destination: Path) -> None:
+def _copy_template_tree(
+    source: Traversable,
+    destination: Path,
+) -> None:
     """Copy missing package resources recursively without replacing files."""
     destination.mkdir(parents=True, exist_ok=True)
     for entry in source.iterdir():
@@ -359,7 +371,7 @@ def _copy_template_tree(source: Traversable, destination: Path) -> None:
         if entry.is_dir():
             _copy_template_tree(entry, target)
             continue
-        if target.exists():
+        if target.exists() or target.is_symlink():
             continue
         target.write_bytes(entry.read_bytes())
         if target.suffix == ".sh":

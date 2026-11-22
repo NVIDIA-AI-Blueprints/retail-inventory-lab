@@ -488,6 +488,22 @@ class ExperimentConfig(BaseModel):
     metric_catalog: MetricCatalog = Field(default_factory=MetricCatalog)
 
 
+class EvaluationConfig(BaseModel):
+    """Choose the project runner used for newly dispatched evaluations."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    runner: list[str] = Field(default_factory=lambda: ["bash", "evaluation/run.sh"], min_length=1)
+
+    @field_validator("runner")
+    @classmethod
+    def _valid_runner(cls, arguments: list[str]) -> list[str]:
+        """Require explicit arguments suitable for process execution."""
+        if any(not argument.strip() or "\0" in argument for argument in arguments):
+            raise ValueError("evaluation runner arguments must be nonblank and contain no NUL characters")
+        return arguments
+
+
 class InventoryAgentConfig(BaseModel):
     """Top-level Inventory Agent configuration."""
 
@@ -495,6 +511,7 @@ class InventoryAgentConfig(BaseModel):
 
     judge: JudgeConfig
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig

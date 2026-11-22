@@ -107,7 +107,7 @@ def project_init(arguments: tuple[str, ...]) -> None:
     except OSError as exc:
         raise click.ClickException(f"unable to create project files in {project_root}: {exc}") from exc
 
-    # Install only the canonical remote package and forbid local project discovery.
+    # Install Inventory Lab without local project or workspace discovery.
     _run_uv(
         uv,
         project_root,
@@ -120,7 +120,6 @@ def project_init(arguments: tuple[str, ...]) -> None:
         _INVENTORY_LAB_REQUIREMENT,
     )
 
-    # Fetch upstream skills rather than maintaining copies in the project template.
     _install_cuopt_skills(npx, project_root)
 
     # Stage new projects and commit only when Git has a complete identity.

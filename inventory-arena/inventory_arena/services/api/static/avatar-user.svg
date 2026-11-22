@@ -1,0 +1,7 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" fill="none">
+  <circle cx="24" cy="24" r="24" fill="#ecfccb"/>
+  <circle cx="24" cy="18" r="6" fill="#4d7c0f"/>
+  <path d="M13 36v-2a11 11 0 0 1 22 0v2" fill="#4d7c0f"/>
+</svg>

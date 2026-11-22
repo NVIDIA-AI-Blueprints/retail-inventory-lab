@@ -12,7 +12,7 @@ For a hosted development environment with Slurm compute, start with
 - macOS, Linux, or Windows with WSL2.
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
-- Node.js/npm with `npx` for project initialization and developer integrations.
+- Node.js/npm with `npx` for Inventory Lab initialization and developer integrations.
 - A supported external manager and its credentials, plus credentials for the judge endpoint.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
@@ -90,7 +90,12 @@ cd ~/inventory-discovery
 Replace `codex` with your supported manager type, or select several types.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
-installs NVIDIA cuOpt workflow skills from the upstream repository through
+creates `evaluation/` with an Inventory Lab runner and protocol. Edit shared
+evaluation settings in `evaluation/run.sh`; they apply to every experiment in
+the project. See [evaluation runners](evaluation-runners.md) to customize the
+tool or configure SSH, file transfers, or Slurm.
+
+Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
 `npx`; network access to GitHub and npm is required. It does not install the
 cuOpt solver itself. Bundled and cuOpt skills live in `.agents/skills/` for every
 manager; selecting `claude-code` also creates a `.claude/skills` link to that
@@ -102,9 +107,13 @@ For details, see [project initialization](reference.md#project-initialization).
 The repository example checkout includes its guidance, MCP setup, and `.arena/`
 with four recorded experiments. From `retail-inventory-lab/examples/`, run
 `uv sync --python 3.13 --frozen` to set up its Python environment and local
-Inventory Lab dependency, then start Arena and your manager as shown below.
+Inventory Lab dependency. Then run `inventory-arena project update` to install
+missing `evaluation/` files and refresh bundled project guidance, including
+`AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
-project.
+project. Existing scripts and evaluator settings are preserved during update;
+migrate custom commands and any `evaluation.runner` override explicitly when
+adopting the new directory layout.
 
 ## Start Arena and Your Manager
 

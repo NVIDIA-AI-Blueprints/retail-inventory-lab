@@ -1,8 +1,17 @@
 # Configure Slurm Connections
 
 Arena and your manager run in the project workspace. Developer agents use SSH
-to stage files, submit Slurm jobs, and retrieve results. Cluster settings live
-in a project-local skill rather than Arena's service configuration.
+to stage files, submit Slurm jobs, and retrieve results. Record developer
+cluster settings in a project-local skill.
+
+When the chosen cluster scope includes Arena's official Evaluation stage,
+cluster setup also configures the project's `evaluation/run.sh` to stage inputs,
+submit and wait for the Slurm job, and retrieve its complete output. Keep a
+local evaluation runner local when the cluster is only for development or
+training. The default script does not inherit the developer's cluster setup.
+Follow the
+[evaluation runner contract](reference.md#evaluation-runner), including remote
+cancellation and receipt requirements.
 
 ## Basic Requirements
 
@@ -39,6 +48,7 @@ Transfer alias: <same as login, or separate alias>
 Cluster working directory: <absolute path>
 Local shared-storage path: <absolute path, or no shared mount; use rsync>
 Use the cluster for: <validation, training, evaluation, or other work>
+Official Arena Evaluation stage: <run on this cluster, or preserve current local/remote execution>
 Partition: <name, or discover an eligible partition>
 Slurm account / QoS / reservation: <values, not required, or discover>
 Maximum resources per job: <GPUs, CPUs, RAM, and nodes>
@@ -51,8 +61,21 @@ Verify SSH, storage/transfer paths, and the compute-node runtime. Run one
 small end-to-end allocation probe within these limits, then record its job
 ID, final status, logs, and verified GPU result when applicable. Create or
 update .agents/skills/my-slurm-cluster/SKILL.md with non-secret site facts,
-execution rules, and verification evidence. Ask for missing inputs rather
-than guessing. Stop after setup; training and policy experiments come later.
+execution rules, and verification evidence.
+
+If the chosen scope includes official Arena evaluation on this cluster, also
+update this project's evaluation/run.sh with the verified site setup. Follow
+the installed skill and Arena's evaluation runner contract. Preserve shared
+settings and protocol, stage and verify inputs, wait for the scheduler result,
+and collect the complete output locally before returning success. Handle
+cancellation of the runner's own remote job. If another evaluation location
+was chosen, preserve that choice.
+
+Verify launcher changes with syntax checks and mocked scheduler/transfer execution;
+do not run the official reserved evaluation during setup. Record the launcher
+changes and verification alongside the allocation-probe evidence. Ask for
+missing inputs rather than guessing. Stop after setup; training and policy
+experiments come later.
 ```
 
 The manager delegates execution through Arena. The developer uses

@@ -19,10 +19,6 @@ from .models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStat
 
 _JOB_STATUS_POLL_INTERVAL_SECONDS = 1.0
 _RESPONSE_SLUG_LENGTH = 64
-_DEVELOPER_PROMPT_TEMPLATE = """You are a developer agent working for Inventory Agent.
-Your persisted Arena job ID is {job_id}.
-
-{task}"""
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -78,30 +74,31 @@ class SubagentJobRunner:
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._workspace_root: Path = workspace_root.expanduser().resolve()
 
-    async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str, prompt: str) -> None:
+    async def run_job(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
         """Run a subagent prompt and keep the persisted job status updated."""
         # Capacity covers the backend submission and the entire active turn.
         async with self._capacity:
-            # Developer tasks are generated internally, so attach their durable role context before dispatch.
             job = self._get_job(run_id)
-            if job.subagent == "developer":
-                prompt = _DEVELOPER_PROMPT_TEMPLATE.format(job_id=job.run_id, task=prompt)
-
             # Persist the unsafe-to-redispatch boundary before calling the backend.
             _ = self._update_lifecycle(run_id, SubmissionStarted())
-            prompt_task = asyncio.create_task(backend.prompt(thread_id, prompt))
+            prompt_task = asyncio.create_task(backend.invoke(job))
+            try:
+                # Let the backend establish its active state before polling,
+                # so a prior turn cannot win the first observation.
+                await asyncio.sleep(0)
 
-            # Let the prompt establish its active-turn state before polling the
-            # backend, so a prior turn cannot win the first observation.
-            await asyncio.sleep(0)
-
-            # Capture backend status and durable IDs while the prompt is running.
-            while not prompt_task.done():
-                await self._refresh_job_status(run_id, backend, thread_id)
-                if prompt_task.done():
-                    break
-                _ = await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
-            await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
+                while not prompt_task.done():
+                    await self._refresh_job_status(run_id, backend, thread_id)
+                    if prompt_task.done():
+                        break
+                    _ = await asyncio.wait({prompt_task}, timeout=_JOB_STATUS_POLL_INTERVAL_SECONDS)
+                await self.watch_job(run_id, backend, prompt_task, acquire_capacity=False)
+            except asyncio.CancelledError:
+                # A task created separately is not cancelled by asyncio.wait.
+                # Await its cleanup before releasing execution capacity.
+                prompt_task.cancel()
+                await asyncio.gather(prompt_task, return_exceptions=True)
+                raise
 
     async def _refresh_job_status(self, run_id: str, backend: SubagentBackend, thread_id: str) -> None:
         """Refresh one job status from the backend."""
@@ -179,7 +176,6 @@ class SubagentJobRunner:
                     .relative_to(self._workspace_root)
                     .as_posix()
                 )
-                result = f"Subagent result saved to {response_path}."
             except ValueError as exc:
                 _ = self._update_lifecycle(run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)))
                 return

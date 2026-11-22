@@ -1,12 +1,16 @@
 ---
 name: run-slurm-cluster
-description: Set up site-specific Slurm access and memory, and run developer-owned validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
+description: Set up site-specific Slurm access, memory, and project evaluation launchers, and run developer-owned validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
 ---
 
 # Run Slurm Cluster
 
 Use local edits, safe staging, an allocation probe, and validation proportional
 to the change before scaling up. Treat every cluster as site-specific.
+
+For Arena experiments, developer-owned evaluation means development checks on
+separate seeds and output paths. Official reserved evaluation runs through the
+project's shared runner after the developer finishes, including any Slurm work.
 
 ## Resolve This Skill
 
@@ -28,6 +32,13 @@ cluster access or create/update `my-slurm-cluster`. It covers the required user
 inputs, SSH configuration permissions, site discovery, persistent project
 memory, and an end-to-end GPU probe. For later runs, reuse that site's memory
 and check current availability within its recorded limits.
+
+Setup also updates the project's `evaluation/run.sh` to follow the selected
+official evaluation location. When evaluation uses this cluster, configure its
+staging, submission, waiting, result collection, and cancellation; recording
+site memory alone does not configure the launcher. Preserve an explicit choice
+to evaluate locally or elsewhere. Validate the launcher without running a
+reserved official evaluation during setup.
 
 ## Establish the Approved Site Scope
 
@@ -75,8 +86,9 @@ Read `references/site-and-containers.md` for new-site and container details.
    possible, sync the fix, and rerun the smallest confirming job.
 7. Scale only when the requested work needs it and environment, data, code,
    checkpoint/bundle, and evaluation paths have evidence at the smaller tier.
-   Readability refactors do not require full retraining. Use
-   `inventory-policy-development` for the appropriate validation scope.
+   Readability refactors do not require full retraining. Use the project's
+   domain guidance for validation scope; Inventory Lab projects can use
+   `inventory-policy-development` when it is installed.
 
 Keep run inputs stable while jobs are active, including on shared storage. Set
 the job working directory explicitly; a path on the editing machine is not
@@ -101,6 +113,13 @@ The helper excludes Git metadata, environments, caches, run outputs, and dotenv
 files by default while preserving `.env.example`. Add site-specific exclusions
 as needed. For a small partial sync, preserve repository-relative paths with
 `rsync -aR`; never flatten files into the remote repository root.
+
+For Arena's official stage, first export the selected candidate into a real
+`policy-bundle/` directory with regular files and real subdirectories. Symlinks
+in the handoff path or contents are rejected even inside the project; copying
+their targets only during remote transfer does not repair a linked local
+handoff. Follow the explicit bundle-staging contract in
+[cluster-setup.md](references/cluster-setup.md).
 
 `--delete` additionally requires `--confirm-delete`. Inspect the dry run and get
 explicit approval before using both flags.

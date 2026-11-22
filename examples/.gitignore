@@ -46,10 +46,14 @@ htmlcov/
 # Logs
 *.log
 
-# Keep the output directory, but never track generated runs.
+# Keep final policy bundles; ignore other generated run artifacts.
 !/runs/
 /runs/*
 !/runs/.gitkeep
+!/runs/*/
+/runs/*/*
+!/runs/*/policy-bundle/
+!/runs/*/policy-bundle/**
 
 # Selected small checkpoints are explicit example inputs.
 !/src/ppo-graph-cuopt-refinement/assets/*.pt

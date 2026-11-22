@@ -13,7 +13,7 @@ from typing import Literal, Protocol, TypeAlias
 
 from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, SubagentPermissionOption
 
-SubagentBackendType: TypeAlias = Literal["acp"]
+SubagentBackendType: TypeAlias = Literal["acp", "process"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
 SubagentTurnState: TypeAlias = Literal["completed", "cancelled", "failed"]
 
@@ -31,18 +31,6 @@ class SubagentActivityUpdate:
 
 
 SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
-
-
-class SubagentOperationNotSupported(RuntimeError):
-    """Raised when a backend does not support a requested operation."""
-
-
-class SubagentPermissionError(RuntimeError):
-    """Raised when a pending permission request cannot be resolved."""
-
-
-class SubagentNotConnectedError(RuntimeError):
-    """Raised when a backend operation needs a running connection."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,8 +113,8 @@ class SubagentBackend(Protocol):
         """Resume a thread and return the active thread ID."""
         ...
 
-    async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
-        """Send a prompt and return when a response is received."""
+    async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+        """Execute persisted work with the backend's required job context."""
         ...
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:

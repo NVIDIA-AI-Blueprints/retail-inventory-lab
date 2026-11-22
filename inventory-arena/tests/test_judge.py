@@ -87,8 +87,23 @@ def test_build_judge_graph_uses_tools_without_structured_output(monkeypatch) -> 
     prompt = " ".join(str(captured["system_prompt"]).split())
     assert "use `read_file` to read the experiment plan" in prompt
     assert "resulting experiment report" in prompt
-    assert "During every evaluation, call exactly one lifecycle tool:" in prompt
-    assert "Once a lifecycle tool succeeds, end the evaluation" in prompt
+    assert "During every review, call exactly one lifecycle tool:" in prompt
+    assert "Once a lifecycle tool succeeds, end the review" in prompt
+    assert "`dispatch_experiment`" in prompt
+    assert 'subagent="developer"' in prompt
+    assert 'subagent="evaluator"' in prompt
+    assert "own native development evaluation" in prompt
+    assert "Every dispatched agent receives the saved conversation" in prompt
+    assert "Your final decision message is saved to the conversation automatically" in prompt
+    assert "`evaluation/run.sh`" in prompt
+    assert "Evaluation uses explicit code execution without an agent or model" in prompt
+    assert "configured project runner" in prompt
+    assert "project's root `evaluation/` directory" in prompt
+    assert "config_path" not in prompt
+    assert "`inputs`" not in prompt
+    assert "`<experiment.run_dir_path>/policy-bundle`" in prompt
+    assert "`metadata.settings`" in prompt
+    assert "the backend does not interpret candidate files" in prompt
     assert "Make no further tool calls." in prompt
     assert "finish_experiment" in prompt
     assert "cancel_experiment" in prompt

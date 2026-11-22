@@ -118,3 +118,62 @@ simulator-owned metric definitions. An adapter must document observation,
 reward, reset/bootstrap, RNG, and action semantics; replacing it with a native
 adapter is valid only when those contracts match. Report a rejected checkpoint
 selection as a rejection rather than a successful policy result.
+
+## Development Evaluation and Official Handoff
+
+When implementing or training a policy, run native development evaluation after
+export and reload. Use maintained example entry points or inspect
+`uv run python -m inventory_lab.evaluation --help`. Supply the frozen bundle,
+scenario, a separate development protocol, matching horizon, explicit runtime,
+and a fresh development output directory. Use native aggregation and metrics;
+training reward or a successful export alone is insufficient evidence.
+
+Keep development protocols under a clearly named project path such as
+`configs/evaluation/development.yaml`, with seeds disjoint from training and
+reserved official evaluation. Store generated evidence under
+`runs/<slug>/development/<run-id>/`. Match scenario, warmup, measurement, seeds,
+batch grouping, and code for candidate, parent, and heuristic comparisons.
+Record bounded windows explicitly. Total cost is per measured trajectory,
+averaged across episodes; a shorter measurement window is not evidence of a
+better policy than a historical year-long total.
+
+For Arena's official stage, use the bundle contract described in
+[policy-design.md](policy-design.md#arena-evaluator-bundles). The root
+`evaluation/` directory owns the shared official program and protocol. Read the
+actual `evaluation/run.sh` and its referenced files to identify scenario,
+horizon, device, batching, policy RNG seed, and reserved episode labels. These
+values are project settings, not universal defaults or per-experiment choices.
+Do not run the reserved protocol during development, change its settings to fit
+a candidate, or write outputs into an official attempt directory.
+
+Finish the report with development measurements, limitations, and the fixed
+handoff at `<experiment.run_dir_path>/policy-bundle`, normally
+`runs/<slug>/policy-bundle`. Include `policy.py` with `load_policy(bundle_dir)`
+and every asset needed for inference; no manifest is required. Export regular
+files into a real directory, with no symlinks in the handoff path or contents,
+including nested assets. Use the project's Git LFS rules when tracking binary
+files. Reload that folder as part of development validation.
+
+After the developer finishes, the judge calls
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`. No input paths
+or per-experiment official settings are accepted. Manager-issued development
+work uses the same tool with `subagent="developer"` and optional `message` and
+`thread_id`. Messages join the shared history received by workers and the judge;
+the evaluation backend ignores it. The developer does not dispatch official
+evaluation or finalize the experiment.
+
+The project adapter hashes the evaluation directory and policy folder,
+excluding prior `eval/` outputs and caches. Arena invokes the project runner
+with absolute experiment run and source directories; the script owns input
+validation and hashing. The default Inventory Lab
+adapter executes the native evaluator and publishes a generic receipt with
+actual input hashes. Each attempt under `policy-bundle/eval/<request-id>/`
+contains `evaluation.json`, `native/`, and `settings.json`. Effective settings
+and the protocol hash appear in both `settings.json` and receipt
+`metadata.settings`; input hashes identify the policy and evaluation files.
+Repeated evaluations retain previous attempts.
+
+The runner may use SSH or Slurm and must collect complete output locally before
+returning zero. Official metrics come from the completed evaluator job's JSON
+final response (`result_path` identifies the saved receipt), independently of the developer's runtime and report.
+Leave them pending until available; never fabricate or overwrite a receipt.

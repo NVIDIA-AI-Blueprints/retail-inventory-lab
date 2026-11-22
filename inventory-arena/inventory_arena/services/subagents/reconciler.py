@@ -59,9 +59,27 @@ class SubagentServiceReconciler:
                 )
                 continue
 
-            # The backend decides what its persisted identifiers and remote state mean.
             try:
-                outcome = await backend.reconcile(job.model_copy(deep=True))
+                experiment_id = job.launch_metadata.get("experiment_id")
+                if (
+                    job.status is SubagentJobStatus.PENDING
+                    and not job.submission_started
+                    and job.remote_job_id is None
+                    and isinstance(experiment_id, str)
+                    and experiment_id.strip()
+                ):
+                    # The job can be durable before its experiment's board
+                    # update. A restart cannot prove that dispatch finished.
+                    outcome = SubagentReconciliation(
+                        action=SubagentReconciliationAction.INTERRUPT,
+                        reason=(
+                            "Experiment dispatch may have stopped before its board state was saved. "
+                            "The judge must retry this work through experiment dispatch."
+                        ),
+                    )
+                else:
+                    # Backends own recovery for submitted and standalone work.
+                    outcome = await backend.reconcile(job.model_copy(deep=True))
             except Exception as exc:
                 _LOGGER.exception("Backend reconciliation failed for subagent job %s.", job.run_id)
                 reason = f"backend reconciliation failed: {exc}"
@@ -152,8 +170,9 @@ class SubagentServiceReconciler:
         thread_id = outcome.thread_id or job.thread_id
         if thread_id is None:
             thread_id = await backend.new()
-            job = self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
-        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id, job.prompt))
+        if job.thread_id != thread_id:
+            self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
+        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id))
 
     def _apply_monitor(
         self,

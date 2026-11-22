@@ -12,6 +12,7 @@ simulation support algorithmic discovery.
 3. [Configure Slurm connections](arena/slurm.md): access requirements and a manager-agent setup prompt.
 4. [Operate Arena](arena/operations.md): services, tracing, permissions, failures, and recovery.
 5. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
+6. [Evaluation runners](arena/evaluation-runners.md): evaluation files, shared settings, and customization.
 
 ## Deployment
 

@@ -1,0 +1,52 @@
+{
+  "artifacts": {
+    "evaluator": "evaluator",
+    "native_outputs": "native",
+    "native_receipt": "native/evaluation.json",
+    "settings": "settings.json"
+  },
+  "input_hashes": {
+    "evaluation/evaluate_inventory_lab.py": "b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064",
+    "evaluation/evaluation_contract.py": "ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f",
+    "evaluation/protocol.yaml": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+    "evaluation/run.sh": "fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/assets/parent-policy.json": "4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/assets/policy.json": "70919fc928578af285420a9dd0bc097c81506a2ef4c56c513b5fe0ed2db9aeca",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/assets/protocol.json": "f694f3eb267bcbde14e14ab72c3a15b1df6878444c15a69a845eab8439c5f888",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/assets/solver-settings.json": "a90162eb08ec4b20fdd8ca9b76cba69858ecd4ce1daa0b2614aa123420719736",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/cuopt_policy.py": "09eb99d86b66ea786bcbed4c6421fe4ba9edc79547d72250f3ec17b79d7ee03e",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/policy.py": "f3242ca84784bae1f6bda1bcb2a6c74f2484e600fef88cdff64dc44ec5eb3ad2",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/solver-runtime/pyproject.toml": "2aa5d9de7ad9e6e413682d9b7670a1e47838ac6188289fa2fefd53dc8553f030",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/solver-runtime/uv.lock": "f2c71ca488303ba4ff18c43df744623b434b9837e411ee552fa66e28eab8b741",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/solver_client.py": "10403299209bc8e65dde92db315ff8ec06902f39b49700a12e84384994d2d164",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/solver_worker.py": "6d8b32572c9550a80e269fd7f60473ad76c2b0edc15fa9dbef670fda4c3f848c",
+    "runs/cuopt-multiechelon-optimization/policy-bundle/tuned_ss_policy.py": "96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900"
+  },
+  "metadata": {
+    "bundle_hash": "a83409dbe237269a7b1cfa42d6ed6a4213632e40ea77f483aa34730e61c7a32d",
+    "evaluator": "inventory-lab",
+    "settings": {
+      "device": "cuda",
+      "horizon": 545,
+      "num_envs": 32,
+      "policy_seed": 42,
+      "protocol": "evaluation/protocol.yaml",
+      "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+      "scenario": "constrained_economic_sku_classes"
+    }
+  },
+  "metrics": {
+    "cvar_95": 19488776.68,
+    "cvar_95_total_cost": 19488776.68,
+    "fill_rate": 0.9649714193344117,
+    "mean_fill_rate_percentage": 96.49714193344117,
+    "mean_service_level_percentage": 95.81986240744591,
+    "mean_total_cost": 19394927.11,
+    "service_level": 0.9581986240744591,
+    "total_cost": 19394927.11,
+    "total_cost_std": 44231.76457616651
+  },
+  "request_id": "1c357dc6-dd5f-409e-96e7-45f77dab362e",
+  "schema_version": 1,
+  "status": "complete"
+}

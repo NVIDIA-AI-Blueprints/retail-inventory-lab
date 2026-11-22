@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Dashboard read models composed from owning services."""
+"""Dashboard request and response models composed from owning services."""
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..experiments import Experiment
+from ..experiments import Experiment, ExperimentSubagent
+from ..experiments.conversation import ConversationMessage
 from ..inbox import JudgeInboxItem
 from ..subagents import SubagentActivity, SubagentJob
 
@@ -26,13 +27,43 @@ class ExperimentSummary(Experiment):
 
 
 class ExperimentActivity(BaseModel):
-    """Experiment state with its resolved developer jobs."""
+    """Experiment conversation, artifacts, and linked worker executions."""
 
     experiment: ExperimentSummary
+    messages: list[ConversationMessage] = Field(default_factory=list)
     developer_jobs: list[SubagentJob]
+    evaluator_jobs: list[SubagentJob] = Field(default_factory=list)
     blocked_judge_items: list[JudgeInboxItem]
     plan_markdown: str | None = None
     report_markdown: str | None = None
+
+
+class ExperimentDispatch(BaseModel):
+    """Select a worker and optionally add instructions to the conversation."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subagent: ExperimentSubagent
+    message: str | None = None
+    message_id: str | None = None
+    thread_id: str | None = None
+
+
+class ExperimentMessageCreate(BaseModel):
+    """Add one user message without starting a worker."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    content: str = Field(min_length=1)
+    message_id: str | None = None
+
+
+class ExperimentDispatchReceipt(BaseModel):
+    """Acknowledge asynchronous work with the persisted experiment and job."""
+
+    experiment: Experiment
+    job: SubagentJob
+    message: str
 
 
 class SubagentJobDetail(BaseModel):

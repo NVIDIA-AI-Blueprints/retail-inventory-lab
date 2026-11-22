@@ -66,6 +66,13 @@ the MCP and ACP connections between agents and Arena.
 | `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
 | `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
+Arena service packages generally use `errors.py` for exceptions, `events.py`
+for notifications, `models.py` for data structures, `service.py` for behavior
+and state ownership, `reconciler.py` for recovering external work after a
+restart, and `operations.py` for adapting service calls for API or MCP callers.
+Each file is optional: a service includes only the pieces it needs and may add
+other files, such as prompt builders or backend implementations.
+
 Project skills own agent operating instructions; user documentation explains
 workflows without duplicating those instructions.
 
@@ -89,9 +96,61 @@ state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
 The judge inbox consumes completed experiment-job events, persists work FIFO by
 experiment, and invokes the judge. The judge discovers and calls lifecycle tools
-through an in-process MCP client, so manager and judge mutations use the same
-transport contract. Durable blocks wait for explicit manager recovery through
-Arena.
+through Arena's restricted `/mcp-judge/` endpoint. Manager and judge tools share
+the same owning services; the judge endpoint permits one successful lifecycle
+action per active review. Durable blocks wait for explicit manager recovery
+through Arena.
+
+### Subagent Execution
+
+The service selects a backend from its dictionary and passes it into the
+scheduled runner coroutine. The three runner boxes below are concurrent calls
+on one `SubagentJobRunner` instance. Each ACP backend instance has its own
+client and server subprocess.
+
+```mermaid
+flowchart TB
+    Service["service.SubagentService"]
+    Registry[("registry.Registry")]
+    Backends["backend dict"]
+    Tasks["task_manager.RunTaskManager"]
+
+    Runner1["runner.SubagentJobRunner<br/>task 1"]
+    Runner2["runner.SubagentJobRunner<br/>task 2"]
+    Runner3["runner.SubagentJobRunner<br/>task 3"]
+
+    ACP1["acp.backend.ACPSubagentBackend<br/>#1"]
+    ACP2["acp.backend.ACPSubagentBackend<br/>#2"]
+    Eval["evaluation.backend.EvaluationProcessBackend"]
+
+    Client1["acp.client._ACPBackendClient<br/>#1"]
+    Client2["acp.client._ACPBackendClient<br/>#2"]
+    Server1["ACP server subprocess #1"]
+    Server2["ACP server subprocess #2"]
+    EvalProcess["External subprocess<br/>evaluation/run.sh"]
+
+    Service -->|reads and saves jobs| Registry
+    Service -->|owns and selects from| Backends
+    Service -->|schedules work with selected backend| Tasks
+
+    Tasks -->|runs coroutine| Runner1
+    Tasks -->|runs coroutine| Runner2
+    Tasks -->|runs coroutine| Runner3
+
+    Backends -->|contains| ACP1
+    Backends -->|contains| ACP2
+    Backends -->|contains| Eval
+
+    Runner1 -->|invokes and monitors| ACP1
+    Runner2 -->|invokes and monitors| ACP2
+    Runner3 -->|invokes and monitors| Eval
+
+    ACP1 -->|owns| Client1
+    ACP2 -->|owns| Client2
+    Client1 <-->|via ACP connection| Server1
+    Client2 <-->|via ACP connection| Server2
+    Eval -->|launches and monitors| EvalProcess
+```
 
 ### Manager and Worker Boundary
 
@@ -102,8 +161,24 @@ advance subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
 Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. The subagent service is the only component that communicates directly
-with those backends.
+Code. Evaluation jobs use a built-in process backend to launch the configured
+runner with explicit arguments from a persisted, typed request. The default is
+`bash evaluation/run.sh` with the experiment's absolute run and source
+directories. Project scripts own input validation, hashing, settings, and result
+files. Stdout becomes the final job response; stderr is retained in the log.
+Inventory Lab is the default adapter, using the `policy-bundle/` convention. See
+the [runner contract](../arena/reference.md#evaluation-runner).
+
+The implementation lives in `services/subagents/backends/evaluation/`:
+`backend.py` manages execution, while `contract.py` defines the saved invocation
+request. Agent prompt builders live in `services/subagents/prompts.py`. Experiment
+models validate only the response's `status`, `request_id`, and finite numeric
+`metrics`; other JSON fields remain project-owned.
+
+Evaluation uses no model or ACP session. The subagent service owns execution,
+logs, cancellation, and recovery for both kinds of jobs. The runner starts
+locally and owns any SSH/Slurm execution, remote cleanup, and result collection;
+developer ACP execution settings do not apply to it.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 `WAITING` until the request is resolved.
 
@@ -114,8 +189,11 @@ call at a time, has no checkpointer or subagents, and does not share manager
 history. Its filesystem backend supplies repository access, while tool-boundary
 middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
 `glob`, and `grep`), metric definitions, and lifecycle tools discovered from
-Arena MCP. The MCP client and judge graph are created when the application
-starts so their sessions remain on Arena's serving event loop.
+the restricted Arena MCP catalog. The judge inbox owns the per-review action
+allowance, enforced by MCP middleware for both developer and evaluator dispatch.
+Failed actions remain retryable; a second successful action is rejected. The
+MCP client and judge graph are created when the application starts so their
+sessions remain on Arena's serving event loop.
 
 ### Persistence
 
@@ -138,9 +216,32 @@ commands.
 ### Experiment Progression
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
-dispatches one initial developer after approval. Each completed job enters the
-judge inbox. The judge may request one next worker, finish the experiment
-successfully, cancel it as failed, or block for human intervention. Each action
+dispatches one initial developer after approval with `dispatch_experiment` and
+`subagent="developer"`, moving to `DEVELOP`. That job must run its own native
+development evaluation, including smoke checks and, where applicable, a matched
+baseline comparison at an appropriate budget, on seeds separate from the
+official protocol. It labels bounded checks, publishes a portable final
+candidate at `<experiment.run_dir_path>/policy-bundle`, and writes a report.
+The default project runner requires real directories and regular files throughout
+the handoff's project-relative path and contents. Project adapters define
+candidate contents; the [Inventory Lab contract](../lab/evaluation.md#bundle-contract)
+uses `policy.py`.
+
+After development completes, the judge dispatches `subagent="evaluator"`,
+moving to `EVALUATE`. Arena persists the request and collects a generic receipt
+without editing the developer's report. Each Inventory Lab attempt has a
+separate directory under `policy-bundle/eval/<request-id>/`, retaining metrics,
+input hashes, effective settings, and native results.
+Previous attempt artifacts remain available.
+
+Each completed job enters the judge inbox. The judge may request development or
+evaluation work, finish the experiment successfully once the evaluation receipt
+and report are complete, cancel it as failed, or block for human intervention.
+Finalization validates submitted metrics against the receipt. The judge reads
+the developer's report independently; copying final metrics into it is optional.
+Arena owns the request, lifecycle, and generic receipt validation. Project
+adapters own tool-specific commands and schemas; Inventory Lab owns policy
+loading, simulation, and metric calculation for its adapter. Each lifecycle action
 is performed directly through Arena MCP.
 
 Services publish lifecycle events, expose typed models, and reconcile owned

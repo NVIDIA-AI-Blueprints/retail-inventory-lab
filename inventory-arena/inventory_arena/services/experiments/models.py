@@ -14,11 +14,15 @@ from uuid import uuid4
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
+from ..subagents.backends.evaluation.contract import EvaluationRequest
+from .conversation import ConversationMessage as ConversationMessage
+
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
+ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
 
 
 def _json_number(value: object) -> float:
-    """Reject coercible non-JSON numbers before Pydantic can normalize them."""
+    """Reject coercible values and nonfinite numbers in reported metrics."""
     if type(value) not in (int, float):
         raise ValueError("Metric values must be finite JSON numbers")
     try:
@@ -31,6 +35,20 @@ def _json_number(value: object) -> float:
 
 
 MetricValue = Annotated[float, BeforeValidator(_json_number)]
+
+
+class EvaluationResult(BaseModel):
+    """Validate the evaluation fields needed to finalize an experiment.
+
+    Runner-specific provenance remains in the job's saved JSON response and is
+    ignored here. The runner owns its format and validation.
+    """
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    status: Literal["complete"]
+    request_id: str = Field(min_length=1)
+    metrics: dict[str, MetricValue]
 
 
 class ExperimentStatus(StrEnum):
@@ -53,6 +71,7 @@ class ExperimentStatus(StrEnum):
         "neutral",
     )
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
+    EVALUATE = ("EVALUATE", "Evaluate the frozen candidate with the configured runner and persist its results.", "info")
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",
@@ -77,6 +96,8 @@ class Experiment(BaseModel):
     run_dir_path: Path | None = Field(default=None, description="Run directory relative to the project root.")
     report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
+    evaluation: EvaluationRequest | None = None
+    messages: list[ConversationMessage] = Field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         """Return the JSON-compatible experiment representation."""

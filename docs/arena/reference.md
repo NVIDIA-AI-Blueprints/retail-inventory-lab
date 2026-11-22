@@ -11,8 +11,8 @@
 | `inventory-arena logs [--tail N] [-f]` | Show recent Arena entries from `arena.log`, or follow new entries. |
 | `inventory-arena edit config` | Create, edit, and validate the active YAML configuration. |
 | `inventory-arena edit secrets` | Create, edit, and validate the active dotenv file. |
-| `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with the selected agents' Arena MCP configurations and Inventory Lab dependency. |
-| `inventory-arena project update` | Reinstall bundled skills and `AGENTS.md`, then verify every detected harness MCP configuration. |
+| `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with selected manager MCP configurations and Inventory Lab evaluation scripts. |
+| `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
 
@@ -39,20 +39,23 @@ judge:
 experiments:
   metric_catalog:
     metrics:
-      - key: reward
-        label: Mean reward
-        format: number
-        direction: maximize
-        display_order: 0
-        leaderboard_priority: 1
-      - key: latency_ms
-        label: Evaluation latency
-        unit: ms
+      - key: mean_total_cost
+        label: Mean total cost
         format: number
         minimum: 0
         direction: minimize
+        display_order: 0
+        leaderboard_priority: 1
+      - key: mean_fill_rate_percentage
+        label: Mean fill rate
+        format: percentage
+        minimum: 0
+        maximum: 100
+        direction: maximize
         display_order: 1
         leaderboard_priority: 2
+evaluation:
+  runner: [bash, evaluation/run.sh]
 api:
   host: 127.0.0.1
   port: 57341
@@ -77,7 +80,9 @@ subagents:
 - `experiments` (optional): configures the metric catalog used to validate,
   persist, rank, and display experiment results. `metric_catalog.metrics` is an
   ordered list of definitions. Omitting `experiments` uses the five Inventory
-  Lab metrics; set `metrics: []` to disable result metrics.
+  Lab metrics; set `metrics: []` to disable result metrics. Configured keys must
+  be present in the evaluator receipt; configuring a key does not add a metric
+  calculation to the project's evaluation tool.
 - Each metric requires a lowercase underscore-separated `key`, human-readable
   `label`, `format` (`number` or `percentage`), `direction` (`minimize`,
   `maximize`, or `none`), and unique nonnegative `display_order`. Optional
@@ -85,6 +90,12 @@ subagents:
   `leaderboard_priority`. A nonempty catalog requires exactly one priority `1`
   metric. Percentage metrics require bounds within `0` through `100`, cannot
   specify a unit, and store percentage points rather than fractions.
+- `evaluation` (optional): `runner` is a nonempty command argument list that
+  defaults to `[bash, evaluation/run.sh]`. Arena appends the absolute experiment
+  run and source directory paths, in that order. Project initialization installs the default
+  script in the root `evaluation/` directory. Shared evaluation settings are
+  constants in that script, passed to its adapter as CLI flags; no separate
+  evaluator config file is needed. See the [runner contract](#evaluation-runner).
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `57341`. The service hosts the Dashboard, experiment API, health and readiness
   checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
@@ -95,7 +106,8 @@ subagents:
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required and supports `codex`,
   `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
-  `developer_description` is optional.
+  `developer_description` is optional. The explicit evaluation stage uses
+  Arena's built-in process backend, separately configured by `evaluation`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
   `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
@@ -219,9 +231,9 @@ with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
 
 Experiment artifact paths and cached response paths are stored and exposed
-relative to the project root. Absolute inputs inside that root are normalized;
-relative inputs are interpreted from the root, not the process working
-directory. Traversal and symlinks resolving outside the root are rejected,
+relative to the project root. Absolute artifact paths inside that root are
+normalized; relative paths are interpreted from the project root, not the
+process working directory. Traversal and symlinks resolving outside the root are rejected,
 including for response-cache directories. Free-form prompt and response text
 is not rewritten.
 
@@ -233,21 +245,36 @@ inventory-arena project init AGENT_TYPE... [PATH]
 
 Leading arguments select one or more coding-agent MCP configurations. Supported values
 are `codex`, `claude-code`, `dcode`, `opencode`, `zed`, `cursor`, `gemini-cli`,
-and `vscode-copilot`. The path defaults to `.`. The command requires uv,
-Git, and Node.js/npm (`npx`). It creates a standalone, non-package Python project with a local `.venv`,
-`pyproject.toml`, and `uv.lock`.
+and `vscode-copilot`. The path defaults to `.`. The command requires uv, Git,
+and Node.js/npm (`npx`). It creates a standalone, non-package Python project with
+`pyproject.toml`. Dependency installation creates `.venv` and `uv.lock`.
 It also creates `.arena/.gitkeep`, so an initialized project stays discoverable
 after committing and cloning it, even before it has experiment records.
-It installs `inventory-lab` from the canonical remote Git repository without
-installing the generated project, parent workspace members, or local folders.
+Initialization installs `inventory-lab` from the
+canonical remote Git repository without installing the generated project,
+parent workspace members, or local folders.
 Run project Python commands through `uv run` and keep shared dependencies in
-the generated `pyproject.toml`. New projects include the
+the generated `pyproject.toml`. Projects include the
 `inventory-agent-manager`, `inventory-policy-development`, `python-development`,
 `run-slurm-cluster`, and `sequential-decision-analytics` skills under
 `.agents/skills/`. The manager contract and its Arena lifecycle reference live
 in `inventory-agent-manager`; the generated `AGENTS.md` defaults unspecified
 sessions to that manager skill while keeping the detailed contract out of
 always-loaded guidance.
+
+Initialization installs `evaluation/run.sh`, the Inventory Lab adapter,
+and `evaluation/evaluation_contract.py`. The adapter is
+`evaluation/evaluate_inventory_lab.py`, with a shared `evaluation/protocol.yaml`.
+Its default protocol has 90 warmup days and 365 measurement days, for a 455-day
+horizon. To use another tool, edit the installed `evaluation/` files and
+configure an appropriate metric catalog afterward.
+See [evaluation runners](evaluation-runners.md) for the installed files and customization guidance.
+Customize the runner for your execution environment, or configure
+`evaluation.runner` to invoke another command. Init
+preserves existing evaluation files. `project update` adds missing files under
+`evaluation/` and preserves existing scripts and settings, including files from
+the older layout. It does not delete those files or migrate custom commands or
+`evaluation.runner` overrides; update them explicitly when adopting this layout.
 
 Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
@@ -265,8 +292,8 @@ project to refresh installed upstream skills.
 Initialization is additive and idempotent. It preserves existing files, merges
 missing entries into valid JSON client configuration, appends a missing Arena
 server to Codex TOML, and skips `uv init` when `pyproject.toml` already exists.
-It still runs `uv add` to ensure the remote `inventory-lab` dependency is
-present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
+It also runs `uv add` to ensure the remote `inventory-lab`
+dependency is present and reruns the upstream cuOpt skills installer. An existing `.gitignore`
 is left unchanged; when absent, the packaged default is created.
 An existing `AGENTS.md` is also left unchanged; when absent,
 the packaged shared project guidance is created. Existing conflicting values are
@@ -306,6 +333,177 @@ subagent activity and permissions, and blocked-judge recovery. Call
 `list_pending_subagent_permissions` and `resolve_subagent_permission` for the
 user's selected permission option. Query and mutation tools retain `query`
 and `mutation` tags. Expected domain errors return MCP tool errors.
+
+### Dispatch experiment work
+
+`dispatch_experiment` selects the worker role for a linked experiment job:
+
+| Argument | Meaning |
+| --- | --- |
+| `experiment_id` | Existing experiment identifier. |
+| `subagent` | Required role: `developer` or `evaluator`. |
+| `message` | Optional message to append to the experiment conversation before dispatch. |
+| `thread_id` | Optional existing developer thread; must match the experiment's saved thread once assigned. Resumable workers reuse it automatically. Omit for `evaluator`. |
+
+The saved conversation contains user messages, worker final responses, and
+judge replies. Each experiment keeps the same thread for a resumable worker,
+including after cancellation, interruption, or failure. Dispatching while that
+thread is active reports it as busy. A resumed worker receives only messages
+not already supplied to that thread, excluding its own previous final response.
+Messages saved while the worker was running are included in its next turn. After cancellation,
+interruption, or failure, Arena also replays that turn's input because delivery
+may not have completed. Fresh threads
+receive recent history. Arena supplies at most 40,000 conversation characters
+per invocation, preserving the latest user instruction and recent whole messages
+where possible. An oversized instruction is explicitly truncated. The full
+conversation remains available in the Dashboard. Evaluation ignores conversation
+history and executes the configured project runner.
+
+Use the read-only `get_experiment_messages(experiment_id, offset=0, limit=40000)`
+tool to read omitted text. `offset` and `limit` count characters in the complete
+attributed transcript, from oldest to newest; `limit` must be between 1 and
+40,000. Responses contain `text`, `offset`, `next_offset`, and
+`total_characters`. Follow `next_offset` until it is null. Character pages allow
+reading even a single oversized message in full. The HTTP equivalent is
+`GET /api/experiments/{experiment_id}/messages?offset=0&limit=40000`.
+MCP experiment detail queries return bounded `conversation` text. Experiment
+and job listings omit saved histories; activity queries omit duplicate job
+histories and raw responses. Use `get_subagent_job` for an individual run's final
+response and the paginated reader for the complete experiment conversation.
+
+The developer role advances the experiment to `DEVELOP`. Its assignment must
+include native development evaluation: smoke checks and, where applicable under
+project guidance, a matched parent or baseline comparison at an appropriate
+budget, using seeds separate from the reserved official protocol and clearly
+labeling bounded checks. The developer
+publishes the final candidate at `<run_dir_path>/policy-bundle/` and writes its
+report before official evaluation starts. For Inventory Lab, this folder needs
+`policy.py` exposing `load_policy(bundle_dir)`, plus its code, weights, and other
+required assets. New folders need no authored manifest; legacy staged manifests
+remain supported. Use real directories throughout the handoff's project-relative
+path and contents, with regular files for every inference asset. Symlinks are
+rejected even when their targets are inside the project. Export or copy the
+selected files into this portable folder and stage them with the project's
+Git LFS rules where applicable. Development must update this handoff before
+completing; Arena does not infer the newest model from training outputs.
+
+The Dashboard uses `POST /api/experiments/{experiment_id}/dispatch` with the
+same role arguments in its JSON body, omitting `experiment_id` from the body.
+Successful requests return an `experiment`, `job`, and `message`. Invalid body
+shapes return HTTP 422; missing experiments return 404, lifecycle conflicts
+return 409, and unavailable worker backends return 503. Dispatch errors include
+corrective details under `detail`.
+
+Board moves to Draft call `POST /api/experiments/{experiment_id}/restart`,
+which stops linked work and clears the current evaluation and metrics while
+preserving files and job history. Moving to Fail calls the corresponding
+`/cancel` endpoint. Moving to the current column does nothing, and Success has
+no manual drop action.
+
+### Explicit evaluation
+
+After development finishes, call `dispatch_experiment` with the
+`experiment_id` and `subagent="evaluator"`. This advances the experiment to
+`EVALUATE` and launches the official runner outside the developer job. Input
+paths and `thread_id` are not evaluator arguments; an optional `message` is
+recorded in the conversation without changing execution. The candidate is
+always `<run_dir_path>/policy-bundle/`.
+
+To re-evaluate a completed candidate, dispatch the evaluator directly from
+`SUCCESS` or `FAIL`. Each attempt clears displayed metrics, gets a fresh ID and
+output directory, and preserves previous receipts and job history. No developer
+job or restart is required. Active experiment work must finish first; `DRAFT`
+candidates still require development before evaluation.
+
+The default project adapter hashes the root `evaluation/` directory and policy
+folder without interpreting tool-specific settings. Hash keys retain logical
+project-relative filenames, and values identify the actual bytes read. The
+top-level `policy-bundle/eval/` output tree is excluded,
+as are `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, and `.cache`
+directories and `.pyc`/`.pyo` files. A nested policy data folder named `eval`
+remains an input. Candidate symlinks and aliases into generated output are
+rejected. The native Inventory Lab loader's broader alias support does not
+relax the default runner's portable handoff requirements.
+
+Evaluation runs as code without an agent, model, or developer backend. It uses
+the frozen candidate and writes artifacts without editing the report. Each
+attempt writes `policy-bundle/eval/<request-id>/evaluation.json`.
+The evaluation job returns the receipt JSON as its final message and retains the attempt details.
+
+`finish_experiment` requires a valid receipt and a matching runner job in `DONE`,
+then validates final metrics against the receipt. A receipt left by a failed
+runner is insufficient. Only the official receipt supplies final Arena metrics;
+development measurements remain labeled development evidence. Read
+`list_experiment_metrics` for configured keys and units. The judge reads the
+report independently; it must exist but may leave official evaluation pending
+without copying final numbers. Changes to policy assets, evaluation code,
+shared settings, or protocol require a fresh evaluation. Dispatch accepts no
+per-experiment scenario, horizon, runtime, or protocol overrides.
+
+### Evaluation runner
+
+Project initialization installs `evaluation/run.sh` and its project adapter.
+The root `evaluation/` directory owns shared settings, protocol, commands, and
+conversion into Arena's generic receipt. The Inventory Lab script keeps
+`SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
+constants passed to its adapter as CLI flags. There is no separate evaluator
+config file. Preserve a project's existing settings when changing its execution
+location. Add SSH, transfers, or Slurm in this script as needed. To select a
+different command, edit the active Arena configuration:
+
+```yaml
+evaluation:
+  runner: [bash, evaluation/run.sh]
+```
+
+Restart Arena after configuration changes. Each dispatch records its command;
+existing attempts keep that command. Avoid editing the evaluation program or
+policy assets while an attempt is queued or running.
+
+Arena starts the runner from the project root with two appended arguments:
+
+```text
+bash evaluation/run.sh ABSOLUTE_RUN_DIRECTORY ABSOLUTE_SRC_DIRECTORY
+```
+
+The same paths are available as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`.
+`ARENA_EVALUATION_REQUEST_ID` identifies this attempt. Arena does not locate
+candidate files, validate their format, compute hashes, or choose result paths.
+Those responsibilities belong to the project script.
+
+Write progress to stderr and print one JSON object to stdout as the final
+response. On a zero exit, Arena retains stdout unchanged as the evaluation job's
+response and adds a success message with formatted JSON to the experiment chat.
+On a nonzero exit, the response and chat message include the exit code and
+captured stderr. Finalizing an experiment additionally requires a successful
+job and a JSON response containing:
+
+| Field | Meaning |
+| --- | --- |
+| `status` | `complete` for successful evaluation. |
+| `request_id` | The supplied attempt ID. |
+| `metrics` | Configured metric keys mapped to finite JSON numbers. |
+
+Additional JSON fields are project-owned and remain in the saved job response.
+Arena reads only `status`, `request_id`, and `metrics`. The default adapter also
+includes `schema_version`, `result_path`, `input_hashes`, `artifacts`, and
+`metadata`; their formats and validation belong to the runner.
+
+The default `evaluation/evaluation_contract.py` helper locates `policy-bundle/`,
+rejects symlinks, hashes policy and evaluation files, verifies they remain
+unchanged during execution, and saves and prints `evaluation.json`. The Inventory
+Lab adapter also writes `settings.json` and `native/` under
+`policy-bundle/eval/<request-id>/`. These are editable project conventions.
+SSH/Slurm staging, execution, collection, and cancellation belong in `run.sh`.
+For remote execution, map both directory paths, preserve the attempt ID, collect
+results locally, and forward only the final result JSON to stdout.
+
+Arena saves stderr to `runs/<slug>/evaluation-<request-id>.log` and stdout to
+`runs/<slug>/evaluation-<request-id>.response.txt`. It manages the local process
+group and recovers saved responses after a recorded successful exit without
+replaying the command. Remote runners own remote cancellation on `SIGTERM`;
+Arena allows two seconds before killing its local process group. See
+[recovery](operations.md#permissions-and-recovery) before a fresh attempt.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including dispatch and recovery

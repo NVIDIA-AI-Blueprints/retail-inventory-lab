@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,9 +16,19 @@ from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
 from ...helpers import resolve_project_path
-from ..eventbus import ApplicationService, EventBus
+from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
-from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
+from ..subagents.backends.evaluation.contract import EvaluationRequest
+from ..subagents.events import JobCancelled, JobEnd
+from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY as EXPERIMENT_JOB_ROLE_METADATA_KEY
+from ..subagents.models import SubagentJob, SubagentJobStatus
+from .conversation import ConversationMessage
+from .errors import (
+    ExperimentActionRejectedError,
+    ExperimentNotFoundError,
+    ExperimentParentRequiredError,
+    InvalidExperimentTransitionError,
+)
 from .events import (
     ExperimentCreated,
     ExperimentDeleted,
@@ -25,7 +36,14 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import Experiment, ExperimentStatus, ExperimentStatusDetail, MetricValue
+from .models import (
+    EvaluationResult,
+    Experiment,
+    ExperimentStatus,
+    ExperimentStatusDetail,
+    ExperimentSubagent,
+    MetricValue,
+)
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -33,7 +51,11 @@ if TYPE_CHECKING:
 EXPERIMENT_ID_METADATA_KEY = "experiment_id"
 JUDGE_ACTION_ID_METADATA_KEY = "judge_action_id"
 _DEVELOPER_ROLE = "developer"
-_DEVELOPER_REPORT_PROMPT = "Write the full Inventory Lab experiment report to {report_path}."
+_EVALUATOR_ROLE = "evaluator"
+_SUBAGENT_STATUSES = {
+    "developer": ExperimentStatus.DEVELOP,
+    "evaluator": ExperimentStatus.EVALUATE,
+}
 _CANCELLATION_REPORT = """# Experiment cancelled
 
 The experiment was cancelled by the user before completion."""
@@ -49,40 +71,11 @@ ALLOWED_TRANSITIONS: dict[ExperimentStatus, frozenset[ExperimentStatus]] = {
 }
 
 
-class ExperimentActionRejectedError(ValueError):
-    """Raised when experiment state rejects a requested lifecycle action."""
-
-
-class InvalidExperimentTransitionError(ExperimentActionRejectedError):
-    """Raised when an experiment lifecycle transition is not allowed."""
-
-    def __init__(self, experiment_id: str, current: ExperimentStatus, requested: ExperimentStatus) -> None:
-        self.experiment_id: str = experiment_id
-        self.current: ExperimentStatus = current
-        self.requested: ExperimentStatus = requested
-        super().__init__(f"Experiment {experiment_id} cannot transition from {current} to {requested}.")
-
-
-class ExperimentNotFoundError(KeyError):
-    """Raised when an experiment ID is not present in the registry."""
-
-    def __init__(self, experiment_id: str) -> None:
-        self.experiment_id: str = experiment_id
-        super().__init__(experiment_id)
-
-
-class ExperimentParentRequiredError(ValueError):
-    """Raised when a noninitial experiment omits its parent."""
-
-    def __init__(self, available_parent_ids: list[str]) -> None:
-        self.available_parent_ids: tuple[str, ...] = tuple(available_parent_ids)
-        super().__init__("A parent experiment is required after the first experiment.")
-
-
 class ExperimentService(ApplicationService):
     """Manage experiment records and their persisted state."""
 
     service_name: ClassVar[str] = "experiments"
+    event_sub_topic_glob: ClassVar[str | None] = "subagents.job-*"
 
     def __init__(
         self,
@@ -195,6 +188,85 @@ class ExperimentService(ApplicationService):
             return None
         return resolved.read_text(encoding="utf-8").strip() or None
 
+    def add_message(
+        self,
+        experiment_id: str,
+        content: str,
+        *,
+        message_id: str | None = None,
+        author: str = "user",
+        run_id: str | None = None,
+        created_at: datetime | None = None,
+    ) -> ConversationMessage:
+        """Append a public message once, preserving its exact text and author."""
+        if not content.strip():
+            raise ExperimentActionRejectedError("A conversation message must not be blank.")
+        experiment = self.get(experiment_id)
+        if message_id is not None:
+            for existing in experiment.messages:
+                if existing.id == message_id:
+                    if (existing.author, existing.content, existing.run_id) != (author, content, run_id):
+                        raise ExperimentActionRejectedError("Message ID already belongs to a different message.")
+                    return existing
+        message = ConversationMessage.model_validate({
+            "author": author,
+            "content": content,
+            "run_id": run_id,
+            **({"id": message_id} if message_id is not None else {}),
+            **({"created_at": created_at} if created_at is not None else {}),
+        })
+        experiment.messages.append(message)
+        experiment.messages.sort(key=lambda entry: entry.created_at)
+        experiment.updated_at = datetime.now(UTC)
+        self._registry.save(experiment)
+        self._publish(ExperimentUpdated(experiment.to_dict()))
+        return message
+
+    def get_messages(self, experiment_id: str) -> list[ConversationMessage]:
+        """Return the conversation, recovering any unrecorded worker finals."""
+        self.get(experiment_id)
+        if self._subagents is not None:
+            jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+            for job in sorted(jobs, key=lambda job: job.finished_at or job.updated_at):
+                if job.status in {
+                    SubagentJobStatus.DONE, SubagentJobStatus.FAIL,
+                    SubagentJobStatus.INTERRUPTED, SubagentJobStatus.CANCELLED,
+                }:
+                    self._record_worker_message(experiment_id, job)
+        return self.get(experiment_id).messages
+
+    def _record_worker_message(self, experiment_id: str, job: SubagentJob) -> None:
+        """Retain a worker's final response independently of its cached artifact."""
+        message_id = f"worker:{job.run_id}"
+        if any(message.id == message_id for message in self.get(experiment_id).messages):
+            return
+        content = job.response
+        if job.response_path is not None and content == f"Subagent result saved to {job.response_path}.":
+            try:
+                content = self.artifact_path(job.response_path).read_text(encoding="utf-8")
+            except (OSError, ValueError):
+                return
+        if job.experiment_role == _EVALUATOR_ROLE:
+            content = _evaluation_message(job.status, content or "")
+        if content is not None and content.strip():
+            self.add_message(
+                experiment_id, content, message_id=message_id,
+                author=job.subagent, run_id=job.run_id, created_at=job.finished_at or job.updated_at,
+            )
+
+    @override
+    async def handle_events(self, event: AssistantEvent) -> None:
+        """Add completed worker output to its experiment conversation."""
+        if not isinstance(event, (JobEnd, JobCancelled)) or self._subagents is None:
+            return
+        experiment_id = event.payload.get(EXPERIMENT_ID_METADATA_KEY)
+        metadata = event.payload.get("launch_metadata")
+        if isinstance(metadata, dict):
+            experiment_id = metadata.get(EXPERIMENT_ID_METADATA_KEY)
+        run_id = event.text_value("run_id")
+        if isinstance(experiment_id, str) and run_id is not None and self._registry.get(experiment_id) is not None:
+            self._record_worker_message(experiment_id, self._subagents.get_job(run_id))
+
     def _normalize_paths(self, experiment: Experiment) -> Experiment:
         """Normalize known artifact fields without interpreting prose as paths."""
         data = experiment.model_dump()
@@ -202,6 +274,11 @@ class ExperimentService(ApplicationService):
             path = data[name]
             if path is not None:
                 data[name] = resolve_project_path(self._repo_root, path).relative_to(self._repo_root)
+        if experiment.evaluation is not None:
+            evaluation = experiment.evaluation.model_dump()
+            for name in ("run_dir_path", "src_dir_path", "log_path"):
+                evaluation[name] = resolve_project_path(self._repo_root, evaluation[name]).relative_to(self._repo_root)
+            data["evaluation"] = evaluation
         return Experiment.model_validate(data)
 
     def get(self, experiment_id: str) -> Experiment:
@@ -382,6 +459,7 @@ class ExperimentService(ApplicationService):
                 raise ExperimentActionRejectedError(
                     f"Successful experiments require all configured metrics: {', '.join(sorted(missing_metrics))}"
                 )
+            self._validate_evaluation(current, metrics)
         validated = Experiment.model_validate(
             {
                 **current.model_dump(),
@@ -410,30 +488,35 @@ class ExperimentService(ApplicationService):
         return self.set_status(experiment_id, ExperimentStatus.DRAFT)
 
     async def restart(self, experiment_id: str) -> Experiment:
-        """Reset a terminal experiment to draft while preserving its artifacts."""
-        current = self.get(experiment_id)
-        if current.status not in TERMINAL_EXPERIMENT_STATUSES:
-            raise ExperimentActionRejectedError("Only a SUCCESS or FAIL experiment can be restarted.")
+        """Stop linked work and return a non-draft experiment to a clean draft."""
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            current = self.get(experiment_id)
+            if current.status is ExperimentStatus.DRAFT:
+                raise ExperimentActionRejectedError("Experiment is already a draft.")
 
-        # Stop stale linked work before reopening the experiment lifecycle.
-        await self._stop_active_jobs(experiment_id)
+            # Serialize with dispatch so a new worker cannot start while the old
+            # jobs are stopping and their current evaluation is being cleared.
+            await self._stop_active_jobs(experiment_id)
 
-        previous_status = current.status
-        restarted = Experiment.model_validate(
-            {
-                **current.model_dump(),
-                "status": ExperimentStatus.DRAFT,
-                "metrics": {},
-                "updated_at": datetime.now(UTC),
-            }
-        )
-        self._registry.save(restarted)
-        self._publish(ExperimentResultsChanged(restarted.to_dict()))
-        payload = restarted.to_dict()
-        payload["previous_status"] = previous_status.value
-        self._publish(ExperimentStatusChanged(payload))
-        _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
-        return restarted
+            current = self.get(experiment_id)
+            previous_status = current.status
+            restarted = Experiment.model_validate(
+                {
+                    **current.model_dump(),
+                    "status": ExperimentStatus.DRAFT,
+                    "metrics": {},
+                    "evaluation": None,
+                    "updated_at": datetime.now(UTC),
+                }
+            )
+            self._registry.save(restarted)
+            self._publish(ExperimentResultsChanged(restarted.to_dict()))
+            payload = restarted.to_dict()
+            payload["previous_status"] = previous_status.value
+            self._publish(ExperimentStatusChanged(payload))
+            _LOGGER.info("Restarted experiment %s from %s.", restarted.id, previous_status.value)
+            return restarted
 
     async def cancel(self, experiment_id: str) -> Experiment:
         """Stop active experiment work and finish the experiment as failed."""
@@ -452,51 +535,193 @@ class ExperimentService(ApplicationService):
     async def dispatch(
         self,
         experiment_id: str,
-        prompt: str,
+        subagent: ExperimentSubagent,
         *,
+        message: str | None = None,
         thread_id: str | None = None,
         action_id: str | None = None,
+        message_id: str | None = None,
+        message_author: str = "user",
     ) -> SubagentJob:
-        """Dispatch development and link the new job to its experiment."""
+        """Dispatch the experiment conversation and update the worker's column."""
+        if subagent not in _SUBAGENT_STATUSES:
+            raise ExperimentActionRejectedError(f"Unknown experiment subagent: {subagent}.")
+        if subagent == _EVALUATOR_ROLE and thread_id is not None:
+            raise ExperimentActionRejectedError("Evaluator dispatch cannot resume a thread.")
+        if message is not None and not message.strip():
+            raise ExperimentActionRejectedError("A conversation message must not be blank.")
         lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
         async with lock:
-            experiment = self.get(experiment_id)
-            job = await self._dispatch(
-                _DEVELOPER_ROLE,
-                experiment_id,
-                self._developer_prompt(experiment, prompt),
-                thread_id=thread_id,
-                action_id=action_id,
+            stored = self._registry.get(experiment_id)
+            if stored is None:
+                raise ExperimentNotFoundError(experiment_id)
+            experiment = self._normalize_paths(stored)
+            if existing := self._existing_action_job(experiment_id, subagent, action_id):
+                return existing
+            subagents = self._require_subagents()
+            if message_id is not None:
+                previous = subagents.list_jobs(launch_metadata={
+                    EXPERIMENT_ID_METADATA_KEY: experiment_id, "conversation_message_id": message_id,
+                })
+                if previous:
+                    latest = max(previous, key=lambda job: job.created_at)
+                    if latest.subagent != subagent:
+                        raise ExperimentActionRejectedError("This message already dispatched a different worker.")
+                    if message is not None:
+                        self.add_message(experiment_id, message, message_id=message_id, author=message_author)
+                    if latest.status not in {
+                        SubagentJobStatus.CANCELLED, SubagentJobStatus.FAIL, SubagentJobStatus.INTERRUPTED,
+                    }:
+                        return latest
+            active_jobs = subagents.list_jobs(
+                alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
             )
-            self.set_status(experiment_id, ExperimentStatus.DEVELOP)
+            if subagent == _EVALUATOR_ROLE:
+                if experiment.status is ExperimentStatus.DRAFT:
+                    raise InvalidExperimentTransitionError(
+                        experiment_id, experiment.status, _SUBAGENT_STATUSES[subagent],
+                    )
+                if active_jobs:
+                    raise ExperimentActionRejectedError("Stop or finish active experiment work before evaluation.")
+            elif any(job.experiment_role == _EVALUATOR_ROLE for job in active_jobs):
+                raise ExperimentActionRejectedError("Stop or finish the active evaluation before development.")
+            if stored.run_dir_path is None or stored.report_md_path is None:
+                raise ExperimentActionRejectedError("Experiment must have run and report paths before dispatch.")
+            metadata: dict[str, object] = {}
+            if action_id is not None:
+                metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
+            messages = self.get_messages(experiment_id)
+            if message is not None:
+                self.add_message(experiment_id, message, message_id=message_id, author=message_author)
+                messages = self.get(experiment_id).messages
+            if message_id is not None:
+                metadata["conversation_message_id"] = message_id
+            try:
+                job = await subagents.dispatch(
+                    subagent,
+                    messages=messages,
+                    experiment_id=experiment_id,
+                    run_dir=stored.run_dir_path,
+                    src_dir=stored.src_dir_path,
+                    report_path=stored.report_md_path,
+                    plan_path=stored.plan_md_path,
+                    thread_id=thread_id,
+                    launch_metadata=metadata,
+                )
+            except ValueError as exc:
+                raise ExperimentActionRejectedError(str(exc)) from exc
+
+            await self._record_dispatch(experiment_id, job, _SUBAGENT_STATUSES[subagent])
+            _LOGGER.info("Dispatched %s job %s for experiment %s.", subagent, job.run_id, experiment_id)
             return job
+
+    async def _record_dispatch(self, experiment_id: str, job: SubagentJob, status: ExperimentStatus) -> None:
+        """Save the accepted worker's column and evaluation evidence together."""
+        # Dispatch has scheduled the worker without yielding. Persist its board
+        # state in one write before the event loop can start execution.
+        try:
+            experiment = self.get(experiment_id)
+            updated = Experiment.model_validate({
+                **experiment.model_dump(),
+                "status": status,
+                "evaluation": (
+                    EvaluationRequest.model_validate_json(job.prompt) if status is ExperimentStatus.EVALUATE else None
+                ),
+                "metrics": {},
+                "updated_at": datetime.now(UTC),
+            })
+            self._registry.save(updated)
+        except Exception:
+            # Stop accepted work when its experiment update could not be saved.
+            if job.thread_id is not None:
+                await self._require_subagents().stop_thread(job.subagent, job.thread_id)
+            raise
+        self._publish(ExperimentResultsChanged(updated.to_dict()))
+        if experiment.status is not status:
+            payload = updated.to_dict()
+            payload["previous_status"] = experiment.status.value
+            self._publish(ExperimentStatusChanged(payload))
+
+    def _validate_evaluation(self, experiment: Experiment, metrics: dict[str, MetricValue]) -> None:
+        """Require metrics from the completed evaluation worker's final message."""
+        spec = experiment.evaluation
+        if experiment.status is not ExperimentStatus.EVALUATE or spec is None:
+            raise ExperimentActionRejectedError("Successful experiments require an explicit evaluation step.")
+        try:
+            if self._subagents is None:
+                raise ValueError("Evaluation completion requires the owning job service.")
+            subagents = self._subagents
+            if subagents.list_jobs(alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id}):
+                raise ValueError("Finish or stop active experiment jobs before finalization.")
+            jobs = subagents.list_jobs(launch_metadata={
+                EXPERIMENT_ID_METADATA_KEY: experiment.id,
+                "evaluation_request_id": spec.request_id,
+            })
+            completed = next((
+                job for job in jobs
+                if job.subagent == _EVALUATOR_ROLE
+                and job.experiment_role == _EVALUATOR_ROLE
+                and job.status is SubagentJobStatus.DONE
+            ), None)
+            if completed is None:
+                raise ValueError("Evaluation runner must finish successfully before finalization.")
+            receipt = EvaluationResult.model_validate_json(completed.response or "")
+            if receipt.request_id != spec.request_id:
+                raise ValueError("Evaluation result belongs to another request.")
+            if any(key not in receipt.metrics or receipt.metrics[key] != value for key, value in metrics.items()):
+                raise ValueError("Final metrics must match the evaluation worker's result.")
+        except ValueError as exc:
+            raise ExperimentActionRejectedError(f"Invalid evaluation evidence: {exc}") from exc
 
     async def continue_job(
         self,
         experiment_id: str,
         run_id: str,
-        prompt: str,
+        message: str,
     ) -> SubagentJob:
         """Continue an interrupted experiment job and retain its role in job history."""
-        experiment = self.get(experiment_id)
-        subagents = self._require_subagents()
-        try:
-            original = subagents.get_job(run_id)
-        except KeyError as exc:
-            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
-        if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
-            raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
-        role = original.experiment_role
-        if role == _DEVELOPER_ROLE:
-            prompt = self._developer_prompt(experiment, prompt)
-        return await subagents.continue_interrupted_job(run_id, prompt)
+        lock = self._dispatch_locks.setdefault(experiment_id, asyncio.Lock())
+        async with lock:
+            experiment = self.get(experiment_id)
+            subagents = self._require_subagents()
+            try:
+                original = subagents.get_job(run_id)
+            except KeyError as exc:
+                raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.") from exc
+            if original.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+                raise ValueError(f"Subagent job {run_id} is not linked to experiment {experiment_id}.")
+            active_jobs = subagents.list_jobs(
+                alive_only=True,
+                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
+            )
+            if any(job.run_id != run_id for job in active_jobs):
+                raise ExperimentActionRejectedError("Stop or finish active experiment work before continuing a job.")
 
-    def _developer_prompt(self, experiment: Experiment, prompt: str) -> str:
-        """Attach the experiment-owned report destination to developer work."""
-        if experiment.report_md_path is None:
-            raise ExperimentActionRejectedError(f"Experiment {experiment.id} has no report path.")
-        report_instruction = _DEVELOPER_REPORT_PROMPT.format(report_path=experiment.report_md_path)
-        return f"{prompt}\n\n{report_instruction}"
+            role = original.experiment_role
+            if role == _EVALUATOR_ROLE:
+                raise ExperimentActionRejectedError(
+                    "Evaluation processes cannot be continued; dispatch a new evaluation attempt."
+                )
+
+            paths = {
+                "run_dir": experiment.run_dir_path,
+                "src_dir": experiment.src_dir_path,
+                "report_path": experiment.report_md_path,
+                "plan_path": experiment.plan_md_path,
+            }
+            self.get_messages(experiment_id)
+            self.add_message(experiment_id, message)
+            job = await subagents.continue_interrupted_job(
+                run_id,
+                messages=self.get(experiment_id).messages,
+                launch_metadata={
+                    EXPERIMENT_ID_METADATA_KEY: experiment_id,
+                    **{name: path.as_posix() for name, path in paths.items() if path is not None},
+                },
+            )
+            if role == _DEVELOPER_ROLE:
+                await self._record_dispatch(experiment_id, job, ExperimentStatus.DEVELOP)
+            return job
 
     def _publish(
         self,
@@ -527,38 +752,41 @@ class ExperimentService(ApplicationService):
         for subagent_name, thread_id in sorted(threads):
             await subagents.stop_thread(subagent_name, thread_id)
 
-    async def _dispatch(
-        self,
-        role: str,
-        experiment_id: str,
-        prompt: str,
-        *,
-        thread_id: str | None = None,
-        action_id: str | None = None,
-    ) -> SubagentJob:
-        """Dispatch experiment work with durable routing metadata."""
-        metadata: dict[str, object] = {
-            EXPERIMENT_ID_METADATA_KEY: experiment_id,
-            EXPERIMENT_JOB_ROLE_METADATA_KEY: role,
-        }
-        if action_id is not None:
-            metadata[JUDGE_ACTION_ID_METADATA_KEY] = action_id
-            existing_jobs = self._require_subagents().list_jobs(
-                launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id}
-            )
-            if existing_jobs:
-                job = existing_jobs[0]
-                if job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
-                    raise ValueError(f"Judge action {action_id} belongs to another experiment.")
-                if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != role:
-                    raise ValueError(f"Judge action {action_id} belongs to another subagent role.")
-                return job
-
-        job = await self._require_subagents().dispatch(
-            role,
-            prompt,
-            thread_id=thread_id,
-            launch_metadata=metadata,
-        )
-        _LOGGER.info("Dispatched %s job %s for experiment %s.", role, job.run_id, experiment_id)
+    def _existing_action_job(self, experiment_id: str, role: str, action_id: str | None) -> SubagentJob | None:
+        """Return a previous judge dispatch without changing newer experiment evidence."""
+        if action_id is None:
+            return None
+        jobs = self._require_subagents().list_jobs(launch_metadata={JUDGE_ACTION_ID_METADATA_KEY: action_id})
+        if not jobs:
+            return None
+        job = jobs[0]
+        if job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY) != experiment_id:
+            raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another experiment.")
+        if job.experiment_role != role:
+            raise ExperimentActionRejectedError(f"Judge action {action_id} belongs to another subagent role.")
         return job
+
+
+def _evaluation_message(status: SubagentJobStatus, output: str) -> str:
+    """Present process output in chat without changing the saved result payload."""
+    headings = {
+        SubagentJobStatus.DONE: "The evaluation completed successfully:",
+        SubagentJobStatus.CANCELLED: "The evaluation was cancelled:",
+        SubagentJobStatus.INTERRUPTED: "The evaluation was interrupted:",
+    }
+    heading = headings.get(status, "The evaluation failed:")
+    language = "text"
+    if status is SubagentJobStatus.DONE:
+        try:
+            output = json.dumps(json.loads(output), indent=2, ensure_ascii=False)
+            language = "json"
+        except ValueError:
+            # Process success does not guarantee a valid evaluation payload.
+            # Preserve unexpected stdout for diagnosis; finalization validates it.
+            pass
+    output = output.strip() or "No output was captured."
+    # Runner output can contain Markdown fences. Keep it inside the code block.
+    fence = "```"
+    while fence in output:
+        fence += "`"
+    return f"{heading}\n\n{fence}{language}\n{output}\n{fence}"

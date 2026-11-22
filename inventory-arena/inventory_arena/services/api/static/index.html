@@ -174,6 +174,27 @@ SPDX-License-Identifier: Apache-2.0
         transition: flex-basis 180ms ease;
       }
       #kanban-board > section.kanban-column--collapsed { flex: 0 0 3.5rem; }
+      #kanban-board > section.kanban-column--available { outline: 1px dashed #76b900; outline-offset: -2px; }
+      #kanban-board > section.kanban-column--drop { outline: 3px solid #76b900; outline-offset: -3px; }
+      #kanban-board button[draggable="true"] { cursor: grab; }
+      #kanban-board button[draggable="true"]:active { cursor: grabbing; }
+      #kanban-board button[data-experiment-id]:focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
+      #board-feedback { flex: 0 0 auto; min-height: 1.5rem; color: #475569; font-size: 0.75rem; }
+      .dark #board-feedback { color: #94a3b8; }
+      #experiment-dispatch [hidden] { display: none; }
+      #experiment-dispatch form { width: 100%; }
+      #experiment-dispatch textarea,
+      .conversation-composer textarea {
+        width: 100%;
+        min-width: 0;
+        border: 1px solid #94a3b8;
+        border-radius: 0.375rem;
+        padding: 0.5rem 0.75rem;
+        background: transparent;
+        font-size: 0.875rem;
+      }
+      #experiment-dispatch :disabled { cursor: wait; opacity: 0.6; }
+      #experiment-dispatch :focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
       .dark #kanban-board > section { background: rgb(255 255 255 / 0.035); }
       #kanban-board > section > header { flex: 0 0 auto; margin-bottom: 0.75rem; padding: 0 0.25rem 0.25rem; }
       #kanban-board > section > header h2 { flex: 1; font-size: 0.875rem; font-weight: 600; }
@@ -515,11 +536,93 @@ SPDX-License-Identifier: Apache-2.0
       #detail-content .metric strong {
         display: block;
       }
-      .subagent-job-card {
+      .conversation-log {
+        max-height: min(60vh, 42rem);
+        overflow-y: auto;
+        scrollbar-gutter: stable;
+        padding: 2px;
+      }
+      .conversation-message {
+        --message-color: #64748b;
+        --message-rgb: 100 116 139;
         display: flex;
+        align-items: flex-start;
+        gap: 0.625rem;
+        min-width: 0;
+      }
+      .conversation-message[data-author="user"] { --message-color: #4d7c0f; --message-rgb: 118 185 0; }
+      .conversation-message[data-author="developer"] { --message-color: #2563eb; --message-rgb: 37 99 235; }
+      .conversation-message[data-author="evaluator"] { --message-color: #7c3aed; --message-rgb: 124 58 237; }
+      .conversation-message[data-author="judge"] { --message-color: #b45309; --message-rgb: 180 83 9; }
+      .conversation-message--user { flex-direction: row-reverse; }
+      .conversation-message__avatar { width: 2.25rem; height: 2.25rem; flex-shrink: 0; border-radius: 50%; }
+      .conversation-message__author { color: var(--message-color); }
+      .conversation-message__entry { max-width: calc(100% - 2.875rem); min-width: 0; }
+      .conversation-message__bubble {
+        display: block;
+        width: fit-content;
         height: auto !important;
+        max-width: 100%;
+        min-width: 10rem;
+        padding: 0.875rem 1rem;
+        border: 1px solid rgb(var(--message-rgb) / 0.25);
+        border-radius: 0.875rem 0.875rem 0.875rem 0.125rem;
+        background: rgb(var(--message-rgb) / 0.04);
+        color: inherit;
+        text-align: left;
         white-space: normal;
       }
+      .conversation-message--user .conversation-message__bubble {
+        border-color: rgb(118 185 0 / 0.25);
+        border-radius: 0.875rem 0.875rem 0.125rem 0.875rem;
+        background: rgb(118 185 0 / 0.08);
+      }
+      button.conversation-message__bubble:hover { border-color: var(--message-color); }
+      .conversation-message__content {
+        display: block;
+        max-height: 10lh;
+        margin-top: 0.5rem;
+        overflow: hidden;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-size: 0.875rem;
+        line-height: 1.6;
+      }
+      .conversation-message__content[data-expanded="true"] { max-height: none; }
+      .conversation-message__toggle {
+        margin-top: 0.375rem;
+        padding: 0.125rem 0.25rem;
+        color: var(--message-color);
+        font-size: 0.75rem;
+        font-weight: 600;
+      }
+      .conversation-message__toggle:hover { text-decoration: underline; }
+      .conversation-message__content .markdown { white-space: normal; }
+      .conversation-message__content pre { white-space: pre; }
+      .conversation-message__spinner {
+        display: inline-block;
+        width: 0.875rem;
+        height: 0.875rem;
+        border: 2px solid rgb(118 185 0 / 0.25);
+        border-top-color: #76b900;
+        border-radius: 50%;
+        animation: conversation-spin 800ms linear infinite;
+      }
+      @keyframes conversation-spin { to { transform: rotate(360deg); } }
+      .conversation-composer { margin-top: 1rem; }
+      .conversation-composer :disabled { opacity: 0.6; }
+      .conversation-composer :focus-visible,
+      .conversation-log:focus-visible,
+      .conversation-message__toggle:focus-visible,
+      .conversation-message__bubble:focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
+      .dark .conversation-message { --message-color: #cbd5e1; }
+      .dark .conversation-message[data-author="user"] { --message-color: #bef264; }
+      .dark .conversation-message[data-author="developer"] { --message-color: #93c5fd; }
+      .dark .conversation-message[data-author="evaluator"] { --message-color: #c4b5fd; }
+      .dark .conversation-message[data-author="judge"] { --message-color: #fcd34d; }
+      .dark .conversation-message__bubble { border-color: rgb(var(--message-rgb) / 0.35); background: rgb(var(--message-rgb) / 0.08); }
+      .dark .conversation-message--user .conversation-message__bubble { border-color: rgb(118 185 0 / 0.3); background: rgb(118 185 0 / 0.1); }
+      @media (prefers-reduced-motion: reduce) { .conversation-message__spinner { animation: none; } }
       #job-content pre { tab-size: 2; }
       @media (max-width: 767px) {
         .metric-evolution-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
@@ -586,6 +689,7 @@ SPDX-License-Identifier: Apache-2.0
       <div id="error" class="mb-5 hidden" role="alert"></div>
 
       <section id="kanban-view" data-dashboard-view="kanban">
+        <p id="board-feedback" role="status" aria-live="polite" aria-atomic="true"></p>
         <div
           id="kanban-board"
           class="grid auto-cols-[minmax(16rem,1fr)] grid-flow-col gap-4 overflow-x-auto pb-5"
@@ -613,6 +717,24 @@ SPDX-License-Identifier: Apache-2.0
         <button type="button" data-cancel-action autofocus class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10">Cancel</button>
         <button type="button" data-confirm-action class="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-700"></button>
       </div>
+    </dialog>
+
+    <dialog id="experiment-dispatch" aria-labelledby="dispatch-title" aria-describedby="dispatch-experiment"
+      class="m-auto w-[calc(100vw-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-black/50 dark:border-white/10 dark:bg-[#1e1e1e] dark:text-slate-100">
+      <form>
+        <h2 id="dispatch-title" class="text-lg font-semibold"></h2>
+        <p id="dispatch-experiment" data-dispatch-experiment class="mt-2 text-sm text-slate-500 dark:text-slate-400"></p>
+        <div class="mt-5">
+          <label for="dispatch-message" class="mb-2 block text-sm font-medium">Message <span class="font-normal text-slate-400">(optional)</span></label>
+          <textarea id="dispatch-message" name="message" rows="5" placeholder="Add to the experiment conversation."></textarea>
+        </div>
+        <p data-evaluation-policy class="mt-5 break-words text-sm text-slate-500 dark:text-slate-400" hidden></p>
+        <p data-dispatch-feedback class="mt-3 min-h-5 text-sm text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
+        <div class="mt-5 flex flex-wrap justify-end gap-3">
+          <button type="button" data-cancel-dispatch class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10">Cancel</button>
+          <button type="submit" class="rounded-lg bg-nvidia px-4 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"></button>
+        </div>
+      </form>
     </dialog>
 
     <wa-dialog id="artifact-detail" style="--width: min(72rem, calc(100vw - 2rem))">

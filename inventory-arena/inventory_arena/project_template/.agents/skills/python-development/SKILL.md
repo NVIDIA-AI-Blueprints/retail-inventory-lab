@@ -1,9 +1,9 @@
 ---
 name: python-development
-description: Implement, review, or refactor Python code in Inventory Lab projects with readable experiment structure, native API reuse, and behavior-preserving validation. Use for Python code quality, utilities, entry points, and cleanup; pair with inventory-policy-development for policy or training changes. Does not manage Arena or cluster execution.
+description: Implement, review, or refactor Python project code with readable experiment structure, existing API reuse, and behavior-preserving validation. Use for Python code quality, utilities, entry points, and cleanup; pair with the project's domain guidance for numerical, policy, or training changes. Does not manage Arena or cluster execution.
 ---
 
-# Python Development for Inventory Lab Projects
+# Python Development
 
 Write code that a reader can follow from configuration through training,
 policy reload, and evaluation. Optimize for clear code and verified behavior,
@@ -13,7 +13,7 @@ not the fewest lines or the most abstractions.
 
 - Use the existing environment: `uv run` for Python, `uv add` for runtime
   dependencies, and `uv add --dev` for development tools. Preserve the lockfile;
-  do not update Inventory Lab as a side effect of cleanup.
+  do not update domain libraries as a side effect of cleanup.
 - Keep entry points and experiment-specific configuration/training code under
   `src/<experiment>/`. Put code in `src/common/` only when sharing it
   actually makes the project easier to understand. Do not accumulate a second
@@ -25,13 +25,18 @@ not the fewest lines or the most abstractions.
 - Keep configurations in `configs/`, plans in `plans/`, and generated evidence in
   `runs/`. Code should run from the repository root without site-specific paths,
   archive imports, `sys.path` modifications, or scheduler assumptions.
-- Inspect the installed Inventory Lab public APIs before writing infrastructure
-  for configuration, simulation, distributed execution, or evaluation. Reuse an
-  API only if its behavior fits; document a necessary adapter's contract.
+- Inspect the project's installed public APIs before writing infrastructure for
+  configuration, simulation, distributed execution, or evaluation. For Inventory
+  Lab projects, use its native APIs. Reuse an API only if its behavior fits;
+  document a necessary adapter's contract.
   Never modify the installed package to make an example pass.
 
 ## Readability and Structure
 
+- Write human-readable Python that follows PEP 8 and the repository's formatting
+  and lint configuration. Readability, docstrings, deliberate blank lines, and
+  necessary explanatory comments are part of the implementation, not optional
+  cleanup after it works.
 - Use normal multiline Python. Avoid semicolon-packed statements, compressed
   comprehensions with side effects, and large expressions embedded in returns.
   Name intermediate quantities when they explain the calculation.
@@ -106,8 +111,10 @@ not the fewest lines or the most abstractions.
 
 ## Configuration and Numerical Changes
 
-Use the [policy configuration reference](../inventory-policy-development/references/configuration.md)
-when reading or changing experiment configuration. Prefer validated models at
+Use the project's domain guidance when reading or changing experiment config.
+For Inventory Lab projects with `inventory-policy-development` installed, use
+its [configuration reference](../inventory-policy-development/references/configuration.md).
+Prefer validated models at
 boundaries and explicit overrides; do not silently discard unknown settings.
 
 For a readability refactor, preserve operation order, reduction axes, dtype,

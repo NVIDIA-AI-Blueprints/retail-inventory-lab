@@ -76,6 +76,26 @@ example, to move from port `57341` to `57342`:
 
 ## Permissions and Recovery
 
+An interrupted evaluation requires a fresh dispatch with a new request ID and
+output directory under `policy-bundle/eval/<request-id>/`, preserving earlier
+attempts. Dispatch uses only the experiment ID and `subagent="evaluator"`;
+The default runner selects `<experiment.run_dir_path>/policy-bundle`. Evaluation processes
+cannot be continued. Arena only retries pending work automatically when it
+has not begun launching the runner. Active experiment work must finish or
+stop before another job can continue. Evaluation executes the configured runner
+as code and has no agent permission prompts. The runner must handle any remote
+authentication noninteractively.
+
+Each attempt writes stderr to `runs/<slug>/evaluation-<request-id>.log` and
+stdout to `runs/<slug>/evaluation-<request-id>.response.txt`. Stdout becomes the
+job's final message. A zero exit completes the process; finalizing the experiment
+also requires the matching result JSON and metrics in that final message. Cancellation and shutdown
+stop the owned local process group. A custom SSH or Slurm runner must handle
+`SIGTERM` and cancel or clean up its remote work within the two-second grace
+period before Arena forcibly kills the local group. Arena does not
+reconnect to remote jobs after a restart. If Arena cannot verify ownership of
+a surviving process, it reports the need for manual cleanup.
+
 Codex and Claude Code developer presets default to asking for tool permissions.
 A pending request pauses the job with **WAITING** status. Open its Dashboard
 job dialog and choose one of the adapter's offered options. Resolving it returns
@@ -88,10 +108,15 @@ requeue judging. Your manager can also coordinate explicit recovery through MCP.
 An interrupted developer job can be continued through the manager's recovery
 workflow; pending or running jobs should be left to Arena.
 
-To end active work, choose **Stop experiment** in the experiment drawer and
-confirm. Arena cancels linked active subagents and moves the experiment to
-**Fail**. Ask the manager to pause when you want active jobs stopped and the
-experiment returned to **Draft**.
+To end active work, move the card to **Fail**. Arena cancels linked active jobs
+and marks the experiment failed.
+Move it to **Draft** to restart from any state: Arena stops active jobs and
+clears the current evaluation request and metrics while preserving code,
+reports, run artifacts, and job history. To move a card with the keyboard,
+focus it and press **Space**, choose a destination with **Left/Right**, then
+press **Enter** or **Space**; **Escape** cancels. **Delete** remains in the
+experiment drawer for idle experiments; it removes the record and preserves
+project artifacts and job history.
 
 ## LangSmith Tracing
 
@@ -141,7 +166,9 @@ Arena leaves them untouched. Legacy DiskCache databases are not read or migrated
 Rerun the [installer](getting-started.md#install) to update the CLI from `main`.
 Then run `inventory-arena project update` in existing projects. It replaces
 bundled skill directories and root `AGENTS.md`, preserves custom sibling skills,
-and verifies detected manager MCP configurations. Review local guidance before
+installs `evaluation/run.sh` when missing, and verifies detected manager
+MCP configurations. Existing evaluation scripts and their customizations are
+preserved. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.
 
 Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,

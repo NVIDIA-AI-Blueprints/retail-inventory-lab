@@ -1,4 +1,4 @@
 interface:
   display_name: "Sequential Decision Analytics"
   short_description: "Navigate the academic decision-policy corpus"
-  default_prompt: "Use $sequential-decision-analytics to find academic concepts relevant to an inventory policy experiment."
+  default_prompt: "Use $sequential-decision-analytics to find academic concepts relevant to a sequential decision experiment."

@@ -22,7 +22,7 @@ class ResearchArtifactChecks(unittest.TestCase):
     """Keep the curated UI entries and selected inputs usable in a clean checkout."""
 
     def test_records_and_evidence(self):
-        """Each of four historical records has complete local evidence and an intact parent chain."""
+        """Check lineage, official metrics, and both current and historical assets."""
         records = [
             json.loads(p.read_text())
             for p in (ROOT / ".arena/experiments").glob("*.json")
@@ -34,14 +34,36 @@ class ResearchArtifactChecks(unittest.TestCase):
             record = by_slug[slug]
             self.assertEqual(record["parent_id"], parent)
             parent = record["id"]
-            for key in ("src_dir_path", "plan_md_path", "report_md_path"):
+            for key in (
+                "src_dir_path",
+                "run_dir_path",
+                "plan_md_path",
+                "report_md_path",
+            ):
                 self.assertFalse(Path(record[key]).is_absolute())
                 self.assertTrue((ROOT / record[key]).exists())
             assets = ROOT / record["src_dir_path"] / "assets"
+            bundle = ROOT / record["run_dir_path"] / "policy-bundle"
+            receipts = list((bundle / "eval").glob("*/evaluation.json"))
+            self.assertEqual(len(receipts), 1, slug)
+            receipt = json.loads(receipts[0].read_text())
+            self.assertEqual(receipt["status"], "complete")
+            self.assertEqual(receipt["request_id"], receipts[0].parent.name)
+
+            # Historical reports retain their original measurements. The
+            # leaderboard uses the later official receipt for the same KPIs.
+            metric_names = json.loads((assets / "historical-metrics.json").read_text())
             self.assertEqual(
                 record["metrics"],
-                json.loads((assets / "historical-metrics.json").read_text()),
+                {name: receipt["metrics"][name] for name in metric_names},
             )
+            for name, digest in receipt["input_hashes"].items():
+                if name.startswith(f"{record['run_dir_path']}/policy-bundle/"):
+                    self.assertEqual(
+                        hashlib.sha256((ROOT / name).read_bytes()).hexdigest(),
+                        digest,
+                        name,
+                    )
             for name, digest in json.loads(
                 (assets / "sha256.json").read_text()
             ).items():

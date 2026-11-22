@@ -94,11 +94,16 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, tmp_pat
     monkeypatch.setattr(core.config, "REPO_ROOT", tmp_path)
     captured: dict[str, object] = {}
 
-    def fake_subagents(config: object, *, event_bus: EventBus) -> _FakeService:
+    def fake_subagents(config: object, *, evaluation_config: object, event_bus: EventBus) -> _FakeService:
+        """Capture runner configuration at the backend-owning service boundary."""
         captured["subagent_bus"] = event_bus
+        captured["evaluation_config"] = evaluation_config
         return services["subagents"]
 
-    def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
+    def fake_experiments(
+        *, experiment_config: object, subagents: object, event_bus: EventBus
+    ) -> _FakeService:
+        """Capture the configuration passed to the experiment service."""
         captured["experiment_config"] = experiment_config
         captured["experiment_subagents"] = subagents
         return services["experiments"]
@@ -132,6 +137,7 @@ def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, tmp_pat
     assert captured["api_experiments"] is application.experiment_service
     assert captured["api_subagents"] is application.subagent_service
     assert captured["api_judge_inbox"] is application.judge_inbox_service
+    assert captured["evaluation_config"] == core.config.get_config().evaluation
     assert all(not service.started for service in services.values())
 
 

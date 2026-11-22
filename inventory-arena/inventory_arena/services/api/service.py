@@ -23,12 +23,23 @@ from typing_extensions import override
 from ...config import APIConfig, MetricDefinition
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
+from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
-from ..subagents import SubagentJobStatus, SubagentNotConnectedError, SubagentPermissionError, SubagentService
+from ..subagents import (
+    SubagentJobStatus,
+    SubagentNotConnectedError,
+    SubagentPermissionError,
+    SubagentService,
+    SubagentThreadBusyError,
+)
 from .mcp import build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
+    ExperimentDispatch,
+    ExperimentDispatchReceipt,
+    ExperimentMessageCreate,
     ExperimentSummary,
     ServiceStatus,
     SubagentJobDetail,
@@ -175,6 +186,7 @@ class APIService(ApplicationService):
             title="Inventory Agent API",
             lifespan=lifespan,
         )
+        experiment_operations = ExperimentOperations(self._experiments, self._subagents, self._judge_inbox)
 
         @app.exception_handler(SubagentNotConnectedError)
         async def subagent_not_connected(_request: Request, exc: SubagentNotConnectedError) -> JSONResponse:
@@ -224,6 +236,7 @@ class APIService(ApplicationService):
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:
             try:
+                messages = self._experiments.get_messages(experiment_id)
                 experiment = self._experiments.get(experiment_id)
             except ExperimentNotFoundError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
@@ -244,11 +257,64 @@ class APIService(ApplicationService):
             )
             return ExperimentActivity(
                 experiment=summary,
+                messages=messages,
                 developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
+                evaluator_jobs=[job for job in jobs if job.experiment_role == "evaluator"],
                 blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
                 plan_markdown=self._experiments.read_artifact(experiment.plan_md_path),
                 report_markdown=self._experiments.read_artifact(experiment.report_md_path),
             )
+
+        @app.post("/api/experiments/{experiment_id}/messages", response_model=ConversationMessage)
+        async def add_experiment_message(
+            experiment_id: str,
+            arguments: ExperimentMessageCreate,
+        ) -> ConversationMessage:
+            """Persist a user message for the next worker without dispatching it."""
+            try:
+                return self._experiments.add_message(
+                    experiment_id,
+                    arguments.content,
+                    message_id=arguments.message_id,
+                )
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+
+        @app.get("/api/experiments/{experiment_id}/messages")
+        async def get_experiment_messages(
+            experiment_id: str, offset: int = 0, limit: int = MAX_CONVERSATION_CHARS,
+        ) -> Response:
+            """Read a bounded character page of the complete experiment transcript."""
+            try:
+                result = await experiment_operations.get_experiment_messages(experiment_id, offset, limit)
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
+            return Response(content=result, media_type="application/json")
+
+        @app.post("/api/experiments/{experiment_id}/dispatch", response_model=ExperimentDispatchReceipt)
+        async def dispatch_experiment(experiment_id: str, arguments: ExperimentDispatch) -> ExperimentDispatchReceipt:
+            """Dispatch a worker through the shared MCP operations and return its receipt."""
+            try:
+                receipt = await experiment_operations.dispatch_experiment(
+                    experiment_id,
+                    arguments.subagent,
+                    message=arguments.message,
+                    message_id=arguments.message_id,
+                    thread_id=arguments.thread_id,
+                )
+            except (ExperimentNotFoundError, ValueError, SubagentNotConnectedError, SubagentThreadBusyError) as exc:
+                if isinstance(exc, ExperimentNotFoundError):
+                    status_code = status.HTTP_404_NOT_FOUND
+                elif isinstance(exc, SubagentNotConnectedError):
+                    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+                else:
+                    status_code = status.HTTP_409_CONFLICT
+                raise HTTPException(status_code=status_code, detail=str(exc)) from exc
+            return ExperimentDispatchReceipt.model_validate_json(receipt)
 
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)
         async def cancel_experiment(experiment_id: str) -> Experiment:
@@ -264,7 +330,7 @@ class APIService(ApplicationService):
 
         @app.post("/api/experiments/{experiment_id}/restart", response_model=Experiment)
         async def restart_experiment(experiment_id: str) -> Experiment:
-            """Reset a terminal experiment to draft and clear its metrics."""
+            """Stop linked work and reset the experiment to a clean draft."""
             try:
                 experiment = await self._experiments.restart(experiment_id)
             except ExperimentNotFoundError:

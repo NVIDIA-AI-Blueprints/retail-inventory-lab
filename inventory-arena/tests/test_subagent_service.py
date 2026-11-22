@@ -16,6 +16,7 @@ import pytest
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     ACPSubagentBackend,
@@ -31,6 +32,8 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
+from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd, Stop
 from inventory_arena.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
@@ -76,6 +79,11 @@ class _FakeBackend:
         if self.fail:
             raise RuntimeError("developer failed")
         return SubagentTurnResult(thread_id=thread_id, state="completed", output="done")
+
+    async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+        """Execute the persisted task without adding backend-owned instructions."""
+        assert job.thread_id is not None
+        return await self.prompt(job.thread_id, job.prompt)
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Return the restart policy expected from a resumable local backend."""
@@ -336,6 +344,7 @@ def _save_job(
     status: SubagentJobStatus = SubagentJobStatus.PENDING,
     launch_metadata: dict[str, object] | None = None,
     remote_job_id: str | None = None,
+    submission_started: bool = True,
 ) -> SubagentJob:
     """Save a job fixture directly through the persistence adapter."""
     job = SubagentJob(
@@ -345,6 +354,7 @@ def _save_job(
         status=status,
         launch_metadata=launch_metadata or {},
         remote_job_id=remote_job_id,
+        submission_started=submission_started,
     )
     registry.save(job)
     return job
@@ -374,13 +384,8 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
         assert finished_job.response == "done"
         assert service.list_jobs() == [finished_job]
         assert service.list_jobs(alive_only=True) == []
-        expected_prompt = (
-            "You are a developer agent working for Inventory Agent.\n"
-            f"Your persisted Arena job ID is {job.run_id}.\n\n"
-            "implement the plan"
-        )
         assert finished_job.prompt == "implement the plan"
-        assert backend.prompts == [("thread-1", expected_prompt)]
+        assert backend.prompts == [("thread-1", "implement the plan")]
 
     with caplog.at_level(logging.INFO, logger="inventory_arena.services.subagents"):
         asyncio.run(run_dispatch())
@@ -396,6 +401,270 @@ def test_subagent_service_get_job_raises_for_missing_run(tmp_path: Path) -> None
 
     with pytest.raises(KeyError, match="missing-run"):
         service.get_job("missing-run")
+
+
+def test_dispatch_snapshots_history_before_starting_session(tmp_path: Path) -> None:
+    """Caller edits during session startup cannot change the dispatched history."""
+
+    async def run_dispatch() -> None:
+        """Replace a message and extend the caller's list while opening a session."""
+        message = ConversationMessage(author="user", content="Train the first model.")
+        messages = [message]
+
+        class MutatingBackend(_FakeBackend):
+            """Change the source history after dispatch has captured it."""
+
+            async def new(self) -> str:
+                """Simulate conversation edits during asynchronous startup."""
+                messages[0] = message.model_copy(update={"content": "Train a different model."})
+                messages.append(ConversationMessage(author="user", content="A later message."))
+                return await super().new()
+
+        service = SubagentService(
+            backends={"developer": MutatingBackend()},
+            registry=_registry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("developer", messages=messages)
+        await _wait_for_job(service, job.run_id)
+
+        saved = service.get_job(job.run_id)
+        assert saved.prompt == ""
+        assert len(saved.messages) == 1
+        assert saved.messages[0].content == "Train the first model."
+        assert saved.messages[0].id == message.id
+        assert saved.status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
+def test_dispatch_accepts_empty_explicit_history(tmp_path: Path) -> None:
+    """Experiment metadata can supply the task context when history is empty."""
+
+    async def run_dispatch() -> None:
+        """Dispatch an agent without inventing a synthetic user message."""
+        service = SubagentService(
+            backends={"developer": _FakeBackend()},
+            registry=_registry(tmp_path / "jobs"),
+        )
+
+        job = await service.dispatch("developer", messages=[])
+        await _wait_for_job(service, job.run_id)
+
+        assert job.prompt == ""
+        assert job.messages == []
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
+@pytest.mark.parametrize("resume_thread", [True, False])
+@pytest.mark.parametrize("status", [
+    SubagentJobStatus.DONE, SubagentJobStatus.CANCELLED,
+    SubagentJobStatus.INTERRUPTED, SubagentJobStatus.FAIL,
+])
+def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
+    tmp_path: Path, resume_thread: bool, status: SubagentJobStatus,
+) -> None:
+    """Repeat runs reuse their own thread; a fresh backend gets earlier context."""
+
+    async def scenario() -> None:
+        """Compare repeat dispatch on resumable and fresh worker sessions."""
+        backend = _FakeBackend()
+        backend.resumable = resume_thread
+        registry = _registry(tmp_path / "jobs")
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+        initial = ConversationMessage(author="user", content="Train the first model.")
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+        await _wait_for_job(service, first.run_id)
+        first = service.get_job(first.run_id)
+        first.status = status
+        registry.save(first)
+        pending = ConversationMessage(author="user", content="A note saved during development.")
+        final = ConversationMessage(
+            id=f"worker:{first.run_id}", author="developer", content="First model exported.", run_id=first.run_id,
+        )
+        feedback = ConversationMessage(author="judge", content="Improve it.", run_id=first.run_id)
+        user = ConversationMessage(author="user", content="Keep it small.")
+        history = [initial, pending, final, feedback, user]
+        second = await service.dispatch("developer", messages=history, **arguments)
+        await _wait_for_job(service, second.run_id)
+
+        assert backend.resumed_threads == ([first.thread_id] if resume_thread else [])
+        expected = [pending, feedback, user]
+        if status is not SubagentJobStatus.DONE:
+            expected.insert(0, initial)
+        assert second.messages == (expected if resume_thread else history)
+        assert first.messages == [initial]
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("has_input_history", [True, False])
+def test_resumed_history_uses_the_selected_thread_and_experiment(
+    tmp_path: Path, has_input_history: bool,
+) -> None:
+    """Other workers and experiments cannot consume this thread's messages."""
+
+    async def scenario() -> None:
+        """Resume one selected thread among saved jobs with different scopes."""
+        backend = _FakeBackend()
+        registry = _registry(tmp_path / "jobs")
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+        initial = ConversationMessage(author="user", content="Original request.")
+        previous = SubagentJob(
+            subagent="developer", thread_id="chosen-thread", status=SubagentJobStatus.INTERRUPTED,
+            messages=[initial] if has_input_history else [],
+            launch_metadata={"experiment_id": "experiment-1"},
+        )
+        registry.save(previous)
+        registry.save(SubagentJob(
+            subagent="reviewer", thread_id="another-thread", status=SubagentJobStatus.DONE,
+            launch_metadata={"experiment_id": "experiment-1"},
+        ))
+        registry.save(SubagentJob(
+            subagent="developer", thread_id="chosen-thread", status=SubagentJobStatus.DONE,
+            launch_metadata={"experiment_id": "experiment-2"},
+        ))
+        # An interrupted turn may have no final reply; its last delivered
+        # message still provides a safe boundary for continuation.
+        follow_up = ConversationMessage(author="user", content="Continue the work.")
+        job = await service.continue_interrupted_job(previous.run_id, messages=[initial, follow_up])
+        await _wait_for_job(service, job.run_id)
+
+        assert job.messages == ([initial, follow_up] if has_input_history else [follow_up])
+        assert job.thread_id == "chosen-thread"
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_experiment_cannot_replace_its_resumable_worker_thread(tmp_path: Path) -> None:
+    """Active work is busy, and follow-ups cannot select a different session."""
+
+    async def scenario() -> None:
+        """Keep the same session through both active and completed worker states."""
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        initial = ConversationMessage(author="user", content="Train it.")
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+
+        with pytest.raises(SubagentThreadBusyError):
+            await service.dispatch("developer", messages=[initial], **arguments)
+        await _wait_for_job(service, first.run_id)
+        with pytest.raises(ValueError, match="already uses developer thread"):
+            await service.dispatch("developer", messages=[initial], thread_id="different-thread", **arguments)
+
+        assert len(service.list_jobs()) == 1
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_cancel_and_rerun_waits_for_cleanup_and_keeps_queued_user_message(tmp_path: Path) -> None:
+    """A cancelled turn reuses its session after cleanup and receives queued input."""
+
+    async def scenario() -> None:
+        """Hold cancellation cleanup while attempting to start the next turn."""
+        started = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cleaned_up = asyncio.Event()
+
+        class SlowCancellationBackend(_FakeBackend):
+            """Keep the first invocation in cleanup until the test releases it."""
+
+            async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+                """Block the first turn and complete the resumed turn normally."""
+                if started.is_set():
+                    return await super().invoke(job)
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cleanup_started.set()
+                    await release_cleanup.wait()
+                    cleaned_up.set()
+                raise AssertionError("The first invocation should have been cancelled.")
+
+            async def resume(self, thread_id: str) -> str:
+                """Require prior cleanup to finish before reusing the session."""
+                assert cleaned_up.is_set()
+                return await super().resume(thread_id)
+
+        backend = SlowCancellationBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        initial = ConversationMessage(author="user", content="Train the first model.")
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert first.thread_id is not None
+        pending = ConversationMessage(author="user", content="Use the smaller model.")
+
+        stop = asyncio.create_task(service.stop_thread("developer", first.thread_id))
+        await asyncio.wait_for(cleanup_started.wait(), timeout=2)
+        rerun = asyncio.create_task(service.dispatch("developer", messages=[initial, pending], **arguments))
+        try:
+            await asyncio.sleep(0)
+            assert not rerun.done()
+        finally:
+            release_cleanup.set()
+        await asyncio.wait_for(stop, timeout=2)
+        second = await asyncio.wait_for(rerun, timeout=2)
+        await _wait_for_job(service, second.run_id)
+
+        assert second.thread_id == first.thread_id
+        assert pending in second.messages
+        assert backend.resumed_threads == [first.thread_id]
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_evaluator_dispatch_accepts_history_and_saves_process_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Conversation messages never replace the evaluator's exact saved request."""
+    request = EvaluationRequest(
+        request_id="evaluation-1",
+        run_dir_path=Path("runs/model"),
+        src_dir_path=Path("src/model"),
+        runner=["bash", "evaluation/run.sh"],
+        log_path=Path("runs/model/evaluation-1.log"),
+    )
+    monkeypatch.setattr(EvaluationProcessBackend, "prepare_request", lambda self, run_dir, src_dir: request)
+
+    async def invoke(backend: EvaluationProcessBackend, job: SubagentJob) -> SubagentTurnResult:
+        """Return without launching a process while checking its persisted work."""
+        assert job.thread_id is not None
+        assert job.prompt == request.model_dump_json()
+        return SubagentTurnResult(thread_id=job.thread_id, state="completed", output="{}")
+
+    monkeypatch.setattr(EvaluationProcessBackend, "invoke", invoke)
+
+    async def run_dispatch() -> None:
+        """Pass the same history shape used by every experiment worker."""
+        service = SubagentService(
+            backends={},
+            registry=_registry(tmp_path / "jobs"),
+            workspace_root=tmp_path,
+        )
+        messages = [ConversationMessage(author="judge", content="Evaluate the exported candidate.")]
+
+        job = await service.dispatch(
+            "evaluator", messages=messages, run_dir=Path("runs/model"), src_dir=Path("src/model"),
+        )
+        await _wait_for_job(service, job.run_id)
+
+        assert job.messages == messages
+        assert job.prompt == request.model_dump_json()
+        assert job.launch_metadata["evaluation_request_id"] == request.request_id
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
 
 
 def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Path) -> None:
@@ -516,12 +785,7 @@ def test_subagent_service_dispatches_follow_up_on_existing_thread(tmp_path: Path
         await _wait_for_job(service, job.run_id)
 
         assert backend.resumed_threads == ["developer-thread-1"]
-        expected_prompt = (
-            "You are a developer agent working for Inventory Agent.\n"
-            f"Your persisted Arena job ID is {job.run_id}.\n\n"
-            "review and fix the tests"
-        )
-        assert backend.prompts == [("developer-thread-1", expected_prompt)]
+        assert backend.prompts == [("developer-thread-1", "review and fix the tests")]
         assert service.get_job(job.run_id).thread_id == "developer-thread-1"
 
     asyncio.run(run_dispatch())
@@ -584,7 +848,8 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         backend = _FakeBackend()
         service = SubagentService(backends={"developer": backend}, registry=registry)
 
-        continued = await service.continue_interrupted_job(interrupted.run_id, "inspect the changes and continue")
+        messages = [ConversationMessage(author="user", content="Inspect the changes and continue.")]
+        continued = await service.continue_interrupted_job(interrupted.run_id, messages=messages)
         await _wait_for_job(service, continued.run_id)
 
         original = service.get_job(interrupted.run_id)
@@ -593,6 +858,8 @@ def test_subagent_service_continues_interrupted_job_as_linked_run(tmp_path: Path
         assert continued.parent_run_id == interrupted.run_id
         assert continued.thread_id == "developer-thread-1"
         assert continued.launch_metadata == {"experiment_id": "experiment-1"}
+        assert continued.messages == messages
+        assert continued.prompt == ""
         assert backend.resumed_threads == ["developer-thread-1"]
 
     asyncio.run(run_continue())
@@ -613,6 +880,40 @@ def test_subagent_service_rejects_continuing_failed_job(tmp_path: Path) -> None:
         match=rf"Only interrupted jobs can be continued\. Job {failed.run_id} has status FAIL\.",
     ):
         asyncio.run(service.continue_interrupted_job(failed.run_id, "retry"))
+
+
+@pytest.mark.parametrize(
+    ("backend_name", "launch_metadata"),
+    [
+        ("evaluator", {}),
+        ("evaluator", {"experiment_job_role": "evaluator"}),
+        ("developer", {"experiment_job_role": "evaluator"}),
+    ],
+)
+def test_subagent_service_rejects_evaluation_continuation(
+    tmp_path: Path,
+    backend_name: str,
+    launch_metadata: dict[str, object],
+) -> None:
+    """Neither process jobs nor legacy evaluator agents accept continuation."""
+    registry = _registry(tmp_path / "jobs")
+    interrupted = _save_job(
+        registry,
+        subagent=backend_name,
+        thread_id="evaluation-thread-1",
+        status=SubagentJobStatus.INTERRUPTED,
+        launch_metadata=launch_metadata,
+    )
+    developer = _FakeBackend()
+    service = SubagentService(backends={"developer": developer}, registry=registry)
+
+    with pytest.raises(ValueError, match="dispatch a new evaluation attempt"):
+        asyncio.run(service.continue_interrupted_job(interrupted.run_id, "Retry evaluation."))
+
+    assert developer.prompts == []
+    assert developer.resumed_threads == []
+    assert len(service.list_jobs()) == 1
+    assert service.get_job(interrupted.run_id).resolution_run_id is None
 
 
 def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> None:
@@ -673,7 +974,7 @@ def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
         assert finished_job.response_path is not None
         assert finished_job.response_path.startswith("responses/cool-report-cactus-juice-research")
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
-        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
+        assert finished_job.response == "done"
 
     asyncio.run(run_dispatch())
 
@@ -709,7 +1010,7 @@ def test_cached_report_uses_configured_directory_and_h1_slug(tmp_path: Path) -> 
         assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
             "# Inventory Policy Findings\n\nShared research result."
         )
-        assert finished_job.response == f"Subagent result saved to {finished_job.response_path}."
+        assert finished_job.response == "# Inventory Policy Findings\n\nShared research result."
 
     asyncio.run(run_dispatch())
 
@@ -893,6 +1194,135 @@ def test_subagent_service_interrupts_running_acp_jobs_on_restart(tmp_path: Path)
         assert backend.remote_status_requests == []
 
     asyncio.run(run_reconcile())
+
+
+@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
+def test_recovery_interrupts_unsubmitted_experiment_jobs(tmp_path: Path, subagent: str) -> None:
+    """A restart cannot replay work whose experiment update may be incomplete."""
+
+    async def run_test() -> None:
+        """Publish the interrupted job for judge recovery without invoking it."""
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen(JobEnd.topic, events.append)
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            subagent=subagent,
+            thread_id="unsubmitted-thread",
+            launch_metadata={"experiment_id": "experiment-1", "experiment_job_role": subagent},
+            submission_started=False,
+        )
+        backend = _FakeBackend()
+        service = SubagentService(backends={subagent: backend}, registry=registry, event_bus=event_bus)
+
+        await service.reconcile()
+        await wait_for_callbacks(event_bus)
+
+        interrupted = service.get_job(job.run_id)
+        assert interrupted.status is SubagentJobStatus.INTERRUPTED
+        assert "board state" in (interrupted.response or "")
+        assert "judge" in (interrupted.response or "")
+        assert backend.prompts == []
+        assert len(events) == 1
+        assert events[0].payload["run_id"] == job.run_id
+        assert events[0].payload["status"] == "INTERRUPTED"
+
+    asyncio.run(run_test())
+
+
+def test_recovery_redispatches_unsubmitted_standalone_job(tmp_path: Path) -> None:
+    """Standalone work keeps its backend's normal pending-job recovery."""
+
+    async def run_test() -> None:
+        """Recover a saved task that has no experiment board state to update."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(registry, thread_id="standalone-thread", submission_started=False)
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+        await _wait_for_job(service, job.run_id)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.prompts == [("standalone-thread", job.prompt)]
+
+    asyncio.run(run_test())
+
+
+def test_recovery_preserves_owned_pending_experiment_job(tmp_path: Path) -> None:
+    """Reconciliation leaves a newly scheduled experiment task with its owner."""
+
+    async def run_test() -> None:
+        """Reconcile before the live runner has submitted its accepted task."""
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch(
+            "developer", "Implement the plan.", launch_metadata={"experiment_id": "experiment-1"},
+        )
+        assert not job.submission_started
+
+        await service.reconcile()
+        await _wait_for_job(service, job.run_id)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.prompts == [("thread-1", "Implement the plan.")]
+
+    asyncio.run(run_test())
+
+
+def test_recovery_delegates_submitted_experiment_job_to_backend(tmp_path: Path) -> None:
+    """Submission history keeps ACP's existing restart classification intact."""
+
+    async def run_test() -> None:
+        """A pending status does not erase the durable submission boundary."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            thread_id="submitted-thread",
+            launch_metadata={"experiment_id": "experiment-1"},
+            submission_started=True,
+        )
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=ACPSubagentConfig(type="acp", command="agent", resumable=True),
+            description="Developer",
+        )
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+
+        interrupted = service.get_job(job.run_id)
+        assert interrupted.status is SubagentJobStatus.INTERRUPTED
+        assert "ACP process stopped during the turn" in (interrupted.response or "")
+
+    asyncio.run(run_test())
+
+
+def test_recovery_preserves_remote_experiment_job_identity(tmp_path: Path) -> None:
+    """A saved remote job is recovered rather than interrupted before inspection."""
+
+    async def run_test() -> None:
+        """Use the backend's persisted remote identity even for pending work."""
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(
+            registry,
+            thread_id="remote-thread",
+            launch_metadata={"experiment_id": "experiment-1"},
+            remote_job_id="remote-1",
+            submission_started=False,
+        )
+        backend = _RecoverableRemoteBackend()
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        assert backend.restored_jobs == [("remote-thread", "remote-1")]
+        assert backend.remote_result_requests == [("remote-thread", "remote-1")]
+        assert backend.prompts == []
+
+    asyncio.run(run_test())
 
 
 def test_subagent_service_start_schedules_running_remote_jobs(tmp_path: Path) -> None:
@@ -1244,6 +1674,40 @@ def test_subagent_service_limits_active_jobs(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
+def test_subagent_service_passes_evaluation_request_without_agent_instructions(tmp_path: Path) -> None:
+    """The runner forwards structured evaluation input without a prompt wrapper."""
+
+    async def run_dispatch() -> None:
+        """Capture exactly what reaches the evaluator backend."""
+        developer = _FakeBackend()
+        evaluator = _FakeBackend()
+        service = SubagentService(
+            backends={"developer": developer, "evaluator": evaluator},
+            registry=_registry(tmp_path / "jobs"),
+        )
+        task = EvaluationRequest(
+            request_id="evaluation-1",
+            run_dir_path=Path("runs/model"),
+            src_dir_path=Path("src/model"),
+            runner=["bash", "evaluation/run.sh"],
+            log_path=Path("runs/evaluation-1.log"),
+        ).model_dump_json()
+
+        job = await service.dispatch(
+            "evaluator",
+            task,
+            launch_metadata={"experiment_job_role": "evaluator"},
+        )
+        await _wait_for_job(service, job.run_id)
+
+        assert evaluator.prompts == [("thread-1", task)]
+        assert developer.prompts == []
+        assert service.get_job(job.run_id).prompt == task
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+
+    asyncio.run(run_dispatch())
+
+
 def test_subagent_service_dispatch_records_failure(tmp_path: Path) -> None:
     """SubagentService persists failed dispatch records before re-raising."""
     registry = _registry(tmp_path / "jobs")
@@ -1275,9 +1739,18 @@ def test_subagent_service_lists_status_and_closes(tmp_path: Path) -> None:
     )
 
     assert service.list_subagents() == [
-        {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"}
+        {"name": "developer", "type": "acp", "resumable": True, "description": "Developer agent"},
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the configured evaluation runner as a managed process.",
+        },
     ]
     assert service.subagent_status("developer").name == "developer"
+    evaluator_status = service.subagent_status("evaluator")
+    assert evaluator_status.name == "evaluator"
+    assert evaluator_status.type == "process"
 
     asyncio.run(service.close())
 
@@ -1304,6 +1777,12 @@ def test_subagent_service_from_config_uses_default_store() -> None:
             "resumable": True,
             "description": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
         },
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the configured evaluation runner as a managed process.",
+        },
     ]
 
 
@@ -1323,5 +1802,11 @@ def test_subagent_service_from_config_uses_configured_descriptions(tmp_path: Pat
             "type": "acp",
             "resumable": True,
             "description": "Custom developer description.",
+        },
+        {
+            "name": "evaluator",
+            "type": "process",
+            "resumable": False,
+            "description": "Run the configured evaluation runner as a managed process.",
         },
     ]
