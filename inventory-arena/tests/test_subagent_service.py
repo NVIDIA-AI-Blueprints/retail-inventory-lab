@@ -458,6 +458,78 @@ def test_dispatch_accepts_empty_explicit_history(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
+@pytest.mark.parametrize("resume_thread", [True, False])
+def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
+    tmp_path: Path, resume_thread: bool,
+) -> None:
+    """Repeat runs reuse their own thread; a fresh backend gets earlier context."""
+
+    async def scenario() -> None:
+        """Compare repeat dispatch on resumable and fresh worker sessions."""
+        backend = _FakeBackend()
+        backend.resumable = resume_thread
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        initial = ConversationMessage(author="user", content="Train the first model.")
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+        await _wait_for_job(service, first.run_id)
+        pending = ConversationMessage(author="user", content="A note saved during development.")
+        final = ConversationMessage(
+            id=f"worker:{first.run_id}", author="developer", content="First model exported.", run_id=first.run_id,
+        )
+        feedback = ConversationMessage(author="judge", content="Improve it.", run_id=first.run_id)
+        user = ConversationMessage(author="user", content="Keep it small.")
+        history = [initial, pending, final, feedback, user]
+        second = await service.dispatch("developer", messages=history, **arguments)
+        await _wait_for_job(service, second.run_id)
+
+        assert backend.resumed_threads == ([first.thread_id] if resume_thread else [])
+        assert second.messages == ([pending, feedback, user] if resume_thread else history)
+        assert first.messages == [initial]
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("has_input_history", [True, False])
+def test_resumed_history_uses_the_selected_thread_and_experiment(
+    tmp_path: Path, has_input_history: bool,
+) -> None:
+    """A newer run on another thread or experiment cannot consume this thread's messages."""
+
+    async def scenario() -> None:
+        """Resume one selected thread among saved jobs with different scopes."""
+        backend = _FakeBackend()
+        registry = _registry(tmp_path / "jobs")
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+        initial = ConversationMessage(author="user", content="Original request.")
+        previous = SubagentJob(
+            subagent="developer", thread_id="chosen-thread", status=SubagentJobStatus.INTERRUPTED,
+            messages=[initial] if has_input_history else [],
+            launch_metadata={"experiment_id": "experiment-1"},
+        )
+        registry.save(previous)
+        registry.save(SubagentJob(
+            subagent="developer", thread_id="another-thread", status=SubagentJobStatus.DONE,
+            launch_metadata={"experiment_id": "experiment-1"},
+        ))
+        registry.save(SubagentJob(
+            subagent="developer", thread_id="chosen-thread", status=SubagentJobStatus.DONE,
+            launch_metadata={"experiment_id": "experiment-2"},
+        ))
+        # An interrupted turn may have no final reply; its last delivered
+        # message still provides a safe boundary for continuation.
+        follow_up = ConversationMessage(author="user", content="Continue the work.")
+        job = await service.continue_interrupted_job(previous.run_id, messages=[initial, follow_up])
+        await _wait_for_job(service, job.run_id)
+
+        assert job.messages == [follow_up]
+        assert job.thread_id == "chosen-thread"
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
 def test_evaluator_dispatch_accepts_history_and_saves_process_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

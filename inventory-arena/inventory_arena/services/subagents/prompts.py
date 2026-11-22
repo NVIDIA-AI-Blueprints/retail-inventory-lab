@@ -5,6 +5,7 @@
 
 from pathlib import Path
 
+from ..experiments.conversation import CONVERSATION_READ_HINT, format_conversation
 from .models import EXPERIMENT_JOB_ROLE_METADATA_KEY, SubagentJob
 
 _DEVELOPER_EXPORT_PROMPT = (
@@ -29,7 +30,7 @@ def build_developer_instructions(job: SubagentJob) -> str:
 
 
 def build_subagent_prompt(job: SubagentJob) -> str:
-    """Combine job context, ordered history, and instructions for its agent role.
+    """Combine job context, bounded history, and instructions for its agent role.
 
     Build from the saved job each time so retries and continuations do not add
     duplicate wrappers to the stored conversation or user instructions.
@@ -54,8 +55,10 @@ def build_subagent_prompt(job: SubagentJob) -> str:
             context_lines.append(f"{label}: {value}")
     if context_lines:
         sections.append("\n".join(context_lines))
+    if job.launch_metadata.get("experiment_id"):
+        sections.append(CONVERSATION_READ_HINT)
     if job.messages:
-        history = "\n\n".join(f"{message.author}:\n{message.content}" for message in job.messages)
+        history = format_conversation(job.messages)
         sections.append(f"Experiment conversation, oldest first:\n\n{history}")
     if job.prompt:
         sections.append(job.prompt)

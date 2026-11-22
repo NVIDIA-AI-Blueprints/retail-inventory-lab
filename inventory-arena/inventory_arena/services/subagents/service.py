@@ -268,9 +268,11 @@ class SubagentService(ApplicationService):
         launch_metadata: dict[str, object] | None = None,
         parent_run_id: str | None = None,
     ) -> SubagentJob:
-        """Snapshot conversation history and dispatch it with experiment metadata.
+        """Snapshot new conversation context and dispatch it with experiment metadata.
 
         Agent backends receive the saved job and build their own instructions.
+        Reuse successful experiment threads when resumable, omitting messages
+        already delivered to that thread and its own previous final response.
         Standalone callers may supply a prompt instead of a conversation.
         Evaluation stores the history but executes its exact process request.
         After scheduling, return without yielding so the experiment service can
@@ -313,6 +315,19 @@ class SubagentService(ApplicationService):
                 raise ValueError(f"{subagent_name.capitalize()} dispatch requires a nonblank prompt.")
             task = prompt or ""
         launch_metadata = metadata
+        # Reuse a successful experiment thread by default. Failed or interrupted
+        # turns keep their existing explicit recovery path or start fresh.
+        saved_experiment_id = metadata.get("experiment_id")
+        experiment_jobs = []
+        if isinstance(saved_experiment_id, str):
+            experiment_jobs = [
+                job for job in self.list_jobs(launch_metadata={"experiment_id": saved_experiment_id})
+                if job.subagent == subagent_name
+            ]
+        if thread_id is None and backend.resumable and experiment_jobs:
+            latest = max(experiment_jobs, key=lambda job: job.created_at)
+            if latest.status is SubagentJobStatus.DONE:
+                thread_id = latest.thread_id
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
             async with lock:
@@ -325,6 +340,32 @@ class SubagentService(ApplicationService):
                 if active_run_ids:
                     raise SubagentThreadBusyError(subagent_name, thread_id, active_run_ids)
                 active_thread_id = await backend.resume(thread_id)
+                # Only omit prior messages when the same thread actually resumes.
+                # A fresh session still needs its bounded experiment history.
+                previous = max(
+                    (job for job in experiment_jobs if job.thread_id == active_thread_id),
+                    key=lambda job: job.created_at, default=None,
+                )
+                if previous is not None and active_thread_id == thread_id:
+                    # Skip delivered context and the worker's own final. Messages
+                    # saved while it was running still belong to the next turn.
+                    if previous.messages:
+                        start = next(
+                            (index + 1 for index, message in enumerate(saved_messages)
+                             if message.id == previous.messages[-1].id),
+                            0,
+                        )
+                    else:
+                        # Empty turns have no message ID to use as a boundary.
+                        start = next(
+                            (index for index, message in enumerate(saved_messages)
+                             if message.created_at >= previous.created_at),
+                            len(saved_messages),
+                        )
+                    saved_messages = [
+                        message for message in saved_messages[start:]
+                        if message.id != f"worker:{previous.run_id}"
+                    ]
                 job = self._create_job(
                     subagent_name,
                     task,

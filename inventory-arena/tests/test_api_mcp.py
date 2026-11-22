@@ -38,6 +38,7 @@ _EXPECTED_TOOLS = {
     "list_experiment_metrics",
     "get_experiment",
     "get_experiment_activity",
+    "get_experiment_messages",
     "create_experiment",
     "add_experiment_message",
     "update_experiment",
@@ -194,6 +195,31 @@ def test_mcp_adds_a_message_without_dispatching_a_worker() -> None:
     asyncio.run(call_tool())
     experiments.add_message.assert_called_once_with("experiment-1", message.content, message_id=message.id)
     experiments.dispatch.assert_not_awaited()
+
+
+def test_mcp_reads_bounded_conversation_pages() -> None:
+    """The read-only tool exposes attributed text and an explicit next offset."""
+    experiments, subagents, judge_inbox = _services()
+    experiments.get_messages.return_value = [ConversationMessage(author="user", content="First.\nSecond.")]
+
+    async def read_pages() -> None:
+        """Read adjacent pages and reject an over-budget request."""
+        async with Client(build_mcp_server(experiments, subagents, judge_inbox)) as client:
+            first = json.loads((await client.call_tool(
+                "get_experiment_messages", {"experiment_id": "experiment-1", "limit": 10},
+            )).data)
+            following = json.loads((await client.call_tool(
+                "get_experiment_messages", {"experiment_id": "experiment-1", "offset": first["next_offset"]},
+            )).data)
+            assert first["text"] + following["text"] == "user:\nFirst.\nSecond."
+            assert following["next_offset"] is None
+            invalid = await client.call_tool(
+                "get_experiment_messages", {"experiment_id": "experiment-1", "limit": 40_001},
+                raise_on_error=False,
+            )
+            assert invalid.is_error
+
+    asyncio.run(read_pages())
 
 
 @pytest.mark.parametrize("subagent", ["developer", "evaluator"])

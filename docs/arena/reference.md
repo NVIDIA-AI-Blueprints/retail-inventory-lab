@@ -343,11 +343,29 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 | `experiment_id` | Existing experiment identifier. |
 | `subagent` | Required role: `developer` or `evaluator`. |
 | `message` | Optional message to append to the experiment conversation before dispatch. |
-| `thread_id` | Optional developer thread to continue; omit for `evaluator`. |
+| `thread_id` | Optional developer thread to continue; otherwise reuse the latest successfully completed thread when resumable. Omit for `evaluator`. |
 
-Each worker receives the experiment's saved conversation: user messages,
-worker final responses, and judge replies. The evaluator accepts that history
-and ignores it, executing the configured project runner instead.
+The saved conversation contains user messages, worker final responses, and
+judge replies. A resumed worker receives only messages not already supplied to
+that thread, excluding its own previous final response. Messages saved while
+the worker was running are included in its next turn. Fresh threads
+receive recent history. Arena supplies at most 40,000 conversation characters
+per invocation, preserving the latest user instruction and recent whole messages
+where possible. An oversized instruction is explicitly truncated. The full
+conversation remains available in the Dashboard. Evaluation ignores conversation
+history and executes the configured project runner.
+
+Use the read-only `get_experiment_messages(experiment_id, offset=0, limit=40000)`
+tool to read omitted text. `offset` and `limit` count characters in the complete
+attributed transcript, from oldest to newest; `limit` must be between 1 and
+40,000. Responses contain `text`, `offset`, `next_offset`, and
+`total_characters`. Follow `next_offset` until it is null. Character pages allow
+reading even a single oversized message in full. The HTTP equivalent is
+`GET /api/experiments/{experiment_id}/messages?offset=0&limit=40000`.
+MCP experiment detail queries return bounded `conversation` text. Experiment
+and job listings omit saved histories; activity queries omit duplicate job
+histories and raw responses. Use `get_subagent_job` for an individual run's final
+response and the paginated reader for the complete experiment conversation.
 
 The developer role advances the experiment to `DEVELOP`. Its assignment must
 include native development evaluation: smoke checks and, where applicable under

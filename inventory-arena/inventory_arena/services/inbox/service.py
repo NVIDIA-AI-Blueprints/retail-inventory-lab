@@ -23,6 +23,7 @@ from ...config import JUDGE_INBOX_STORE
 from ...helpers import nested_get
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import ExperimentNotFoundError, ExperimentService
+from ..experiments.conversation import CONVERSATION_READ_HINT, format_conversation
 from ..registry import Registry
 from ..subagents.events import JobEnd
 from .events import JudgeApplyBlocked, JudgeApplyResumed
@@ -299,8 +300,10 @@ class JudgeInboxService(ApplicationService):
         experiment = self._experiments.get(item.experiment_id)
         completed_job = dict(item.payload)
         completed_job.pop("response", None)
+        # Add bounded history separately below. Keeping messages out of the
+        # JSON snapshot avoids duplicating or expanding them through escaping.
         snapshot = {
-            "experiment": experiment.model_dump(mode="json"),
+            "experiment": experiment.model_dump(mode="json", exclude={"messages"}),
             "completed_job": completed_job,
         }
         if item.decision_revision > 0:
@@ -320,7 +323,10 @@ class JudgeInboxService(ApplicationService):
             "\n\nThe snapshot contains persisted service state and artifact paths. "
             "Read the resulting lab report at `experiment.report_md_path` and "
             "the initial plan at `experiment.plan_md_path` for the necessary context.\n\n"
+            f"{CONVERSATION_READ_HINT}\n\n"
             f"{json.dumps(snapshot, sort_keys=True)}"
+            "\n\nExperiment conversation, oldest first:\n\n"
+            f"{format_conversation(experiment.messages)}"
         )
         with tracing_context(
             parent=False,

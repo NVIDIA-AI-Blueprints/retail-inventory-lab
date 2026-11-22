@@ -44,11 +44,11 @@ class SubagentOperations:
         return tool_response_json(self._service.get_job(run_id).model_dump(mode="json"))
 
     async def list_subagent_jobs(self, alive_only: bool = False) -> str:
-        """Return persisted subagent jobs, optionally limited to alive jobs."""
+        """List job state without repeating saved context or final responses."""
         resumable = {str(item["name"]): item["resumable"] is True for item in self._service.list_subagents()}
         jobs: list[dict[str, object]] = []
         for job in self._service.list_jobs(alive_only=alive_only):
-            payload = dict[str, object](job.model_dump(mode="json"))
+            payload = dict[str, object](job.model_dump(mode="json", exclude={"messages", "response"}))
             payload["resumable"] = (
                 resumable.get(job.subagent, False)
                 and job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != "evaluator"

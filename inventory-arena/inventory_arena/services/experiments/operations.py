@@ -13,6 +13,7 @@ from ..subagents import (
     SubagentJobStatus,
     SubagentService,
 )
+from .conversation import MAX_CONVERSATION_CHARS, format_conversation
 from .models import ExperimentStatus, ExperimentSubagent, MetricValue
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
@@ -43,7 +44,7 @@ class ExperimentOperations:
         self._judge_inbox: JudgeInboxService | None = judge_inbox
 
     async def list_experiments(self) -> str:
-        """List all tracked experiments."""
+        """List experiment state without repeating every conversation."""
         active_experiment_ids = {
             experiment_id
             for job in self._subagents.list_jobs(alive_only=True)
@@ -54,7 +55,7 @@ class ExperimentOperations:
         }
         payloads = [
             {
-                **experiment.model_dump(mode="json"),
+                **experiment.model_dump(mode="json", exclude={"messages"}),
                 "is_running": experiment.id in active_experiment_ids,
             }
             for experiment in self._experiments.list_all()
@@ -77,24 +78,36 @@ class ExperimentOperations:
                 launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
             )
         )
-        return tool_response_json({**experiment.model_dump(mode="json"), "is_running": is_running})
+        return tool_response_json({
+            **experiment.model_dump(mode="json", exclude={"messages"}),
+            "conversation": format_conversation(experiment.messages),
+            "is_running": is_running,
+        })
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
-        """Return an experiment with all linked developer jobs."""
+        """Return bounded conversation context and linked worker summaries."""
         messages = self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
         payload = {
             "experiment": {
-                **experiment.model_dump(mode="json"),
+                **experiment.model_dump(mode="json", exclude={"messages"}),
                 "is_running": any(
                     job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
                     for job in jobs
                 ),
             },
-            "messages": [message.model_dump(mode="json") for message in messages],
-            "developer_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "developer"],
-            "evaluator_jobs": [job.model_dump(mode="json") for job in jobs if job.experiment_role == "evaluator"],
+            "conversation": format_conversation(messages),
+            # Job snapshots and raw finals would repeat the full conversation.
+            # Individual results remain available through get_subagent_job.
+            "developer_jobs": [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in jobs if job.experiment_role == "developer"
+            ],
+            "evaluator_jobs": [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in jobs if job.experiment_role == "evaluator"
+            ],
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
@@ -109,6 +122,28 @@ class ExperimentOperations:
         """Append user instructions to the experiment's shared conversation."""
         message = self._experiments.add_message(experiment_id, content, message_id=message_id)
         return tool_response_json(message.model_dump(mode="json"))
+
+    async def get_experiment_messages(
+        self, experiment_id: str, offset: int = 0, limit: int = MAX_CONVERSATION_CHARS,
+    ) -> str:
+        """Read the full attributed transcript in bounded character pages.
+
+        Character offsets also allow reading a single oversized message across
+        multiple pages. Follow ``next_offset`` until it is null.
+        """
+        if offset < 0 or not 1 <= limit <= MAX_CONVERSATION_CHARS:
+            raise ValueError(f"offset must be nonnegative and limit must be between 1 and {MAX_CONVERSATION_CHARS}.")
+        # Slice the full transcript so omitted and oversized messages remain
+        # readable. Prompt selection never changes the saved conversation.
+        transcript = format_conversation(self._experiments.get_messages(experiment_id), max_chars=None)
+        end = min(offset + limit, len(transcript))
+        return tool_response_json({
+            "experiment_id": experiment_id,
+            "text": transcript[offset:end],
+            "offset": offset,
+            "next_offset": end if end < len(transcript) else None,
+            "total_characters": len(transcript),
+        })
 
     async def create_experiment(
         self,

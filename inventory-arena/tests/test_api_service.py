@@ -790,6 +790,27 @@ def test_api_messages_persist_without_dispatch_and_deduplicate_retries(
     assert service._subagents.list_jobs() == jobs
 
 
+def test_api_reads_conversation_pages_and_validates_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Clients can retrieve old text without dispatching or receiving unlimited history."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    experiment = service._experiments.list_all()[0]
+    url = f"/api/experiments/{experiment.id}/messages"
+
+    with TestClient(service.app) as client:
+        client.post(url, json={"content": "A saved user instruction."})
+        first = client.get(url, params={"limit": 10})
+        assert first.status_code == 200
+        page = first.json()
+        assert len(page["text"]) == 10
+        assert page["next_offset"] == 10
+        following = client.get(url, params={"offset": 10, "limit": 10}).json()
+        assert following["offset"] == 10
+        assert client.get(url, params={"offset": -1}).status_code == 422
+        assert client.get(url, params={"limit": 40_001}).status_code == 422
+        assert client.get(url, params={"limit": 0}).status_code == 422
+        assert client.get("/api/experiments/missing/messages").status_code == 404
+
+
 @pytest.mark.parametrize("arguments", [{"content": "   "}, {"content": ""}, {"content": "Hi", "author": "judge"}])
 def test_api_rejects_empty_or_forged_conversation_messages(
     tmp_path: Path,

@@ -29,6 +29,7 @@ _CASES = [
     ("list_experiment_metrics", {}, "experiments", "list_metric_definitions", False),
     ("get_experiment", {"experiment_id": "missing"}, "experiments", "get", False),
     ("get_experiment_activity", {"experiment_id": "missing"}, "experiments", "get", False),
+    ("get_experiment_messages", {"experiment_id": "missing"}, "experiments", "get_messages", False),
     (
         "add_experiment_message",
         {"experiment_id": "missing", "content": "Use the smaller model."},

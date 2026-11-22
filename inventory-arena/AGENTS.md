@@ -40,8 +40,12 @@ The experiment service checks the completed job's JSON response and metric
 values, leaving input validation and provenance to the project runner.
 
 Each experiment owns a public conversation containing user messages, worker
-final responses, and judge replies. Pass a saved copy of that history to each
-worker and the judge. Evaluation accepts the same history and ignores it;
+final responses, and judge replies. Resume the latest successfully completed
+worker thread when supported, sending only messages since its previous turn.
+Fresh agent threads and the judge receive recent history within a
+40,000-character budget, retaining the latest user instruction where possible.
+Full history remains available through paginated conversation reads.
+Evaluation accepts history and ignores it;
 the configured process request alone controls execution.
 
 The judge is isolated from unrelated manager conversations. It reviews completed

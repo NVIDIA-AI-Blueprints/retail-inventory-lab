@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import cast
 
@@ -15,11 +16,102 @@ from langchain_core.messages import AIMessage
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentActionRejectedError, ExperimentStatus
+from inventory_arena.services.experiments.conversation import (
+    MAX_CONVERSATION_CHARS,
+    ConversationMessage,
+    format_conversation,
+)
+from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.inbox import JudgeInboxService
 from inventory_arena.services.subagents import SubagentJobStatus
 from inventory_arena.services.subagents.events import JobEnd
 from inventory_arena.services.subagents.runner import job_event_payload
 from test_experiment_service import _evaluation_inputs, _FakeSubagents, _service
+
+
+def test_prompt_history_preserves_latest_user_and_recent_whole_messages() -> None:
+    """Older content is omitted without losing the latest user instruction."""
+    messages = [ConversationMessage(author="user", content="Keep the baseline fixed.")]
+    messages.extend(
+        ConversationMessage(author="developer", content=f"Result {index}: " + "x" * 1_000)
+        for index in range(60)
+    )
+    history = format_conversation(messages)
+
+    assert len(history) <= MAX_CONVERSATION_CHARS
+    assert "Keep the baseline fixed." in history
+    assert "Result 0:" not in history
+    assert messages[-1].content in history
+    assert history.index("Result 58:") < history.index("Result 59:")
+    assert "get_experiment_messages" in history
+    assert len(messages) == 61
+
+
+@pytest.mark.parametrize("author", ["user", "evaluator"])
+def test_oversized_message_is_explicitly_truncated_for_prompts(author: str) -> None:
+    """A single large message cannot bypass the budget or change saved content."""
+    message = ConversationMessage(author=author, content="Important context. " + "x" * 80_000)
+
+    history = format_conversation([message])
+
+    assert len(history) == MAX_CONVERSATION_CHARS
+    assert f"{author}:\nImportant context." in history
+    assert "Message truncated" in history
+    assert len(message.content) > MAX_CONVERSATION_CHARS
+
+
+def test_conversation_pages_reconstruct_oversized_messages(tmp_path: Path) -> None:
+    """Character pages expose every saved character, even within one large reply."""
+    service = _service(tmp_path)
+    experiment = service.create(name="Long conversation", slug="long-conversation")
+    service.add_message(experiment.id, "λ" * 45_000)
+    service.add_message(experiment.id, "A later result.", author="developer")
+    operations = ExperimentOperations(service, _FakeSubagents())  # type: ignore[arg-type]
+
+    async def read_pages() -> str:
+        """Collect each bounded page without dropping any saved characters."""
+        chunks = []
+        offset = 0
+        while True:
+            page = json.loads(await operations.get_experiment_messages(experiment.id, offset, 10_000))
+            assert page["offset"] == offset
+            assert len(page["text"]) <= 10_000
+            chunks.append(page["text"])
+            if page["next_offset"] is None:
+                assert page["total_characters"] == len("".join(chunks))
+                return "".join(chunks)
+            offset = page["next_offset"]
+
+    assert asyncio.run(read_pages()) == format_conversation(service.get_messages(experiment.id), max_chars=None)
+    assert len(service.get_messages(experiment.id)[0].content) == 45_000
+
+
+def test_experiment_queries_do_not_reload_unbounded_conversations(tmp_path: Path) -> None:
+    """Ordinary MCP queries avoid full histories and duplicate worker responses."""
+
+    async def scenario() -> None:
+        """Create an oversized final and inspect each ordinary query response."""
+        subagents = _FakeSubagents()
+        service = _service(tmp_path, subagents=subagents)
+        experiment = service.create(name="Long result", slug="long-result")
+        job = await service.dispatch(experiment.id, "developer", message="Keep it small.")
+        job.status = SubagentJobStatus.DONE
+        job.response = "x" * 80_000
+        operations = ExperimentOperations(service, subagents)  # type: ignore[arg-type]
+
+        listing = json.loads(await operations.list_experiments())
+        detail = json.loads(await operations.get_experiment(experiment.id))
+        activity = json.loads(await operations.get_experiment_activity(experiment.id))
+        assert "messages" not in listing[0]
+        assert "messages" not in detail
+        assert len(detail["conversation"]) <= MAX_CONVERSATION_CHARS
+        assert len(activity["conversation"]) <= MAX_CONVERSATION_CHARS
+        assert "messages" not in activity["experiment"]
+        assert "messages" not in activity["developer_jobs"][0]
+        assert "response" not in activity["developer_jobs"][0]
+        assert service.get_messages(experiment.id)[-1].content == job.response
+
+    asyncio.run(scenario())
 
 
 def test_messages_survive_reload_and_retries_without_changing_authorship(tmp_path: Path) -> None:

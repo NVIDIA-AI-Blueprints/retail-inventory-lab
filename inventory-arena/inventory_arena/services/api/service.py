@@ -23,7 +23,7 @@ from typing_extensions import override
 from ...config import APIConfig, MetricDefinition
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
-from ..experiments.conversation import ConversationMessage
+from ..experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
@@ -281,6 +281,19 @@ class APIService(ApplicationService):
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+
+        @app.get("/api/experiments/{experiment_id}/messages")
+        async def get_experiment_messages(
+            experiment_id: str, offset: int = 0, limit: int = MAX_CONVERSATION_CHARS,
+        ) -> Response:
+            """Read a bounded character page of the complete experiment transcript."""
+            try:
+                result = await experiment_operations.get_experiment_messages(experiment_id, offset, limit)
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
+            return Response(content=result, media_type="application/json")
 
         @app.post("/api/experiments/{experiment_id}/dispatch", response_model=ExperimentDispatchReceipt)
         async def dispatch_experiment(experiment_id: str, arguments: ExperimentDispatch) -> ExperimentDispatchReceipt:

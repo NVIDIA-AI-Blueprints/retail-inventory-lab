@@ -48,6 +48,7 @@ _READ_ONLY_ARENA_TOOLS = (
     "list_experiment_metrics",
     "get_experiment",
     "get_experiment_activity",
+    "get_experiment_messages",
     "list_subagents",
     "get_subagent_status",
     "get_subagent_job",

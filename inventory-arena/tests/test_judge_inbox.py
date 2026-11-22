@@ -14,7 +14,7 @@ from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
-from inventory_arena.services.experiments.conversation import ConversationMessage
+from inventory_arena.services.experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
 from inventory_arena.services.experiments.models import Experiment
 from inventory_arena.services.inbox import JudgeInboxItem, JudgeInboxService
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
@@ -231,6 +231,38 @@ def test_judge_consumes_completion_after_lifecycle_tool_call(tmp_path: Path) -> 
         assert '"response"' not in prompt
         assert "experiment.plan_md_path" in prompt
         assert "experiment.report_md_path" in prompt
+        await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_judge_receives_bounded_history_without_duplicate_snapshot_messages(tmp_path: Path) -> None:
+    """Fresh judge sessions share the limit and retain the latest user request."""
+
+    async def scenario() -> None:
+        """Capture the judge prompt for a conversation beyond the budget."""
+        graph = _FakeJudgeGraph("finish")
+        service = _service(tmp_path, graph)
+        experiment = service._experiments.get("experiment-1")
+        experiment.messages = [
+            ConversationMessage(author="developer", content="Old response. " + "x" * 40_000),
+            ConversationMessage(author="user", content="Preserve the baseline."),
+            ConversationMessage(author="evaluator", content="λ" * 39_000),
+        ]
+        original = list(experiment.messages)
+        await service.start()
+        await service.handle_events(_job_end("run-1"))
+        await _wait_for_inbox(service)
+
+        inputs = cast(dict[str, list[dict[str, str]]], graph.inputs[0])
+        prompt = inputs["messages"][0]["content"]
+        history = prompt.split("Experiment conversation, oldest first:\n\n", 1)[1]
+        assert len(history) <= MAX_CONVERSATION_CHARS
+        assert "Old response." not in history
+        assert "Preserve the baseline." in history
+        assert '"messages":' not in prompt
+        assert "get_experiment_messages" in prompt
+        assert experiment.messages[:3] == original
         await service.close()
 
     asyncio.run(scenario())

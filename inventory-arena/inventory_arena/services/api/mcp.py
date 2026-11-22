@@ -20,6 +20,7 @@ from typing_extensions import override
 
 from ...helpers import tool_response_json
 from ..experiments import ExperimentService, ExperimentSubagent
+from ..experiments.conversation import MAX_CONVERSATION_CHARS
 from ..experiments.models import MetricValue
 from ..experiments.operations import ExperimentOperations
 from ..inbox import JudgeInboxService
@@ -145,6 +146,18 @@ def build_mcp_server(
     async def get_experiment_activity(experiment_id: ExperimentId) -> str:
         """Return the shared conversation, artifacts, and linked worker jobs."""
         return await experiment_operations.get_experiment_activity(experiment_id)
+
+    @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
+    @_tool_errors
+    async def get_experiment_messages(
+        experiment_id: ExperimentId,
+        offset: Annotated[int, Field(ge=0, description="Character offset in the full conversation.")] = 0,
+        limit: Annotated[
+            int, Field(ge=1, le=MAX_CONVERSATION_CHARS, description="Maximum characters to return."),
+        ] = MAX_CONVERSATION_CHARS,
+    ) -> str:
+        """Read older conversation text; follow next_offset until it is null."""
+        return await experiment_operations.get_experiment_messages(experiment_id, offset, limit)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     @_tool_errors
