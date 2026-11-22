@@ -72,6 +72,8 @@ class SubagentJobDetail(BaseModel):
     job: SubagentJob
     judge: JudgeInboxItem | None = None
     activity: list[SubagentActivity] = Field(default_factory=list)
+    # Unanswered requests can be older than the latest activity page.
+    pending_permissions: list[SubagentActivity] = Field(default_factory=list)
 
 
 class SubagentPermissionDecision(BaseModel):

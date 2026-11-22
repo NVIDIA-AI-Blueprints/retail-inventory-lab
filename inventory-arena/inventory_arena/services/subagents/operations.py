@@ -14,6 +14,8 @@ from .service import SubagentService
 if TYPE_CHECKING:
     from ..inbox import JudgeInboxService
 
+_STATUS_ACTIVITY_LIMIT = 20
+
 
 class SubagentOperations:
     """Expose subagent service behavior without binding it to one transport."""
@@ -27,14 +29,34 @@ class SubagentOperations:
         return tool_response_json(self._service.list_subagents())
 
     async def get_subagent_status(self, subagent_name: str) -> str:
-        """Return runtime status for a configured subagent."""
+        """Return runtime status and the active run's latest activity for a configured subagent."""
         status = self._service.subagent_status(subagent_name)
+        active_run_id = next(
+            (
+                job.run_id
+                for job in self._service.list_jobs(alive_only=True)
+                if job.subagent == subagent_name
+                and status.active_thread_id is not None
+                and job.thread_id == status.active_thread_id
+            ),
+            None,
+        )
+        # Use the service's public activity channel, which never contains raw agent thoughts.
+        recent_activity = (
+            []
+            if active_run_id is None
+            else [
+                activity.model_dump(mode="json")
+                for activity in self._service.list_job_activity(active_run_id, limit=_STATUS_ACTIVITY_LIMIT)
+            ]
+        )
         return tool_response_json(
             {
                 "name": status.name,
                 "type": status.type,
                 "state": status.state,
-                "active_turn_reasoning": list(status.active_turn_reasoning),
+                "active_run_id": active_run_id,
+                "recent_activity": recent_activity,
                 "detail": status.detail,
             }
         )

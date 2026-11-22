@@ -280,10 +280,13 @@ class JudgeInboxService(ApplicationService):
         """Append a saved judge final once and link it to its review details."""
         if item.output is not None and item.output.strip():
             try:
+                message_id = f"judge:{item.event_id}:{item.decision_revision}"
+                if any(message.id == message_id for message in self._experiments.get(item.experiment_id).messages):
+                    return
                 self._experiments.add_message(
                     item.experiment_id,
                     item.output,
-                    message_id=f"judge:{item.event_id}:{item.decision_revision}",
+                    message_id=message_id,
                     author="judge",
                     run_id=item.event_id,
                 )

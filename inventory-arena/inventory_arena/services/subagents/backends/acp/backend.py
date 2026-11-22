@@ -264,9 +264,6 @@ class ACPSubagentBackend:
             type=self.type,
             state=state,
             active_thread_id=active_thread_id,
-            active_turn_reasoning=tuple(
-                entry for thread_id in sorted(self._active_threads) for entry in self._client.activity(thread_id)
-            ),
             detail=detail,
         )
 

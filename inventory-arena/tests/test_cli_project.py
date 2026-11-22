@@ -305,6 +305,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert {path.relative_to(project) for path in _project_paths(project)} >= {
         Path(".agents"),
         Path(".arena/.gitkeep"),
+        Path(".arena/subagents/activity/.gitignore"),
         Path(".agents/skills"),
         Path(".agents/skills/inventory-policy-development/SKILL.md"),
         Path(".agents/skills/inventory-agent-manager/SKILL.md"),
@@ -398,6 +399,11 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert _git(project, "status", "--porcelain") == ""
     assert _git(project, "ls-files", ".venv") == ""
     assert _git(project, "ls-files", ".arena/.gitkeep") == ".arena/.gitkeep"
+    # Run activity logs stay out of Git, while the rule itself is committed.
+    activity_rule = ".arena/subagents/activity/.gitignore"
+    assert _git(project, "ls-files", activity_rule) == activity_rule
+    activity_log = ".arena/subagents/activity/subagent-run-1.jsonl"
+    assert _git(project, "check-ignore", activity_log) == activity_log
     assert _git(project, "ls-files", "evaluation/run.sh") == "evaluation/run.sh"
     assert _git(project, "ls-files", ".gitattributes") == ".gitattributes"
     assert not (project / "configs" / "evaluation.yaml").exists()

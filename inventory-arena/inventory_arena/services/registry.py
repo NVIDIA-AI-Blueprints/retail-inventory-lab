@@ -1,22 +1,24 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""In-memory Pydantic records persisted as individual JSON files."""
+"""Pydantic records persisted as individual JSON files or append-only JSON Lines logs."""
 
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from threading import RLock
 from typing import Generic, TypeVar
 from urllib.parse import quote
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 RecordT = TypeVar("RecordT", bound=BaseModel)
+_LOGGER = logging.getLogger(__name__)
 
 
 class Registry(Generic[RecordT]):
@@ -43,6 +45,11 @@ class Registry(Generic[RecordT]):
             if record_path != self._record_path(record_id):
                 raise ValueError(f"Registry filename does not match record ID: {record_path}")
             self._records[record_id] = record
+
+    @property
+    def path(self) -> Path:
+        """Return the directory that holds this registry's record files."""
+        return self._path
 
     def _record_path(self, record_id: str) -> Path:
         """Encode IDs as single filenames, including IDs containing path separators."""
@@ -84,3 +91,86 @@ class Registry(Generic[RecordT]):
         """Return every validated record in stable key order."""
         with self._lock:
             return [self._records[record_id].model_copy(deep=True) for record_id in sorted(self._records)]
+
+
+class AppendLog(Generic[RecordT]):
+    """Append records to one JSON Lines file per key and read them on demand.
+
+    Unlike ``Registry``, nothing is cached in memory, so long logs do not
+    accumulate in the process. Each append writes complete lines and syncs
+    them before returning. A damaged line costs only that line when read.
+    """
+
+    def __init__(self, path: Path | str, *, record_type: type[RecordT]) -> None:
+        self._path: Path = Path(path)
+        self._record_type: type[RecordT] = record_type
+        self._lock: RLock = RLock()
+        self._path.mkdir(parents=True, exist_ok=True)
+
+    def _log_path(self, key: str) -> Path:
+        """Encode keys as single filenames, including keys containing path separators."""
+        return self._path / f"{quote(key, safe='')}.jsonl"
+
+    def append(self, key: str, records: Iterable[RecordT]) -> None:
+        """Persist records in order after the complete lines already logged."""
+        payload = "".join(
+            json.dumps(record.model_dump(mode="json"), sort_keys=True, allow_nan=False) + "\n" for record in records
+        )
+        if not payload:
+            return
+        path = self._log_path(key)
+        with self._lock:
+            _drop_incomplete_line(path)
+            with path.open("a", encoding="utf-8") as file:
+                file.write(payload)
+                file.flush()
+                os.fsync(file.fileno())
+
+    def read(self, key: str) -> list[RecordT]:
+        """Return logged records in append order; a key without a log has none.
+
+        Complete lines that are not valid records are skipped with one warning.
+        """
+        path = self._log_path(key)
+        try:
+            with self._lock:
+                content = path.read_bytes()
+        except FileNotFoundError:
+            return []
+        records: list[RecordT] = []
+        skipped = 0
+        # Every complete line ends with a newline; an interrupted append can
+        # leave one final partial line, which is not part of the log. Lines are
+        # validated as bytes so invalid UTF-8 also costs only its own line.
+        for line in content.split(b"\n")[:-1]:
+            try:
+                records.append(self._record_type.model_validate_json(line))
+            except ValidationError:
+                skipped += 1
+        if skipped:
+            _LOGGER.warning("Skipped %d unreadable line(s) in %s.", skipped, path)
+        return records
+
+    def delete(self, key: str) -> bool:
+        """Delete one log and report whether it existed."""
+        with self._lock:
+            try:
+                self._log_path(key).unlink()
+            except FileNotFoundError:
+                return False
+            return True
+
+
+def _drop_incomplete_line(path: Path) -> None:
+    """Truncate a final line that an interrupted append left without its newline."""
+    try:
+        with path.open("rb+") as file:
+            if file.seek(0, os.SEEK_END) == 0:
+                return
+            file.seek(-1, os.SEEK_END)
+            if file.read(1) == b"\n":
+                return
+            file.seek(0)
+            file.truncate(file.read().rfind(b"\n") + 1)
+    except FileNotFoundError:
+        return

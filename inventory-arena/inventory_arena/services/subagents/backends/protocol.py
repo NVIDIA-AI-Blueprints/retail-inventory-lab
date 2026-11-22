@@ -41,7 +41,6 @@ class SubagentStatus:
     type: SubagentBackendType
     state: SubagentRunState
     active_thread_id: str | None = None
-    active_turn_reasoning: tuple[str, ...] = field(default_factory=tuple)
     detail: str | None = None
 
 

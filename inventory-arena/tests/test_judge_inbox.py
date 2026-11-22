@@ -167,6 +167,37 @@ def test_recovered_completion_waits_for_judge_configuration(tmp_path: Path) -> N
     asyncio.run(scenario())
 
 
+def test_reconcile_preserves_existing_judge_message(tmp_path: Path) -> None:
+    """Saved conversation text wins when replaying a judge completion at startup."""
+    from inventory_arena.services.experiments import ExperimentService
+    from inventory_arena.services.registry import Registry
+
+    registry = Registry(tmp_path / "experiments", record_type=Experiment, key=lambda item: item.id)
+    original = ConversationMessage(id="judge:run-1:0", author="judge", content="Published review")
+    registry.save(Experiment(id="experiment-1", name="Test", messages=[original]))
+    experiments = ExperimentService(registry=registry, repo_root=tmp_path)
+    item = JudgeInboxItem(
+        event_id="run-1", experiment_id="experiment-1", sequence=1,
+        payload={}, output="Different saved review",
+    )
+    Registry(
+        tmp_path / "inbox", record_type=JudgeInboxItem, key=lambda entry: entry.event_id,
+    ).save(item)
+    # Reload so reconciliation uses the persisted completion, as on restart.
+    service = JudgeInboxService.from_config(
+        experiments=experiments, event_bus=EventBus(), max_concurrent=1,
+        registry_path=tmp_path / "inbox",
+    )
+    service.set_graph(_FakeJudgeGraph())  # type: ignore[arg-type]
+
+    async def scenario() -> None:
+        await service.start()
+        assert experiments.get("experiment-1").messages == [original]
+        await service.close()
+
+    asyncio.run(scenario())
+
+
 def test_judge_inbox_ignores_legacy_structured_decision_fields() -> None:
     """Legacy structured-output state validates but is omitted when resaved."""
     item = JudgeInboxItem.model_validate(

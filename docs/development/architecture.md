@@ -26,6 +26,7 @@ flowchart LR
         APIService["API Service<br>Dashboard · REST · MCP"]
         ExperimentService["Experiment Service"] --> ExperimentRegistry[("Experiment Registry")]
         SubAgentService["Subagent Service"] --> SubAgentRegistry[("Subagent Registry")]
+        SubAgentService --> ActivityLog[("Run Activity Log")]
         JudgeInbox["Judge Inbox Service"]
         InboxRegistry[("Judge State Registry")]
         JudgeAgent(("Judge Agent"))
@@ -112,6 +113,7 @@ client and server subprocess.
 flowchart TB
     Service["service.SubagentService"]
     Registry[("registry.Registry")]
+    ActivityLog[("registry.AppendLog")]
     Backends["backend dict"]
     Tasks["task_manager.RunTaskManager"]
 
@@ -130,6 +132,7 @@ flowchart TB
     EvalProcess["External subprocess<br/>evaluation/run.sh"]
 
     Service -->|reads and saves jobs| Registry
+    Service -->|appends and reads run activity| ActivityLog
     Service -->|owns and selects from| Backends
     Service -->|schedules work with selected backend| Tasks
 
@@ -205,7 +208,18 @@ defaults to `~/.inventory-agent`. Repository-specific state lives under:
 ├── experiments/
 ├── judge_inbox/
 └── subagents/
+    └── activity/
 ```
+
+Each registry directory holds one JSON file per record. The subagent service
+also appends each run's activity (assistant commentary, tool updates, and
+permission requests, never raw agent thoughts) to
+`subagents/activity/<run-id>.jsonl`. These logs are read on demand rather than
+held in memory, so activity survives restarts; a run without a log has no
+recorded activity. Project initialization creates the folder, and the service
+creates it at startup when it is missing. The folder's own `.gitignore` keeps
+these logs out of Git, so the rest of `.arena/` can still be committed with
+experiment state.
 
 Artifact references are project-relative, so moving a checkout preserves its
 local state and artifact relationships. Machine-local PID metadata remains in

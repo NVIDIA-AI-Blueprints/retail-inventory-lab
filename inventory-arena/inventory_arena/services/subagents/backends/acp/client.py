@@ -57,7 +57,6 @@ class _ACPBackendClient:
         self._permission_policy: Literal["ask", "allow_once", "deny"] = permission_policy
         self._session_output: dict[str, list[str]] = {}
         self._session_output_message_ids: dict[str, str] = {}
-        self._session_activity: dict[str, list[str]] = {}
         self._sessions_with_progress: set[str] = set()
         self._activity_sink: SubagentActivitySink | None = None
         self._pending_permissions: dict[str, _PendingPermission] = {}
@@ -89,18 +88,14 @@ class _ACPBackendClient:
                 self._emit(session_id, SubagentActivityKind.ASSISTANT, text)
             return
         if isinstance(update, AgentThoughtChunk):
-            text = _content_text(update.content)
-            if text:
-                self._session_activity.setdefault(session_id, []).append(text)
-                # Keep raw thought text out of the user-facing activity stream.
-                if session_id not in self._sessions_with_progress:
-                    self._sessions_with_progress.add(session_id)
-                    self._emit(session_id, SubagentActivityKind.PROGRESS, "Agent is working")
+            # Raw thought text is never retained or forwarded; report progress once per turn.
+            if _content_text(update.content) and session_id not in self._sessions_with_progress:
+                self._sessions_with_progress.add(session_id)
+                self._emit(session_id, SubagentActivityKind.PROGRESS, "Agent is working")
             return
         if isinstance(update, (ToolCallStart, ToolCallProgress, ToolCallUpdate)):
             label = _tool_call_label(update)
             status = _enum_value(update.status) if update.status is not None else "unknown"
-            self._session_activity.setdefault(session_id, []).append(f"{label}: {status}")
             self._emit(
                 session_id,
                 SubagentActivityKind.TOOL,
@@ -159,7 +154,6 @@ class _ACPBackendClient:
         )
         label = _tool_call_label(tool_call)
         if selected is not None:
-            self._session_activity.setdefault(session_id, []).append(f"{label}: permission allowed once")
             self._emit(
                 session_id,
                 SubagentActivityKind.PERMISSION,
@@ -169,7 +163,6 @@ class _ACPBackendClient:
             )
             return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id))
 
-        self._session_activity.setdefault(session_id, []).append(f"{label}: permission denied")
         self._emit(
             session_id,
             SubagentActivityKind.PERMISSION,
@@ -195,7 +188,6 @@ class _ACPBackendClient:
         )
         self._pending_permissions[permission_id] = pending
         label = _tool_call_label(tool_call)
-        self._session_activity.setdefault(session_id, []).append(f"{label}: permission pending")
         self._emit(
             session_id,
             SubagentActivityKind.PERMISSION,
@@ -218,7 +210,6 @@ class _ACPBackendClient:
         finally:
             self._pending_permissions.pop(permission_id, None)
         selected = pending.options[option_id]
-        self._session_activity.setdefault(session_id, []).append(f"{label}: {selected.name}")
         self._emit(
             session_id,
             SubagentActivityKind.PERMISSION,
@@ -356,10 +347,6 @@ class _ACPBackendClient:
         """Return the final assistant message when the agent supplies message IDs."""
         return "".join(self._session_output.get(session_id, ())).strip()
 
-    def activity(self, session_id: str) -> tuple[str, ...]:
-        """Return recent captured activity for one session."""
-        return tuple(self._session_activity.get(session_id, ())[-100:])
-
     def set_activity_sink(self, sink: SubagentActivitySink | None) -> None:
         """Forward normalized activity to the owning backend service."""
         self._activity_sink = sink
@@ -376,7 +363,8 @@ class _ACPBackendClient:
         permission_options: tuple[SubagentPermissionOption, ...] = (),
     ) -> None:
         """Emit one non-empty normalized activity update."""
-        if self._activity_sink is None or not message.strip():
+        # Streamed assistant whitespace is kept; the service decides whether it extends text.
+        if self._activity_sink is None or not (message if kind is SubagentActivityKind.ASSISTANT else message.strip()):
             return
         self._activity_sink(
             session_id,
