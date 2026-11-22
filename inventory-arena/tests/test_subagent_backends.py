@@ -103,7 +103,6 @@ def test_acp_backend_allows_permission_once_and_records_activity() -> None:
 
     assert response.outcome.outcome == "selected"
     assert response.outcome.option_id == "once"  # type: ignore[union-attr]
-    assert backend._client.activity("session-1") == ("Run tests: permission allowed once",)
     assert activity == [
         (
             "session-1",
@@ -124,6 +123,8 @@ def test_acp_backend_deny_policy_rejects_permission() -> None:
         config=ACPSubagentConfig(type="acp", command="agent", permission_policy="deny"),
         description="Developer agent",
     )
+    activity: list[tuple[str, SubagentActivityUpdate]] = []
+    backend.set_activity_sink(lambda thread_id, update: activity.append((thread_id, update)))
 
     response = asyncio.run(
         backend._client.request_permission(
@@ -134,7 +135,17 @@ def test_acp_backend_deny_policy_rejects_permission() -> None:
     )
 
     assert response.outcome.outcome == "cancelled"
-    assert backend._client.activity("session-1") == ("Use tool: permission denied",)
+    assert activity == [
+        (
+            "session-1",
+            SubagentActivityUpdate(
+                kind=SubagentActivityKind.PERMISSION,
+                message="Use tool",
+                tool_call_id="tool-1",
+                tool_status="denied",
+            ),
+        )
+    ]
 
 
 def test_acp_backend_saves_final_message_and_streams_all_activity() -> None:
@@ -150,6 +161,7 @@ def test_acp_backend_saves_final_message_and_streams_all_activity() -> None:
     async def capture_output() -> None:
         for message_id, text in (
             ("message-1", "First"),
+            ("message-1", "\n\n"),
             ("message-1", " message"),
             ("message-2", "Second message"),
         ):
@@ -165,7 +177,8 @@ def test_acp_backend_saves_final_message_and_streams_all_activity() -> None:
     asyncio.run(capture_output())
 
     assert backend._client.output_text("session-1") == "Second message"
-    assert [update.message for _, update in activity] == ["First", " message", "Second message"]
+    # Whitespace-only chunks are streamed too, so saved activity keeps the exact text.
+    assert [update.message for _, update in activity] == ["First", "\n\n", " message", "Second message"]
 
 
 def test_acp_backend_preserves_chunk_joining_without_message_ids() -> None:
@@ -256,7 +269,6 @@ def test_acp_tool_activity_uses_kind_and_location_without_a_title() -> None:
         )
     )
 
-    assert backend._client.activity("session-1") == ("Edit file: src/policy.py: in_progress",)
     assert activity == [
         (
             "session-1",

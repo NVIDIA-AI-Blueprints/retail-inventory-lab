@@ -28,6 +28,7 @@ from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import (
+    SubagentActivity,
     SubagentJobStatus,
     SubagentNotConnectedError,
     SubagentPermissionError,
@@ -366,7 +367,20 @@ class APIService(ApplicationService):
                 job=job,
                 judge=self._judge_inbox.get(run_id),
                 activity=self._subagents.list_job_activity(run_id),
+                pending_permissions=self._subagents.list_pending_permissions(run_id),
             )
+
+        @app.get("/api/subagent-jobs/{run_id}/activity", response_model=list[SubagentActivity])
+        async def list_subagent_job_activity(
+            run_id: str, before: int | None = None, limit: int = 100,
+        ) -> list[SubagentActivity]:
+            """Read one page of a job's saved and live activity, oldest first."""
+            try:
+                return self._subagents.list_job_activity(run_id, before=before, limit=limit)
+            except KeyError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
         @app.post("/api/judge-inbox/{event_id}/resume", response_model=JudgeInboxItem)
         async def resume_judge_item(event_id: str) -> JudgeInboxItem:

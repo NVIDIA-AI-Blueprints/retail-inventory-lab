@@ -114,7 +114,8 @@ For an explicit status, result, or recovery request:
 
 - Use `list_subagent_jobs`, optionally with `alive_only=true`, for a job list.
 - Use `get_subagent_job` for one persisted job and its result.
-- Use `get_subagent_status` for a configured backend's runtime status.
+- Use `get_subagent_status` for a configured backend's runtime status, its
+  active run ID, and that run's latest activity.
 - Use `stop_subagent` only when the user asks to stop active work.
 - Use `continue_experiment_job` only for an `INTERRUPTED` linked developer job.
   Preserve the experiment and worker continuity reported by Arena. Interrupted

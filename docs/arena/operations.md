@@ -99,8 +99,9 @@ a surviving process, it reports the need for manual cleanup.
 Codex and Claude Code developer presets default to asking for tool permissions.
 A pending request pauses the job with **WAITING** status. Open its Dashboard
 job dialog and choose one of the adapter's offered options. Resolving it returns
-the job to **RUNNING**. See [configuration fields](reference.md#configuration-fields)
-for permission policies.
+the job to **RUNNING**. Choices appear only while the job is pending, running, or
+waiting; a request still unanswered when the job ended shows **Not resolved**.
+See [configuration fields](reference.md#configuration-fields) for permission policies.
 
 If judging blocks, open the experiment drawer, inspect the reason, and resolve
 the underlying cause. Then choose **Rerun judge** to clear the durable block and
@@ -155,7 +156,8 @@ external state maintenance and restart it to load external changes. See
 [paths](reference.md#paths-and-environment-variables) for storage locations.
 
 `.arena/` is Git-trackable and contains prompts, responses, and pending workflow
-state. Each worktree has its own copy. Stop Arena before switching tracked state;
+state. Run activity logs in `.arena/subagents/activity/` are the exception: that
+folder's own `.gitignore` keeps them out of Git. Each worktree has its own copy. Stop Arena before switching tracked state;
 starting a copied checkout can resume pending judge work, while external worker
 sessions remain backend-specific. The Slurm sync script excludes `.arena/`.
 Earlier prerelease registries outside the project are not imported automatically;

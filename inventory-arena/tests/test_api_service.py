@@ -122,9 +122,15 @@ class _FakeSubagentService:
         """Return one persisted job."""
         return self.jobs[run_id]
 
-    def list_job_activity(self, run_id: str) -> list[SubagentActivity]:
-        """Return captured live activity for one job."""
-        return self.activity.get(run_id, [])
+    def list_job_activity(
+        self, run_id: str, *, before: int | None = None, limit: int = 100,
+    ) -> list[SubagentActivity]:
+        """Return one page of captured activity for one job."""
+        if limit < 1:
+            raise ValueError("limit must be at least 1.")
+        self.get_job(run_id)
+        items = [item for item in self.activity.get(run_id, []) if before is None or item.sequence < before]
+        return items[-limit:]
 
     def list_pending_permissions(self, run_id: str | None = None) -> list[SubagentActivity]:
         """Return pending permission activity, optionally for one job."""
@@ -391,7 +397,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "Activity" in dashboard_script.text
         assert "mergeJobActivity" in dashboard_script.text
         assert "item.tool_call_id === update.tool_call_id" in dashboard_script.text
-        assert 'update.message === "Use tool" ? previous.message' in dashboard_script.text
+        assert 'overlay.message === "Use tool" ? base.message' in dashboard_script.text
         assert 'absolute -left-1 top-1 h-2 w-2 rounded-full bg-nvidia' in dashboard_script.text
         assert 'animate-pulse rounded-full bg-nvidia\"></span>Live' in dashboard_script.text
         assert 'running: "bg-nvidia/15 text-nvidia-dark' in dashboard_script.text
@@ -581,6 +587,33 @@ def test_api_groups_evaluation_jobs_by_role_and_reports_their_activity(tmp_path:
     assert job_response.json()["job"]["launch_metadata"][EXPERIMENT_JOB_ROLE_METADATA_KEY] == "evaluator"
 
 
+def test_api_pages_subagent_job_activity(tmp_path: Path, monkeypatch) -> None:
+    """Earlier activity is read in pages before a sequence."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+    subagents = service._subagents
+    job = next(iter(subagents.jobs.values()))  # type: ignore[attr-defined]
+    subagents.activity[job.run_id] = [  # type: ignore[attr-defined]
+        SubagentActivity(
+            run_id=job.run_id,
+            thread_id="thread-1",
+            sequence=sequence,
+            kind=SubagentActivityKind.TOOL,
+            message=f"step-{sequence}",
+        )
+        for sequence in range(1, 6)
+    ]
+
+    with TestClient(service.app) as client:
+        page = client.get(f"/api/subagent-jobs/{job.run_id}/activity", params={"before": 4, "limit": 2})
+        missing = client.get("/api/subagent-jobs/missing/activity")
+        invalid = client.get(f"/api/subagent-jobs/{job.run_id}/activity", params={"limit": 0})
+
+    assert page.status_code == 200
+    assert [item["message"] for item in page.json()] == ["step-2", "step-3"]
+    assert missing.status_code == 404
+    assert invalid.status_code == 422
+
+
 def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkeypatch) -> None:
     """Experiment summaries identify jobs paused for a user permission choice."""
     service, _ = _api_service(tmp_path, monkeypatch)
@@ -607,9 +640,12 @@ def test_api_marks_experiments_awaiting_subagent_approval(tmp_path: Path, monkey
     with TestClient(service.app) as client:
         experiments = client.get("/api/experiments").json()
         activity = client.get(f"/api/experiments/{job.launch_metadata['experiment_id']}").json()
+        job_detail = client.get(f"/api/subagent-jobs/{job.run_id}").json()
 
     assert experiments[0]["is_awaiting_approval"] is True
     assert activity["experiment"]["is_awaiting_approval"] is True
+    # The job detail lists unanswered requests apart from the latest activity page.
+    assert [item["permission_id"] for item in job_detail["pending_permissions"]] == ["permission-1"]
 
 
 @pytest.mark.parametrize("subagent", ["developer", "evaluator"])

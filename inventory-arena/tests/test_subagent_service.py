@@ -6,20 +6,24 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
+from acp.schema import AgentMessageChunk, AgentThoughtChunk, TextContentBlock, ToolCallStart
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig, SubagentsConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments.conversation import ConversationMessage
-from inventory_arena.services.registry import Registry
+from inventory_arena.services.registry import AppendLog, Registry
 from inventory_arena.services.subagents import (
     ACPSubagentBackend,
+    SubagentActivity,
     SubagentActivityKind,
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -35,6 +39,7 @@ from inventory_arena.services.subagents.backends import SubagentReconciliation, 
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd, Stop
+from inventory_arena.services.subagents.operations import SubagentOperations
 from inventory_arena.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
 
@@ -360,6 +365,24 @@ def _save_job(
     return job
 
 
+def _permission_update(permission_id: str, status: str = "pending") -> SubagentActivityUpdate:
+    """Build a permission request, or its resolution when given another status."""
+    options = (SubagentPermissionOption(option_id="once", name="Allow once", kind="allow_once"),)
+    return SubagentActivityUpdate(
+        SubagentActivityKind.PERMISSION,
+        "Install dependency",
+        tool_call_id=f"{permission_id}-tool",
+        tool_status=status,
+        permission_id=permission_id,
+        permission_options=options if status == "pending" else (),
+    )
+
+
+def _read_activity_log(registry_path: Path, run_id: str) -> list[SubagentActivity]:
+    """Read every saved line of one job's activity log beside its job records."""
+    return AppendLog(registry_path / "activity", record_type=SubagentActivity).read(run_id)
+
+
 def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """SubagentService persists successful dispatch records."""
 
@@ -393,6 +416,51 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
     assert "Scheduled subagent job" in caplog.text
     assert "finished with status DONE" in caplog.text
     assert "implement the plan" not in caplog.text
+
+
+def test_subagent_service_creates_activity_log_beside_job_records(tmp_path: Path) -> None:
+    """Run activity is stored with job records, kept out of Git, and not loaded as a job record."""
+    SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+
+    assert (tmp_path / "jobs" / "activity").is_dir()
+    assert (tmp_path / "jobs" / "activity" / ".gitignore").read_text(encoding="utf-8") == "*\n!.gitignore\n"
+    assert _registry(tmp_path / "jobs").list_all() == []
+
+    # A project's own ignore rule is left alone.
+    (tmp_path / "jobs" / "activity" / ".gitignore").write_text("*.jsonl\n", encoding="utf-8")
+    SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+    assert (tmp_path / "jobs" / "activity" / ".gitignore").read_text(encoding="utf-8") == "*.jsonl\n"
+
+
+def test_subagent_status_reports_the_active_runs_latest_activity(tmp_path: Path) -> None:
+    """Managers see the active run's public activity instead of a separate raw capture."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        operations = SubagentOperations(service, SimpleNamespace())  # type: ignore[arg-type]
+        idle = json.loads(await operations.get_subagent_status("developer"))
+        assert idle["active_run_id"] is None
+        assert idle["recent_activity"] == []
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.status = lambda: SubagentStatus(  # type: ignore[method-assign]
+            name="developer", type="acp", state="running", active_thread_id="thread-1",
+        )
+        for index in range(25):
+            backend.emit_activity(
+                SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
+            )
+        status = json.loads(await operations.get_subagent_status("developer"))
+        assert status["active_run_id"] == job.run_id
+        assert [item["message"] for item in status["recent_activity"]] == [f"tool-{index}" for index in range(5, 25)]
+        assert "active_turn_reasoning" not in status
+
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+
+    asyncio.run(run_dispatch())
 
 
 def test_subagent_service_get_job_raises_for_missing_run(tmp_path: Path) -> None:
@@ -668,7 +736,7 @@ def test_evaluator_dispatch_accepts_history_and_saves_process_request(
 
 
 def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Path) -> None:
-    """Backend updates are associated with the active run and bounded."""
+    """Backend updates are associated with the active run, bounded in memory, and saved without drops."""
 
     async def run_dispatch() -> None:
         event_bus = EventBus()
@@ -720,7 +788,13 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
             backend.emit_activity(
                 SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
             )
-        assert events == []
+        # The 100th unsaved entry flushes a full batch instead of dropping the oldest entries.
+        await wait_for_callbacks(event_bus)
+        assert len(events) == 1
+        full_batch = events[0].payload["activity"]
+        assert isinstance(full_batch, list)
+        assert [item["sequence"] for item in full_batch] == list(range(1, 101))
+        assert full_batch[-1]["message"] == "tool-96"
         service._flush_activity(job.run_id)
         await wait_for_callbacks(event_bus)
 
@@ -729,21 +803,474 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
         assert activity[0].message == "tool-5"
         assert activity[-1].message == "tool-104"
         assert all(item.run_id == job.run_id for item in activity)
-        assert len(events) == 1
-        event_activity = events[0].payload["activity"]
+        assert len(events) == 2
+        event_activity = events[1].payload["activity"]
         assert isinstance(event_activity, list)
-        assert event_activity[0]["message"] == "tool-5"
-        assert event_activity[0]["sequence"] == 9
+        assert event_activity[0]["message"] == "tool-97"
+        assert event_activity[0]["sequence"] == 101
         assert event_activity[-1]["message"] == "tool-104"
 
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "final-tool", tool_status="completed"))
         backend.finish_prompt.set()
         await _wait_for_job(service, job.run_id)
         await wait_for_callbacks(event_bus)
-        assert len(events) == 2
+        assert len(events) == 3
         final_activity = events[-1].payload["activity"]
         assert isinstance(final_activity, list)
         assert final_activity[0]["message"] == "final-tool"
+
+        logged = AppendLog(tmp_path / "jobs" / "activity", record_type=SubagentActivity).read(job.run_id)
+        assert [item.sequence for item in logged] == list(range(1, 110))
+        assert logged[2].message == "First response"
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_saves_growing_assistant_text_without_an_event_bus(tmp_path: Path) -> None:
+    """Streamed text is saved again under its sequence, so the last saved line is current."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "First "))
+        service._flush_activity(job.run_id)
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "response"))
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="completed"))
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+
+        logged = AppendLog(tmp_path / "jobs" / "activity", record_type=SubagentActivity).read(job.run_id)
+        assert [(item.sequence, item.message) for item in logged] == [
+            (1, "First "),
+            (1, "First response"),
+            (2, "Run tests"),
+        ]
+        assert service.list_job_activity(job.run_id, limit=1)[0].message == "Run tests"
+
+        # A restarted service reads the current state of each sequence from the log.
+        restarted = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        assert [(item.sequence, item.message) for item in restarted.list_job_activity(job.run_id)] == [
+            (1, "First response"),
+            (2, "Run tests"),
+        ]
+        assert [item.sequence for item in restarted.list_job_activity(job.run_id, before=2)] == [1]
+        with pytest.raises(ValueError, match="limit"):
+            restarted.list_job_activity(job.run_id, limit=0)
+
+    asyncio.run(run_dispatch())
+
+
+def test_subagent_service_reads_damaged_activity_logs_without_failing(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A damaged line costs only itself; an unreadable log is reported and read as empty."""
+    job = SubagentJob(subagent="developer", prompt="implement the plan")
+    _registry(tmp_path / "jobs").save(job)
+    service = SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+    first, third = (
+        SubagentActivity(
+            run_id=job.run_id, thread_id="thread-1", sequence=sequence,
+            kind=SubagentActivityKind.TOOL, message=f"step-{sequence}",
+        )
+        for sequence in (1, 3)
+    )
+    (tmp_path / "jobs" / "activity" / f"{job.run_id}.jsonl").write_text(
+        f"{first.model_dump_json()}\n{{\n{third.model_dump_json()}\n", encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert service.list_job_activity(job.run_id) == [first, third]
+        assert "Skipped 1 unreadable line(s)" in caplog.text
+
+        with patch.object(AppendLog, "read", side_effect=OSError("permission denied")):
+            assert service.list_job_activity(job.run_id) == []
+    assert "Unable to read saved activity" in caplog.text
+
+
+def test_subagent_service_publishes_activity_when_saving_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed activity write is logged and does not block events or job completion."""
+
+    async def run_dispatch() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.activity", events.append)
+        backend = _RunningStatusBackend()
+        service = SubagentService(
+            backends={"developer": backend},
+            registry=_registry(tmp_path / "jobs"),
+            event_bus=event_bus,
+        )
+
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        update = SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="completed")
+        with patch.object(AppendLog, "append", side_effect=OSError("disk full")):
+            backend.emit_activity(update)
+            backend.finish_prompt.set()
+            await _wait_for_job(service, job.run_id)
+        await wait_for_callbacks(event_bus)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.DONE
+        batch = events[0].payload["activity"]
+        assert isinstance(batch, list)
+        assert [item["message"] for item in batch] == ["Run tests"]
+        assert "Unable to save activity" in caplog.text
+
+    asyncio.run(run_dispatch())
+
+
+def test_restarted_service_pages_every_saved_entry_once(tmp_path: Path) -> None:
+    """After a restart, paging back from the newest entries yields every saved entry once, in order."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(_permission_update("permission-1"))
+        for chunk in ("Reading ", "the ", "plan."):
+            backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, chunk))
+            # Save each partial state, as timed flushes do while text streams.
+            service._flush_activity(job.run_id)
+        for index in range(250):
+            backend.emit_activity(
+                SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
+            )
+        for chunk in ("All ", "tests ", "pass."):
+            backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, chunk))
+        # Shut down as Arena does while the job still waits for its request.
+        await service.stop_all()
+        assert service.get_job(job.run_id).status is SubagentJobStatus.WAITING
+        saved = _read_activity_log(tmp_path / "jobs", job.run_id)
+        # Each partial state of the streamed entry was saved under the same sequence.
+        assert [item.message for item in saved if item.sequence == 2] == [
+            "Reading ", "Reading the ", "Reading the plan.",
+        ]
+
+        restarted = SubagentService(backends={"developer": _FakeBackend()}, registry=_registry(tmp_path / "jobs"))
+        pages = [restarted.list_job_activity(job.run_id)]
+        assert [item.sequence for item in pages[0]] == list(range(154, 254))
+        while pages[-1]:
+            pages.append(restarted.list_job_activity(job.run_id, before=pages[-1][0].sequence))
+        entries = [item for page in reversed(pages) for item in page]
+
+        assert [item.sequence for item in entries] == list(range(1, 254))
+        assert entries[1].message == "Reading the plan."
+        assert entries[-1].message == "All tests pass."
+        # The unanswered request stays in history, but no process can answer it after a restart.
+        assert (entries[0].permission_id, entries[0].tool_status) == ("permission-1", "pending")
+        assert restarted.list_pending_permissions() == []
+        assert restarted.list_pending_permissions(job.run_id) == []
+
+    asyncio.run(run_dispatch())
+
+
+def test_streamed_whitespace_extends_text_but_never_starts_an_entry(tmp_path: Path) -> None:
+    """Whitespace between streamed chunks is saved exactly; whitespace alone adds no row."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+
+        for chunk in ("\n", "Plan:", "\n\n", "- run tests"):
+            backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, chunk))
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="completed"))
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "  "))
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "   "))
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+
+        assert [(item.kind, item.message) for item in service.list_job_activity(job.run_id)] == [
+            (SubagentActivityKind.ASSISTANT, "Plan:\n\n- run tests"),
+            (SubagentActivityKind.TOOL, "Run tests"),
+        ]
+
+    asyncio.run(run_dispatch())
+
+
+def test_long_activity_is_split_without_losing_text(tmp_path: Path) -> None:
+    """Long streamed text continues in new entries; other long updates keep their end after a marker."""
+
+    async def run_dispatch() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.activity", events.append)
+        backend = _RunningStatusBackend()
+        service = SubagentService(
+            backends={"developer": backend}, registry=_registry(tmp_path / "jobs"), event_bus=event_bus,
+        )
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+
+        text = " ".join(f"word-{index}" for index in range(2_000))[:9_000]
+        # The second chunk crosses the limit and is longer than one entry by itself.
+        for chunk in (text[:3_000], text[3_000:8_500], text[8_500:]):
+            backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, chunk))
+        title = "Run " + "x" * 5_000 + " final-step"
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, title, tool_status="completed"))
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+        await wait_for_callbacks(event_bus)
+
+        activity = service.list_job_activity(job.run_id)
+        assert [(item.sequence, item.kind) for item in activity] == [
+            (1, SubagentActivityKind.ASSISTANT),
+            (2, SubagentActivityKind.ASSISTANT),
+            (3, SubagentActivityKind.ASSISTANT),
+            (4, SubagentActivityKind.TOOL),
+        ]
+        assert [len(item.message) for item in activity[:3]] == [4_000, 4_000, 1_000]
+        assert "".join(item.message for item in activity[:3]) == text
+        tool_message = activity[3].message
+        marker, tail = tool_message.split("] ", 1)
+        assert len(tool_message) <= 4_000
+        assert marker == f"[{len(title) - len(tail)} earlier characters omitted"
+        assert title.endswith(tail)
+
+        # The log and the published events carry the current state of every entry.
+        saved = {item.sequence: item for item in _read_activity_log(tmp_path / "jobs", job.run_id)}
+        published: dict[int, SubagentActivity] = {}
+        for event in events:
+            batch = event.payload["activity"]
+            assert isinstance(batch, list)
+            published.update((item["sequence"], SubagentActivity.model_validate(item)) for item in batch)
+        assert [saved[item.sequence] for item in activity] == activity
+        assert [published[item.sequence] for item in activity] == activity
+
+    asyncio.run(run_dispatch())
+
+
+def test_redispatched_run_continues_after_saved_activity(tmp_path: Path) -> None:
+    """A run started again by recovery adds entries after its saved ones instead of replacing them."""
+
+    async def run_test() -> None:
+        registry = _registry(tmp_path / "jobs")
+        job = _save_job(registry, thread_id="thread-1", submission_started=False)
+        earlier = [
+            SubagentActivity(
+                run_id=job.run_id, thread_id="thread-1", sequence=sequence,
+                kind=SubagentActivityKind.TOOL, message=f"earlier-{sequence}",
+            )
+            for sequence in (1, 2, 3)
+        ]
+        # The last saved line is sequence 2, so numbering must follow the highest sequence.
+        updated = earlier[1].model_copy(update={"message": "earlier-2, updated"})
+        AppendLog(tmp_path / "jobs" / "activity", record_type=SubagentActivity).append(job.run_id, [*earlier, updated])
+        backend = _FakeBackend()
+        backend.on_prompt = lambda: backend.emit_activity(
+            SubagentActivityUpdate(SubagentActivityKind.TOOL, "later", tool_status="completed")
+        )
+        service = SubagentService(backends={"developer": backend}, registry=registry)
+
+        await service.reconcile()
+        await _wait_for_job(service, job.run_id)
+
+        assert [(item.sequence, item.message) for item in service.list_job_activity(job.run_id)] == [
+            (1, "earlier-1"), (2, "earlier-2, updated"), (3, "earlier-3"), (4, "later"),
+        ]
+        assert [item.sequence for item in _read_activity_log(tmp_path / "jobs", job.run_id)] == [1, 2, 3, 2, 4]
+
+    asyncio.run(run_test())
+
+
+def test_pending_permission_outlives_activity_eviction(tmp_path: Path) -> None:
+    """A request stays pending, and its job waiting, after newer entries evict it from the live buffer."""
+
+    async def run_dispatch() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(_permission_update("permission-1"))
+        for index in range(150):
+            backend.emit_activity(
+                SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
+            )
+        # Resolving a later request recomputes the waiting state while the first remains open.
+        backend.emit_activity(_permission_update("permission-2"))
+        backend.emit_activity(_permission_update("permission-2", "allow_once"))
+
+        assert all(item.permission_id != "permission-1" for item in service._activity_by_run[job.run_id])
+        assert [item.permission_id for item in service.list_pending_permissions(job.run_id)] == ["permission-1"]
+        assert [item.permission_id for item in service.list_pending_permissions()] == ["permission-1"]
+        assert service.get_job(job.run_id).status is SubagentJobStatus.WAITING
+
+        backend.emit_activity(_permission_update("permission-1", "allow_once"))
+        assert service.list_pending_permissions() == []
+        assert service.get_job(job.run_id).status is SubagentJobStatus.RUNNING
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+
+    asyncio.run(run_dispatch())
+
+
+@pytest.mark.parametrize(
+    ("ending", "status"),
+    [
+        ("stop", SubagentJobStatus.CANCELLED),
+        ("finish", SubagentJobStatus.DONE),
+        ("backend_failure", SubagentJobStatus.FAIL),
+    ],
+)
+def test_ending_a_job_clears_its_pending_permissions(
+    tmp_path: Path, ending: str, status: SubagentJobStatus,
+) -> None:
+    """An ended job no longer reports an unanswered request as awaiting approval."""
+
+    async def run_test() -> None:
+        backend = _StoppableBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(_permission_update("permission-1"))
+        assert [item.run_id for item in service.list_pending_permissions()] == [job.run_id]
+
+        if ending == "stop":
+            await service.stop_thread("developer", "thread-1")
+        elif ending == "finish":
+            backend.finish_prompt.set()
+            await _wait_for_job(service, job.run_id)
+        else:
+            _ = service._update_lifecycle(
+                job.run_id, BackendObserved(status=SubagentJobStatus.FAIL, response="remote job failed"),
+            )
+
+        assert service.get_job(job.run_id).status is status
+        # Experiment summaries derive awaiting approval from the unfiltered listing.
+        assert service.list_pending_permissions() == []
+        assert service.list_pending_permissions(job.run_id) == []
+        # The unanswered request remains in the job's history.
+        assert service.list_job_activity(job.run_id)[-1].tool_status == "pending"
+        await service.stop_all()
+
+    asyncio.run(run_test())
+
+
+def test_stop_publishes_cancellation_when_saving_activity_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed activity write while stopping still publishes the activity and the cancellation."""
+
+    async def run_stop() -> None:
+        event_bus = EventBus()
+        events: list[AssistantEvent] = []
+        event_bus.listen("subagents.*", events.append)
+        backend = _StoppableBackend()
+        service = SubagentService(
+            backends={"developer": backend}, registry=_registry(tmp_path / "jobs"), event_bus=event_bus,
+        )
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="in_progress"))
+
+        with patch.object(AppendLog, "append", side_effect=OSError("disk full")):
+            await service.stop_thread("developer", "thread-1")
+        await wait_for_callbacks(event_bus)
+
+        assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
+        topics = [event.topic for event in events]
+        assert (
+            topics.index("subagents.activity")
+            < topics.index("subagents.job-cancelled")
+            < topics.index("subagents.job-stop")
+        )
+        assert [event.payload["run_id"] for event in events if isinstance(event, JobCancelled)] == [job.run_id]
+        assert _read_activity_log(tmp_path / "jobs", job.run_id) == []
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(run_stop())
+    assert "Unable to save activity" in caplog.text
+
+
+def test_stop_all_saves_activity_reported_while_backends_close(tmp_path: Path) -> None:
+    """Shutdown saves pending activity and activity that arrives while backends close."""
+
+    class ClosingBackend(_RunningStatusBackend):
+        """Report a last update while closing, as an ACP agent can during shutdown."""
+
+        async def close(self) -> None:
+            """Emit cancellation activity before closing."""
+            self.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="cancelled"))
+            await super().close()
+
+    async def run_stop() -> None:
+        backend = ClosingBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await service.dispatch("developer", "implement the plan")
+        await backend.prompt_started.wait()
+        backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="in_progress"))
+
+        await service.stop_all()
+
+        saved = _read_activity_log(tmp_path / "jobs", job.run_id)
+        assert [(item.sequence, item.tool_status) for item in saved] == [(1, "in_progress"), (2, "cancelled")]
+
+    asyncio.run(run_stop())
+
+
+def test_raw_agent_thoughts_stay_out_of_saved_activity(tmp_path: Path) -> None:
+    """ACP thought text becomes one progress entry and never reaches the log or activity pages."""
+
+    class StreamingConnection:
+        """Stream session updates to the ACP client during a prompt, as an agent process does."""
+
+        def __init__(self, backend: ACPSubagentBackend) -> None:
+            self.backend = backend
+
+        async def new_session(self, *, cwd: str) -> object:
+            """Return a synthetic ACP session."""
+            return SimpleNamespace(session_id="session-1")
+
+        async def prompt(self, *, session_id: str, prompt: list[TextContentBlock]) -> object:
+            """Send thoughts around a tool call and a reply, then end the turn."""
+            for update in (
+                AgentThoughtChunk(session_update="agent_thought_chunk", content=TextContentBlock(text="SECRET plan")),
+                ToolCallStart(
+                    session_update="tool_call",
+                    tool_call_id="call-1",
+                    title="Run focused tests",
+                    kind="execute",
+                    status="in_progress",
+                ),
+                AgentThoughtChunk(
+                    session_update="agent_thought_chunk", content=TextContentBlock(text="More SECRET reasoning"),
+                ),
+                AgentMessageChunk(session_update="agent_message_chunk", content=TextContentBlock(text="Tests pass.")),
+            ):
+                await self.backend._client.session_update(session_id, update)
+            return SimpleNamespace(stop_reason="end_turn")
+
+    async def run_dispatch() -> None:
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=ACPSubagentConfig(type="acp", command="agent"),
+            description="Developer agent",
+        )
+        backend._conn = StreamingConnection(backend)  # type: ignore[assignment]
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+
+        job = await service.dispatch("developer", "Implement the plan.")
+        await _wait_for_job(service, job.run_id)
+        await service.close()
+
+        log_bytes = (tmp_path / "jobs" / "activity" / f"{job.run_id}.jsonl").read_bytes()
+        assert b"SECRET" not in log_bytes
+        restarted = SubagentService(backends={}, registry=_registry(tmp_path / "jobs"))
+        for activity in (service.list_job_activity(job.run_id), restarted.list_job_activity(job.run_id)):
+            assert all("SECRET" not in item.message for item in activity)
+            assert [(item.kind, item.message) for item in activity] == [
+                (SubagentActivityKind.PROGRESS, "Agent is working"),
+                (SubagentActivityKind.TOOL, "Run focused tests"),
+                (SubagentActivityKind.ASSISTANT, "Tests pass."),
+            ]
+        assert service.get_job(job.run_id).response == "Tests pass."
 
     asyncio.run(run_dispatch())
 

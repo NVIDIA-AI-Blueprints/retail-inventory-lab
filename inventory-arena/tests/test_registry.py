@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,8 +15,20 @@ from pydantic import ValidationError
 
 from inventory_arena.services.experiments import Experiment
 from inventory_arena.services.inbox.models import JudgeInboxItem
-from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentJob
+from inventory_arena.services.registry import AppendLog, Registry
+from inventory_arena.services.subagents import SubagentActivity, SubagentActivityKind, SubagentJob
+
+
+def _activity(sequence: int, message: str = "step") -> SubagentActivity:
+    """Build one activity record for append-log tests."""
+    return SubagentActivity(
+        run_id="run-1",
+        thread_id="thread-1",
+        sequence=sequence,
+        kind=SubagentActivityKind.TOOL,
+        message=message,
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
 
 
 def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> None:
@@ -28,6 +42,7 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
     registry.save(first)
 
     reopened = Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
+    assert reopened.path == path
     assert reopened.get(first.id) == first
     assert reopened.get("missing") is None
     assert reopened.list_all() == [first, second]
@@ -130,3 +145,82 @@ def test_registry_rejects_corrupt_or_misnamed_records(tmp_path: Path) -> None:
     record_path.write_text(Experiment(id="other", name="Other").model_dump_json())
     with pytest.raises(ValueError, match="filename does not match"):
         Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
+
+
+def test_append_log_round_trips_batches_in_order_and_reopens(tmp_path: Path) -> None:
+    """Appended batches survive a new instance and keep their order."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    assert log.read("run-1") == []
+
+    log.append("run-1", [])
+    assert not (tmp_path / "run-1.jsonl").exists()
+
+    log.append("run-1", [_activity(1, "first"), _activity(2, "second")])
+    AppendLog(tmp_path, record_type=SubagentActivity).append("run-1", [_activity(2, "second, updated")])
+
+    assert AppendLog(tmp_path, record_type=SubagentActivity).read("run-1") == [
+        _activity(1, "first"),
+        _activity(2, "second"),
+        _activity(2, "second, updated"),
+    ]
+    assert log.read("run-2") == []
+
+
+def test_append_log_reads_from_disk_without_caching(tmp_path: Path) -> None:
+    """Reads reflect the file, so long logs are not retained in memory."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    log.append("run-1", [_activity(1)])
+    (tmp_path / "run-1.jsonl").unlink()
+    assert log.read("run-1") == []
+
+
+def test_append_log_encodes_keys_as_single_filenames(tmp_path: Path) -> None:
+    """Keys containing separators cannot escape the log directory."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    log.append("../run:one", [_activity(1)])
+    assert (tmp_path / "..%2Frun%3Aone.jsonl").exists()
+    assert log.read("../run:one") == [_activity(1)]
+
+
+def test_append_log_ignores_then_replaces_an_interrupted_final_line(tmp_path: Path) -> None:
+    """A partial final line is not read and is dropped before the next append."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    log.append("run-1", [_activity(1)])
+    path = tmp_path / "run-1.jsonl"
+    with path.open("a", encoding="utf-8") as file:
+        file.write(_activity(2).model_dump_json()[:20])
+
+    assert log.read("run-1") == [_activity(1)]
+
+    log.append("run-1", [_activity(3)])
+    assert log.read("run-1") == [_activity(1), _activity(3)]
+    assert path.read_text(encoding="utf-8").endswith("\n")
+
+
+def test_append_log_skips_damaged_complete_lines(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Each damaged line costs only itself, and one warning names the file and count."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    log.append("run-1", [_activity(1)])
+    path = tmp_path / "run-1.jsonl"
+    with path.open("ab") as file:
+        file.write(b"{\n")  # Invalid JSON.
+        file.write(b'{"sequence": 2}\n')  # Valid JSON that is not a record.
+        file.write(b"\xff\xfe\n")  # Invalid UTF-8.
+    log.append("run-1", [_activity(3)])
+    with path.open("ab") as file:
+        file.write(_activity(4).model_dump_json().encode()[:20])  # Interrupted final append.
+
+    with caplog.at_level(logging.WARNING, logger="inventory_arena.services.registry"):
+        assert log.read("run-1") == [_activity(1), _activity(3)]
+
+    warnings = [record.getMessage() for record in caplog.records if record.name == "inventory_arena.services.registry"]
+    assert warnings == [f"Skipped 3 unreadable line(s) in {path}."]
+
+
+def test_append_log_delete_reports_whether_a_log_existed(tmp_path: Path) -> None:
+    """Deleting removes the file and a second delete is a no-op."""
+    log = AppendLog(tmp_path, record_type=SubagentActivity)
+    log.append("run-1", [_activity(1)])
+    assert log.delete("run-1") is True
+    assert log.delete("run-1") is False
+    assert log.read("run-1") == []

@@ -78,11 +78,19 @@ the project scripts and settings.
 Evaluation replies show the process outcome, with formatted JSON on success or
 the exit code and stderr on failure.
 Running workers show a pending message with a spinner. Select a worker message
-to open that run's execution details and available activity. The conversation
+to open that run's execution details and activity. The conversation
 has a bounded height; long messages show a ten-line preview with **More** and
 **Less** controls.
-A **WAITING** job may need your permission decision;
-see [permissions and recovery](operations.md#permissions-and-recovery).
+Arena saves each run's activity, so it remains available after a restart. The
+job dialog shows the latest updates and follows new ones only while you are
+reading the end. Choose **Show earlier rows** to reveal updates already loaded,
+then **Load earlier** for older ones. The activity notes updates that were not
+retained, an interrupted run may be missing its last second of updates, and a
+job that never started says so.
+A **WAITING** job may need your permission decision; unanswered requests appear
+under **Waiting for approval** with their choices, even when the request is
+older than the updates shown. Once a job ends, they are marked not resolved.
+See [permissions and recovery](operations.md#permissions-and-recovery).
 
 ## Review Results
 

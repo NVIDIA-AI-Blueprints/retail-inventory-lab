@@ -72,7 +72,7 @@ const state = {
   selectedJobId: null,
   selectedJobDetail: null,
   selectedJobActivity: [],
-  selectedJobStatus: null,
+  selectedJobActivityHistory: null,
   collapsedStatuses: new Set(),
   leaderboardSortKey: "rank",
   leaderboardSortDirection: "asc",
@@ -178,19 +178,34 @@ function activityKindLabel(kind) {
   }[kind] ?? "Activity";
 }
 
+const LIVE_JOB_STATUSES = ["PENDING", "RUNNING", "WAITING"];
+// Loaded activity is kept in full for the open job; only this many of the newest rows are rendered at first.
+const ACTIVITY_RENDER_LIMIT = 200;
+const ACTIVITY_PAGE_SIZE = 100;
+
+/**
+ * Merge activity updates into loaded rows, in any arrival order.
+ *
+ * Updates to a tool call or permission request fold into one row that keeps the
+ * request's sequence and the state of its newest update (`latest_sequence`).
+ */
 function mergeJobActivity(existing, updates) {
   const merged = [...existing];
   for (const update of updates) {
-    const toolIndex = update.tool_call_id
-      ? merged.findIndex((item) => item.tool_call_id === update.tool_call_id)
-      : -1;
-    if (toolIndex >= 0) {
-      const previous = merged[toolIndex];
-      merged[toolIndex] = {
-        ...previous,
-        ...update,
-        sequence: previous.sequence,
-        message: update.message === "Use tool" ? previous.message : update.message,
+    const requestIndex = merged.findIndex((item) => (update.tool_call_id && item.tool_call_id === update.tool_call_id)
+      || (update.permission_id && item.permission_id === update.permission_id));
+    if (requestIndex >= 0) {
+      const previous = merged[requestIndex];
+      const previousLatest = previous.latest_sequence ?? previous.sequence;
+      const updateLatest = update.latest_sequence ?? update.sequence;
+      // A redelivered or older update never replaces a newer state, including a decision made here.
+      const [base, overlay] = updateLatest > previousLatest ? [previous, update] : [update, previous];
+      merged[requestIndex] = {
+        ...base,
+        ...overlay,
+        sequence: Math.min(previous.sequence, update.sequence),
+        latest_sequence: Math.max(previousLatest, updateLatest),
+        message: overlay.message === "Use tool" ? base.message : overlay.message,
       };
       continue;
     }
@@ -199,24 +214,82 @@ function mergeJobActivity(existing, updates) {
     else merged.push(update);
   }
   merged.sort((left, right) => left.sequence - right.sequence);
-  return merged.slice(-100);
+  return merged;
 }
 
-function renderActivityItem(item) {
+/** Return the rows to render: the newest rows, or every row from the earliest one the reader revealed. */
+function renderedJobActivity(activity, activityHistory) {
+  const from = activityHistory?.renderFrom;
+  return from == null
+    ? activity.slice(-ACTIVITY_RENDER_LIMIT)
+    : activity.filter((item) => item.sequence >= from);
+}
+
+/** Group sequence numbers that were not retained after the oldest loaded entry into ascending ranges. */
+function activityGaps(missing, oldest) {
+  const gaps = [];
+  for (const sequence of [...missing].filter((value) => value > oldest).sort((left, right) => left - right)) {
+    const gap = gaps.at(-1);
+    if (gap?.end === sequence - 1) gap.end = sequence;
+    else gaps.push({ start: sequence, end: sequence });
+  }
+  return gaps;
+}
+
+function renderActivityGap(gap) {
+  const count = gap.end - gap.start + 1;
+  return `<li data-activity-gap="${escapeHtml(gap.start)}" class="border-l border-dashed border-slate-300 pb-4 pl-4 text-xs italic text-slate-500 last:pb-0 dark:border-white/15 dark:text-slate-400">${count === 1 ? "1 update was" : `${escapeHtml(count)} updates were`} not retained.</li>`;
+}
+
+function renderPermissionChoices(item) {
+  return `<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Permission choices">
+      ${(item.permission_options ?? []).map((option) => {
+        const reject = option.kind.startsWith("reject");
+        const classes = reject
+          ? "border-red-300 text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10"
+          : "border-nvidia/50 text-nvidia-dark hover:bg-nvidia/10 dark:text-nvidia";
+        return `<button type="button" data-permission-id="${escapeHtml(item.permission_id)}" data-permission-option-id="${escapeHtml(option.option_id)}" class="rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-wait disabled:opacity-50 ${classes}">${escapeHtml(option.name)}</button>`;
+      }).join("")}
+    </div>
+    <p data-permission-feedback="${escapeHtml(item.permission_id)}" class="mt-2 text-xs text-slate-500 dark:text-slate-400" aria-live="polite"></p>`;
+}
+
+/**
+ * Render unanswered permission requests whose rows are not shown.
+ *
+ * A request can be older than the loaded activity, or outside the rendered rows;
+ * a request that is rendered, or that loaded activity shows was answered, is skipped.
+ */
+function renderPendingPermissions(activity, rendered, activityHistory, live) {
+  const renderedIds = new Set(rendered.map((item) => item.permission_id).filter(Boolean));
+  const loaded = new Map(activity.filter((item) => item.permission_id).map((item) => [item.permission_id, item]));
+  const pending = (activityHistory?.pendingPermissions ?? []).filter((request) => !renderedIds.has(request.permission_id)
+    && (loaded.get(request.permission_id)?.tool_status ?? "pending") === "pending");
+  if (!pending.length) return "";
+  return `
+    <div data-activity-pending class="mt-3 rounded-lg border border-amber-300 p-3 dark:border-amber-500/40" role="group" aria-labelledby="job-activity-pending-heading">
+      <p id="job-activity-pending-heading" class="text-xs font-semibold text-amber-700 dark:text-amber-300">${live ? "Waiting for approval" : "Approval requests not resolved"}</p>
+      ${pending.map((request) => `
+        <div data-pending-permission="${escapeHtml(request.permission_id)}" class="mt-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">${escapeHtml(activityKindLabel(request.kind))}</span>
+            ${live ? "" : `<span class="rounded px-1.5 py-0.5 font-mono text-[10px] ${ACTIVITY_TONE_CLASSES.done}">Not resolved</span>`}
+            <time class="text-[10px] text-slate-400">${escapeHtml(new Date(request.created_at).toLocaleTimeString())}</time>
+          </div>
+          <p class="mt-1 whitespace-pre-wrap break-words text-xs leading-5 text-slate-700 dark:text-slate-200">${escapeHtml(request.message)}</p>
+          ${live ? renderPermissionChoices(request) : ""}
+        </div>`).join("")}
+    </div>`;
+}
+
+function renderActivityItem(item, live) {
+  // A finished job can no longer act on a permission request that was never answered.
+  const unresolved = item.kind === "permission" && item.tool_status === "pending" && !live;
   const status = item.tool_status
-    ? `<span class="rounded px-1.5 py-0.5 font-mono text-[10px] ${activityStatusTone(item.tool_status)}">${escapeHtml(item.tool_status)}</span>`
+    ? `<span class="rounded px-1.5 py-0.5 font-mono text-[10px] ${unresolved ? ACTIVITY_TONE_CLASSES.done : activityStatusTone(item.tool_status)}">${escapeHtml(unresolved ? "Not resolved" : item.tool_status)}</span>`
     : "";
-  const permissionActions = item.kind === "permission" && item.tool_status === "pending"
-    ? `<div class="mt-3 flex flex-wrap gap-2" role="group" aria-label="Permission choices">
-        ${(item.permission_options ?? []).map((option) => {
-          const reject = option.kind.startsWith("reject");
-          const classes = reject
-            ? "border-red-300 text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10"
-            : "border-nvidia/50 text-nvidia-dark hover:bg-nvidia/10 dark:text-nvidia";
-          return `<button type="button" data-permission-id="${escapeHtml(item.permission_id)}" data-permission-option-id="${escapeHtml(option.option_id)}" class="rounded-md border px-3 py-1.5 text-xs font-semibold disabled:cursor-wait disabled:opacity-50 ${classes}">${escapeHtml(option.name)}</button>`;
-        }).join("")}
-      </div>
-      <p data-permission-feedback="${escapeHtml(item.permission_id)}" class="mt-2 text-xs text-slate-500 dark:text-slate-400" aria-live="polite"></p>`
+  const permissionActions = item.kind === "permission" && item.tool_status === "pending" && live
+    ? renderPermissionChoices(item)
     : "";
   return `
     <li data-activity-sequence="${escapeHtml(item.sequence)}" class="relative border-l border-slate-200 pb-4 pl-4 last:pb-0 dark:border-white/10">
@@ -231,26 +304,132 @@ function renderActivityItem(item) {
     </li>`;
 }
 
-function renderJobActivity(activity, jobStatus) {
-  const live = ["PENDING", "RUNNING", "WAITING"].includes(jobStatus);
-  const content = activity.length
-    ? `<ol id="job-activity-list">${activity.map(renderActivityItem).join("")}</ol>`
-    : `<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">${live ? "Waiting for live activity…" : "No live activity was captured for this job."}</p>`;
+/** Render loaded activity with its earlier-row controls and notes about updates that were not retained. */
+function renderJobActivityContent(activity, job, activityHistory) {
+  const live = LIVE_JOB_STATUSES.includes(job?.status);
+  // A job that never started produced no activity, so nothing about it can be missing.
+  const started = Boolean(job?.started_at);
+  // Activity is saved in batches, so an interruption can lose the final unsaved batch.
+  const interrupted = job?.status === "INTERRUPTED" && started
+    ? '<p data-activity-interrupted class="mt-3 text-xs text-slate-500 dark:text-slate-400">Updates from the last second before this job was interrupted may be missing.</p>'
+    : "";
+  const rendered = renderedJobActivity(activity, activityHistory);
+  const pending = renderPendingPermissions(activity, rendered, activityHistory, live);
+  if (!activity.length) {
+    let empty = "No activity was retained for this job.";
+    if (live) empty = "Waiting for live activity…";
+    else if (!started) empty = "This job did not start.";
+    return `<p class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">${empty}</p>${pending}${interrupted}`;
+  }
+  const oldest = rendered[0].sequence;
+  const hidden = activity.length - rendered.length;
+  let earlier = "";
+  if (hidden > 0) {
+    // Rows that are already loaded are revealed before any earlier page is requested.
+    const count = Math.min(hidden, ACTIVITY_RENDER_LIMIT);
+    earlier = `
+      <div data-activity-earlier class="mb-3 text-center">
+        <button type="button" data-show-earlier-activity class="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-white/20 dark:text-slate-300 dark:hover:bg-white/10">Show ${escapeHtml(count)} earlier ${count === 1 ? "row" : "rows"}</button>
+      </div>`;
+  } else if (activityHistory?.earlierNotRetained) {
+    earlier = '<p data-activity-earlier class="mb-3 text-center text-xs text-slate-500 dark:text-slate-400">Earlier activity was not retained.</p>';
+  } else if (oldest > 1) {
+    const loading = Boolean(activityHistory?.loadingEarlier);
+    earlier = `
+      <div data-activity-earlier class="mb-3 text-center">
+        <button type="button" data-load-earlier-activity aria-disabled="${loading}" class="rounded-md border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 aria-disabled:cursor-wait aria-disabled:opacity-50 dark:border-white/20 dark:text-slate-300 dark:hover:bg-white/10">${loading ? "Loading earlier…" : "Load earlier"}</button>
+        ${activityHistory?.earlierError ? `<p class="mt-1 text-xs text-red-600 dark:text-red-400">${escapeHtml(activityHistory.earlierError)}</p>` : ""}
+      </div>`;
+  }
+  const gaps = activityGaps(activityHistory?.missing ?? [], oldest);
+  const items = [];
+  let gapIndex = 0;
+  for (const item of rendered) {
+    while (gaps[gapIndex]?.start < item.sequence) items.push(renderActivityGap(gaps[gapIndex++]));
+    items.push(renderActivityItem(item, live));
+  }
+  items.push(...gaps.slice(gapIndex).map(renderActivityGap));
+  return `${earlier}<ol id="job-activity-list">${items.join("")}</ol>${pending}${interrupted}`;
+}
+
+function renderJobActivity(activity, job, activityHistory) {
+  const live = LIVE_JOB_STATUSES.includes(job?.status);
   return `
     <section id="job-activity">
       <div class="mb-3 flex items-center justify-between gap-3">
-        <h3 class="text-sm font-semibold">Activity</h3>
+        <h3 id="job-activity-heading" class="text-sm font-semibold">Activity</h3>
         <span class="inline-flex items-center gap-1.5 text-xs text-slate-400">
           ${live ? '<span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Live' : "Completed"}
         </span>
       </div>
-      <div id="job-activity-content" class="max-h-80 overflow-auto pr-2" aria-live="polite">${content}</div>
+      <div id="job-activity-content" class="max-h-80 overflow-auto pr-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nvidia" role="log" tabindex="0" aria-labelledby="job-activity-heading" aria-live="polite">${renderJobActivityContent(activity, job, activityHistory)}</div>
     </section>`;
 }
 
 function scrollJobActivityToBottom() {
   const content = document.querySelector("#job-activity-content");
   if (content) content.scrollTop = content.scrollHeight;
+}
+
+/** Return a selector for a focused activity control so a new rendering can focus its replacement. */
+function activityFocusSelector(element) {
+  if (element.matches("[data-load-earlier-activity]")) return "[data-load-earlier-activity]";
+  // Once every loaded row is shown, the earlier-rows control becomes the earlier-page control.
+  if (element.matches("[data-show-earlier-activity]")) return "[data-show-earlier-activity], [data-load-earlier-activity]";
+  const { permissionId, permissionOptionId } = element.dataset;
+  return permissionOptionId
+    ? `[data-permission-id="${CSS.escape(permissionId)}"][data-permission-option-id="${CSS.escape(permissionOptionId)}"]`
+    : "";
+}
+
+/** Return each rendered activity row with its offset from the top of the visible list. */
+function activityRowOffsets(content) {
+  const top = content.getBoundingClientRect().top;
+  return [...content.querySelectorAll("[data-activity-sequence]")].map((row) => {
+    const bounds = row.getBoundingClientRect();
+    return { sequence: Number(row.dataset.activitySequence), top: bounds.top - top, bottom: bounds.bottom - top };
+  });
+}
+
+/** Capture the activity list's position and focused control before it is rendered again. */
+function captureJobActivityView() {
+  const content = document.querySelector("#job-activity-content");
+  if (!content) return null;
+  const focused = document.activeElement;
+  // The first row still visible at the top anchors the reader's place.
+  const anchor = activityRowOffsets(content).find((row) => row.bottom > 0);
+  return {
+    scrollTop: content.scrollTop,
+    anchor: anchor ? { sequence: anchor.sequence, offset: anchor.top } : null,
+    // Follow new entries only while the reader is already at the latest one.
+    follow: content.scrollHeight - content.clientHeight - content.scrollTop <= 24,
+    focus: focused && content.contains(focused) ? activityFocusSelector(focused) : null,
+  };
+}
+
+function restoreJobActivityView(view, { prepended = false } = {}) {
+  const content = document.querySelector("#job-activity-content");
+  if (!content) return;
+  // Rows revealed above the reader do not count as reaching the latest entry.
+  if (view.follow && !prepended) {
+    scrollJobActivityToBottom();
+  } else {
+    content.scrollTop = view.scrollTop;
+    // Keep the anchor row, or the nearest later row if it was merged away, at the same visible offset.
+    const row = view.anchor && activityRowOffsets(content).find((item) => item.sequence >= view.anchor.sequence);
+    if (row) content.scrollTop += row.top - view.anchor.offset;
+  }
+  if (view.focus != null) ((view.focus && content.querySelector(view.focus)) || content).focus({ preventScroll: true });
+}
+
+/** Render the open job's activity again without moving the reader or losing keyboard focus. */
+function updateJobActivityContent(options) {
+  const view = captureJobActivityView();
+  if (!view) return;
+  document.querySelector("#job-activity-content").innerHTML = renderJobActivityContent(
+    state.selectedJobActivity, state.selectedJobDetail?.job, state.selectedJobActivityHistory,
+  );
+  restoreJobActivityView(view, options);
 }
 
 function metricMarkup(experiment) {
@@ -942,26 +1121,121 @@ function renderBlockedJudgeItems(items) {
     </section>`;
 }
 
+/**
+ * Record a fetched activity page's sequence numbers and report whether new gaps were found.
+ *
+ * A page holds every retained entry from its first sequence to its last, or up
+ * to `before` for an earlier page, so other numbers in that range were not retained.
+ */
+function recordActivityRetention(activityHistory, page, before = null) {
+  let changed = false;
+  for (const item of page) {
+    activityHistory.seen.add(item.sequence);
+    changed = activityHistory.missing.delete(item.sequence) || changed;
+  }
+  if (!page.length) return changed;
+  const sequences = page.map((item) => item.sequence);
+  const end = before ?? Math.max(...sequences);
+  for (let sequence = Math.min(...sequences) + 1; sequence < end; sequence++) {
+    if (activityHistory.seen.has(sequence) || activityHistory.missing.has(sequence)) continue;
+    activityHistory.missing.add(sequence);
+    changed = true;
+  }
+  return changed;
+}
+
+/** Return the highest sequence received for the open job, or 0 before any activity was received. */
+function highestSeenSequence(activityHistory) {
+  let highest = 0;
+  for (const sequence of activityHistory.seen) highest = Math.max(highest, sequence);
+  return highest;
+}
+
+/**
+ * Fetch activity between the highest sequence received before an update and the
+ * lowest sequence that update delivered, such as batches missed while disconnected.
+ *
+ * Returns whether the open job's activity changed.
+ */
+async function fillJobActivityGap(activityHistory, highest, lowest) {
+  let before = lowest;
+  let changed = false;
+  while (before > highest + 1) {
+    const limit = Math.min(before - highest - 1, ACTIVITY_PAGE_SIZE);
+    const response = await fetchJson(appUrl(
+      `api/subagent-jobs/${encodeURIComponent(state.selectedJobId)}/activity?before=${before}&limit=${limit}`,
+    ));
+    if (state.selectedJobActivityHistory !== activityHistory) return false;
+    const page = response.filter((item) => item.sequence > highest && item.sequence < before);
+    recordActivityRetention(activityHistory, page, before);
+    const pageStart = page.length ? Math.min(...page.map((item) => item.sequence)) : before;
+    if (page.length < limit) {
+      // A short page holds every retained entry in the range, so the rest of it was not retained.
+      for (let sequence = highest + 1; sequence < pageStart; sequence++) {
+        if (!activityHistory.seen.has(sequence)) activityHistory.missing.add(sequence);
+      }
+    }
+    if (page.length) state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, page);
+    changed = true;
+    if (page.length < limit) break;
+    before = pageStart;
+  }
+  if (changed && state.selectedJobDetail) {
+    state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
+  }
+  return changed;
+}
+
+function newJobActivityHistory() {
+  return {
+    seen: new Set(),
+    missing: new Set(),
+    // Sequence of the earliest rendered row once the reader reveals earlier rows; null renders the newest rows.
+    renderFrom: null,
+    pendingPermissions: [],
+    loadingEarlier: false,
+    earlierNotRetained: false,
+    earlierError: "",
+  };
+}
+
 async function showJobDetail(runId, { preserveScroll = false } = {}) {
   const refreshInPlace = preserveScroll && jobDialog.open && state.selectedJobId === runId;
-  const previousDetail = state.selectedJobDetail;
   state.selectedJobId = runId;
+  if (!refreshInPlace) {
+    // Each opening starts its own activity history; responses for an earlier opening are ignored.
+    state.selectedJobDetail = null;
+    state.selectedJobActivity = [];
+    state.selectedJobActivityHistory = newJobActivityHistory();
+  }
+  const activityHistory = state.selectedJobActivityHistory;
   await customElements.whenDefined("wa-dialog");
   if (!refreshInPlace) {
-    state.selectedJobDetail = null;
     jobDialog.label = "Subagent job details";
     jobContent.innerHTML = '<div class="grid min-h-72 place-items-center text-sm text-slate-400">Loading job…</div>';
     jobDialog.open = true;
   }
   try {
     const detail = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}`));
-    const normalizedDetail = { ...detail, activity: mergeJobActivity([], detail.activity ?? []) };
-    if (refreshInPlace && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
+    if (state.selectedJobActivityHistory !== activityHistory) return;
+    const previousDetail = state.selectedJobDetail;
+    const latestPage = detail.activity ?? [];
+    const highest = highestSeenSequence(activityHistory);
+    const retentionChanged = recordActivityRetention(activityHistory, latestPage);
+    // Entries between those already received and this page were missed, for example while disconnected.
+    const pageStart = latestPage.length ? Math.min(...latestPage.map((item) => item.sequence)) : 0;
+    const missedBefore = highest && pageStart > highest + 1 ? pageStart : null;
+    // Merge the latest page so loaded earlier pages and live updates survive refreshes.
+    const normalizedDetail = {
+      ...detail, activity: mergeJobActivity(state.selectedJobActivity, latestPage),
+    };
+    if (refreshInPlace && !retentionChanged && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
     const scrollTop = refreshInPlace ? jobContent.scrollTop : 0;
+    const activityView = refreshInPlace ? captureJobActivityView() : null;
     const { job, judge, activity } = normalizedDetail;
     state.selectedJobDetail = normalizedDetail;
     state.selectedJobActivity = activity;
-    state.selectedJobStatus = job.status;
+    activityHistory.pendingPermissions = detail.pending_permissions ?? [];
     const judgeStatus = judgeState(judge);
     jobDialog.label = `${jobRoleLabel(job)} job`;
     jobContent.innerHTML = `
@@ -982,7 +1256,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
           <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
         </dl>
-        ${renderJobActivity(state.selectedJobActivity, job.status)}
+        ${renderJobActivity(state.selectedJobActivity, job, activityHistory)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
           ${job.prompt ? `<p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : "Prompt"}</p>${detailBlock(job.prompt)}` : ""}
@@ -1020,8 +1294,11 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         </section>
       </article>`;
     if (refreshInPlace) jobContent.scrollTop = scrollTop;
-    scrollJobActivityToBottom();
+    if (activityView) restoreJobActivityView(activityView);
+    else scrollJobActivityToBottom();
+    if (missedBefore && await fillJobActivityGap(activityHistory, highest, missedBefore)) updateJobActivityContent();
   } catch (requestError) {
+    if (state.selectedJobActivityHistory !== activityHistory) return;
     if (refreshInPlace) throw requestError;
     jobContent.innerHTML = `<p class="rounded-lg bg-red-50 p-4 text-sm text-red-700 dark:bg-red-500/10 dark:text-red-300">${escapeHtml(requestError.message)}</p>`;
   }
@@ -1198,7 +1475,22 @@ detailDrawer.addEventListener("wa-after-show", updateConversationMessageLimits);
 
 jobContent.addEventListener("click", (event) => {
   const permissionTarget = event.target.closest("[data-permission-option-id]");
-  if (permissionTarget) resolvePermission(permissionTarget);
+  if (permissionTarget) {
+    resolvePermission(permissionTarget);
+    return;
+  }
+  if (event.target.closest("[data-show-earlier-activity]")) showEarlierJobActivity();
+  else if (event.target.closest("[data-load-earlier-activity]")) loadEarlierJobActivity();
+});
+
+jobDialog.addEventListener("wa-after-hide", (event) => {
+  // Nested components emit their own hide events.
+  if (event.target !== jobDialog) return;
+  // Loaded activity is kept only for the open job; late responses for it are ignored.
+  state.selectedJobId = null;
+  state.selectedJobDetail = null;
+  state.selectedJobActivity = [];
+  state.selectedJobActivityHistory = null;
 });
 
 async function fetchJson(url, options = undefined) {
@@ -1325,20 +1617,78 @@ async function resolvePermission(button) {
         body: JSON.stringify({ option_id: optionId }),
       },
     );
-    const selected = state.selectedJobActivity
+    const activityHistory = state.selectedJobActivityHistory;
+    const pendingPermissions = activityHistory?.pendingPermissions ?? [];
+    const selected = [...state.selectedJobActivity, ...pendingPermissions]
+      .filter((item) => item.permission_id === permissionId)
       .flatMap((item) => item.permission_options ?? [])
       .find((option) => option.option_id === optionId);
     state.selectedJobActivity = state.selectedJobActivity.map((item) => item.permission_id === permissionId
       ? { ...item, tool_status: selected?.kind ?? "resolved", permission_options: [] }
       : item);
-    if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
-    const content = document.querySelector("#job-activity-content");
-    if (content) content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
-    scrollJobActivityToBottom();
+    // A request shown apart from the loaded rows is answered once it is removed from the pending list.
+    if (activityHistory) {
+      activityHistory.pendingPermissions = pendingPermissions.filter((item) => item.permission_id !== permissionId);
+    }
+    if (state.selectedJobDetail) {
+      state.selectedJobDetail = {
+        ...state.selectedJobDetail,
+        activity: state.selectedJobActivity,
+        pending_permissions: activityHistory?.pendingPermissions ?? [],
+      };
+    }
+    updateJobActivityContent();
   } catch (requestError) {
     for (const choice of buttons) choice.disabled = false;
     if (feedback) feedback.textContent = requestError.message;
   }
+}
+
+/** Render up to one more batch of loaded rows above the earliest rendered row. */
+function showEarlierJobActivity() {
+  const activityHistory = state.selectedJobActivityHistory;
+  const activity = state.selectedJobActivity;
+  if (!activityHistory || !activity.length) return;
+  const rendered = renderedJobActivity(activity, activityHistory);
+  const start = activity.length - rendered.length;
+  activityHistory.renderFrom = activity[Math.max(0, start - ACTIVITY_RENDER_LIMIT)].sequence;
+  updateJobActivityContent({ prepended: true });
+}
+
+/** Load the page before the oldest loaded entry and merge it underneath the current activity. */
+async function loadEarlierJobActivity() {
+  const activityHistory = state.selectedJobActivityHistory;
+  const before = state.selectedJobActivity[0]?.sequence;
+  if (!activityHistory || activityHistory.loadingEarlier || !(before > 1)) return;
+  activityHistory.loadingEarlier = true;
+  activityHistory.earlierError = "";
+  updateJobActivityContent();
+  const pageSize = ACTIVITY_PAGE_SIZE;
+  const url = appUrl(`api/subagent-jobs/${encodeURIComponent(state.selectedJobId)}/activity?before=${before}&limit=${pageSize}`);
+  let prepended = false;
+  try {
+    const page = await fetchJson(url);
+    // Another job, or a new opening of this one, replaced the view while the page loaded.
+    if (state.selectedJobActivityHistory !== activityHistory) return;
+    recordActivityRetention(activityHistory, page, before);
+    // A page shorter than its limit holds every retained entry before `before`.
+    activityHistory.earlierNotRetained = !page.length
+      || (page.length < pageSize && Math.min(...page.map((item) => item.sequence)) > 1);
+    if (page.length) {
+      // Older entries form the base so newer tool and permission states replace them, never the reverse.
+      state.selectedJobActivity = mergeJobActivity(mergeJobActivity([], page), state.selectedJobActivity);
+      // The reader asked for these rows, so render every loaded row from the new oldest one.
+      activityHistory.renderFrom = state.selectedJobActivity[0].sequence;
+      if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
+      prepended = true;
+    }
+  } catch (requestError) {
+    if (state.selectedJobActivityHistory !== activityHistory) return;
+    activityHistory.earlierError = requestError.message;
+  } finally {
+    activityHistory.loadingEarlier = false;
+  }
+  updateJobActivityContent({ prepended });
 }
 
 async function refresh() {
@@ -1423,22 +1773,40 @@ function showSubagentActivity(event) {
   if (payload?.activity?.some((item) => item.kind === "permission")) scheduleRefresh();
   if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
 
-  state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, payload.activity ?? []);
+  const updates = payload.activity ?? [];
+  const activityHistory = state.selectedJobActivityHistory;
+  if (!activityHistory) return;
+  const highest = highestSeenSequence(activityHistory);
+  const received = updates.map((item) => item.sequence).filter((sequence) => !activityHistory.seen.has(sequence));
+  // Live batches carry only changed entries, so they mark entries as received without revealing gaps.
+  for (const item of updates) {
+    activityHistory.seen.add(item.sequence);
+    activityHistory.missing.delete(item.sequence);
+  }
+  state.selectedJobActivity = mergeJobActivity(state.selectedJobActivity, updates);
   if (state.selectedJobDetail) state.selectedJobDetail = { ...state.selectedJobDetail, activity: state.selectedJobActivity };
-
-  const content = document.querySelector("#job-activity-content");
-  if (!content) return;
-  content.innerHTML = `<ol id="job-activity-list">${state.selectedJobActivity.map(renderActivityItem).join("")}</ol>`;
-  scrollJobActivityToBottom();
+  updateJobActivityContent();
+  // A batch that skips sequences means earlier batches were missed, so read them from saved activity.
+  const lowest = received.length ? Math.min(...received) : 0;
+  if (highest && lowest > highest + 1) {
+    fillJobActivityGap(activityHistory, highest, lowest)
+      .then((changed) => { if (changed) updateJobActivityContent(); })
+      .catch(() => {});
+  }
 }
 
 function connectEventStream() {
   const eventSource = new EventSource(appUrl("events"));
+  let disconnected = false;
   eventSource.onopen = () => {
     connectionDot.className = "h-2 w-2 rounded-full bg-nvidia";
     connectionLabel.textContent = "Live";
+    // Events published while disconnected are not replayed, so reload the board and merge the open job's activity.
+    if (disconnected) scheduleRefresh();
+    disconnected = false;
   };
   eventSource.onerror = () => {
+    disconnected = true;
     connectionDot.className = "h-2 w-2 rounded-full bg-red-500";
     connectionLabel.textContent = "Reconnecting";
   };

@@ -96,7 +96,8 @@ boundaries.
 - `runs/`: generated training and evaluation artifacts.
 - `.agents/skills/`: reusable project workflows and references.
 - `.arena/`: project-local Arena JSON state; keep it in project history when
-  committing experiment state. Slurm synchronization excludes it.
+  committing experiment state. Run activity logs in `.arena/subagents/activity/`
+  stay ignored. Slurm synchronization excludes it.
 
 The nearest ancestor containing `.arena/` determines the Arena project root,
 independently of Git boundaries. `project init` creates a tracked marker for

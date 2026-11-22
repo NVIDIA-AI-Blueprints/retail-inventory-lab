@@ -1,10 +1,13 @@
 # Plan: Experiment conversation and live agent steering
 
 Status: remaining work only. Shared conversations, worker history snapshots,
-the Dashboard chat view, and formatted evaluation replies are implemented.
-Messages added during a run currently reach the next invocation; live delivery
-is still pending. The existing judge still chooses transitions through its
-inbox service.
+the Dashboard chat view, formatted evaluation replies, bounded history for
+fresh and resumed sessions, and durable run activity are implemented. Run
+activity is saved per run under `.arena/subagents/activity/`, excludes raw
+agent thoughts, and is paged in the existing job Activity panel with honest
+retention labels. Messages added during a run currently reach the next
+invocation; live delivery is still pending. The existing judge still chooses
+transitions through its inbox service.
 
 ## Remaining work and order
 
@@ -12,18 +15,9 @@ inbox service.
    history while keeping unrelated manager conversations and private run
    activity separate. The judge will review evaluated policies for reward
    hacking before promoting successful results.
-2. Add durable run activity and paginated history when needed. The current
-   activity buffer keeps at most 100 entries and truncates long updates; it
-   does not provide a complete historical log after restart. Preserve raw
-   private-thought exclusion, expose retention gaps, and reuse the existing
-   run detail view.
-3. Add capability-gated live steering after the judge migration. Retain the
+2. Add capability-gated live steering after the judge migration. Retain the
    target run, delivery outcome, and original user text without changing the
    dispatch snapshot or creating an unowned turn.
-4. Improve long-conversation and resumed-session handling as needed. Make
-   context limits visible and avoid presenting repeated history as new user
-   instructions. Do not add snapshot digests, extra registries, or delivery
-   watermarks unless the implemented behavior needs them.
 
 ## Live steering through ACP (planned)
 
@@ -116,9 +110,9 @@ and MCP adapters. A future steering operation records the user message through
 `ExperimentService` and asks `SubagentService` to deliver it to the specific
 active run. Neither service accesses the other's registry.
 
-Use existing SSE updates to refresh durable conversation and job state. Add
-pagination for retained history and run logs together with their storage;
-SSE is a notification mechanism, not historical storage. Preserve composer
+Use existing SSE updates to refresh durable conversation and job state. SSE is
+a notification mechanism, not historical storage; conversation and run activity
+are read in pages from their durable stores. Preserve composer
 drafts, keyboard access, safe text rendering, and scroll position. Only follow
 new replies automatically when the user is already reading the latest message.
 
@@ -129,8 +123,6 @@ new replies automatically when the user is already reading the latest message.
   messages, job-end races, reconnect, and stale session acknowledgments.
 - Steering leaves the current job running and never silently cancels, starts
   another turn, changes recipients, or modifies official evaluation evidence.
-- Retained run logs remain inspectable after restart, with pagination and clear
-  truncation markers. Keep unavailable historical activity labelled honestly.
 - Exercise safe text/JSON rendering, keyboard activation, reduced motion,
   composer draft retention, and scrolling during live updates.
 
