@@ -459,8 +459,12 @@ def test_dispatch_accepts_empty_explicit_history(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("resume_thread", [True, False])
+@pytest.mark.parametrize("status", [
+    SubagentJobStatus.DONE, SubagentJobStatus.CANCELLED,
+    SubagentJobStatus.INTERRUPTED, SubagentJobStatus.FAIL,
+])
 def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
-    tmp_path: Path, resume_thread: bool,
+    tmp_path: Path, resume_thread: bool, status: SubagentJobStatus,
 ) -> None:
     """Repeat runs reuse their own thread; a fresh backend gets earlier context."""
 
@@ -468,11 +472,15 @@ def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
         """Compare repeat dispatch on resumable and fresh worker sessions."""
         backend = _FakeBackend()
         backend.resumable = resume_thread
-        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        registry = _registry(tmp_path / "jobs")
+        service = SubagentService(backends={"developer": backend}, registry=registry)
         initial = ConversationMessage(author="user", content="Train the first model.")
         arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
         first = await service.dispatch("developer", messages=[initial], **arguments)
         await _wait_for_job(service, first.run_id)
+        first = service.get_job(first.run_id)
+        first.status = status
+        registry.save(first)
         pending = ConversationMessage(author="user", content="A note saved during development.")
         final = ConversationMessage(
             id=f"worker:{first.run_id}", author="developer", content="First model exported.", run_id=first.run_id,
@@ -484,7 +492,10 @@ def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
         await _wait_for_job(service, second.run_id)
 
         assert backend.resumed_threads == ([first.thread_id] if resume_thread else [])
-        assert second.messages == ([pending, feedback, user] if resume_thread else history)
+        expected = [pending, feedback, user]
+        if status is not SubagentJobStatus.DONE:
+            expected.insert(0, initial)
+        assert second.messages == (expected if resume_thread else history)
         assert first.messages == [initial]
         await service.stop_all()
 
@@ -495,7 +506,7 @@ def test_repeated_experiment_dispatch_only_omits_history_in_a_resumed_thread(
 def test_resumed_history_uses_the_selected_thread_and_experiment(
     tmp_path: Path, has_input_history: bool,
 ) -> None:
-    """A newer run on another thread or experiment cannot consume this thread's messages."""
+    """Other workers and experiments cannot consume this thread's messages."""
 
     async def scenario() -> None:
         """Resume one selected thread among saved jobs with different scopes."""
@@ -510,7 +521,7 @@ def test_resumed_history_uses_the_selected_thread_and_experiment(
         )
         registry.save(previous)
         registry.save(SubagentJob(
-            subagent="developer", thread_id="another-thread", status=SubagentJobStatus.DONE,
+            subagent="reviewer", thread_id="another-thread", status=SubagentJobStatus.DONE,
             launch_metadata={"experiment_id": "experiment-1"},
         ))
         registry.save(SubagentJob(
@@ -523,8 +534,91 @@ def test_resumed_history_uses_the_selected_thread_and_experiment(
         job = await service.continue_interrupted_job(previous.run_id, messages=[initial, follow_up])
         await _wait_for_job(service, job.run_id)
 
-        assert job.messages == [follow_up]
+        assert job.messages == ([initial, follow_up] if has_input_history else [follow_up])
         assert job.thread_id == "chosen-thread"
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_experiment_cannot_replace_its_resumable_worker_thread(tmp_path: Path) -> None:
+    """Active work is busy, and follow-ups cannot select a different session."""
+
+    async def scenario() -> None:
+        """Keep the same session through both active and completed worker states."""
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        initial = ConversationMessage(author="user", content="Train it.")
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+
+        with pytest.raises(SubagentThreadBusyError):
+            await service.dispatch("developer", messages=[initial], **arguments)
+        await _wait_for_job(service, first.run_id)
+        with pytest.raises(ValueError, match="already uses developer thread"):
+            await service.dispatch("developer", messages=[initial], thread_id="different-thread", **arguments)
+
+        assert len(service.list_jobs()) == 1
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_cancel_and_rerun_waits_for_cleanup_and_keeps_queued_user_message(tmp_path: Path) -> None:
+    """A cancelled turn reuses its session after cleanup and receives queued input."""
+
+    async def scenario() -> None:
+        """Hold cancellation cleanup while attempting to start the next turn."""
+        started = asyncio.Event()
+        cleanup_started = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        cleaned_up = asyncio.Event()
+
+        class SlowCancellationBackend(_FakeBackend):
+            """Keep the first invocation in cleanup until the test releases it."""
+
+            async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
+                """Block the first turn and complete the resumed turn normally."""
+                if started.is_set():
+                    return await super().invoke(job)
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cleanup_started.set()
+                    await release_cleanup.wait()
+                    cleaned_up.set()
+                raise AssertionError("The first invocation should have been cancelled.")
+
+            async def resume(self, thread_id: str) -> str:
+                """Require prior cleanup to finish before reusing the session."""
+                assert cleaned_up.is_set()
+                return await super().resume(thread_id)
+
+        backend = SlowCancellationBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        initial = ConversationMessage(author="user", content="Train the first model.")
+        arguments = {"experiment_id": "experiment-1", "run_dir": Path("runs/a"), "src_dir": Path("src/a")}
+        first = await service.dispatch("developer", messages=[initial], **arguments)
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert first.thread_id is not None
+        pending = ConversationMessage(author="user", content="Use the smaller model.")
+
+        stop = asyncio.create_task(service.stop_thread("developer", first.thread_id))
+        await asyncio.wait_for(cleanup_started.wait(), timeout=2)
+        rerun = asyncio.create_task(service.dispatch("developer", messages=[initial, pending], **arguments))
+        try:
+            await asyncio.sleep(0)
+            assert not rerun.done()
+        finally:
+            release_cleanup.set()
+        await asyncio.wait_for(stop, timeout=2)
+        second = await asyncio.wait_for(rerun, timeout=2)
+        await _wait_for_job(service, second.run_id)
+
+        assert second.thread_id == first.thread_id
+        assert pending in second.messages
+        assert backend.resumed_threads == [first.thread_id]
         await service.stop_all()
 
     asyncio.run(scenario())

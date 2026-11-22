@@ -343,12 +343,16 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 | `experiment_id` | Existing experiment identifier. |
 | `subagent` | Required role: `developer` or `evaluator`. |
 | `message` | Optional message to append to the experiment conversation before dispatch. |
-| `thread_id` | Optional developer thread to continue; otherwise reuse the latest successfully completed thread when resumable. Omit for `evaluator`. |
+| `thread_id` | Optional existing developer thread; must match the experiment's saved thread once assigned. Resumable workers reuse it automatically. Omit for `evaluator`. |
 
 The saved conversation contains user messages, worker final responses, and
-judge replies. A resumed worker receives only messages not already supplied to
-that thread, excluding its own previous final response. Messages saved while
-the worker was running are included in its next turn. Fresh threads
+judge replies. Each experiment keeps the same thread for a resumable worker,
+including after cancellation, interruption, or failure. Dispatching while that
+thread is active reports it as busy. A resumed worker receives only messages
+not already supplied to that thread, excluding its own previous final response.
+Messages saved while the worker was running are included in its next turn. After cancellation,
+interruption, or failure, Arena also replays that turn's input because delivery
+may not have completed. Fresh threads
 receive recent history. Arena supplies at most 40,000 conversation characters
 per invocation, preserving the latest user instruction and recent whole messages
 where possible. An oversized instruction is explicitly truncated. The full

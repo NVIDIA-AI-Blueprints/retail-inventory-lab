@@ -271,8 +271,8 @@ class SubagentService(ApplicationService):
         """Snapshot new conversation context and dispatch it with experiment metadata.
 
         Agent backends receive the saved job and build their own instructions.
-        Reuse successful experiment threads when resumable, omitting messages
-        already delivered to that thread and its own previous final response.
+        Reuse the experiment's thread when resumable, omitting confirmed
+        prior context and the worker's own previous final response.
         Standalone callers may supply a prompt instead of a conversation.
         Evaluation stores the history but executes its exact process request.
         After scheduling, return without yielding so the experiment service can
@@ -315,8 +315,8 @@ class SubagentService(ApplicationService):
                 raise ValueError(f"{subagent_name.capitalize()} dispatch requires a nonblank prompt.")
             task = prompt or ""
         launch_metadata = metadata
-        # Reuse a successful experiment thread by default. Failed or interrupted
-        # turns keep their existing explicit recovery path or start fresh.
+        # One experiment keeps one session per resumable worker. Stopping a turn
+        # does not replace that session; an active session hits the busy guard.
         saved_experiment_id = metadata.get("experiment_id")
         experiment_jobs = []
         if isinstance(saved_experiment_id, str):
@@ -324,9 +324,16 @@ class SubagentService(ApplicationService):
                 job for job in self.list_jobs(launch_metadata={"experiment_id": saved_experiment_id})
                 if job.subagent == subagent_name
             ]
-        if thread_id is None and backend.resumable and experiment_jobs:
-            latest = max(experiment_jobs, key=lambda job: job.created_at)
-            if latest.status is SubagentJobStatus.DONE:
+        if backend.resumable and experiment_jobs:
+            latest = max(
+                (job for job in experiment_jobs if job.thread_id is not None),
+                key=lambda job: job.created_at, default=None,
+            )
+            if latest is not None:
+                if thread_id is not None and thread_id != latest.thread_id:
+                    raise ValueError(
+                        f"Experiment {saved_experiment_id} already uses {subagent_name} thread {latest.thread_id}."
+                    )
                 thread_id = latest.thread_id
         if thread_id is not None and backend.resumable:
             lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
@@ -347,12 +354,15 @@ class SubagentService(ApplicationService):
                     key=lambda job: job.created_at, default=None,
                 )
                 if previous is not None and active_thread_id == thread_id:
-                    # Skip delivered context and the worker's own final. Messages
-                    # saved while it was running still belong to the next turn.
+                    # A successful turn confirms its input was delivered. Other
+                    # terminal states may have stopped before delivery, so replay
+                    # that turn's input as well as messages saved while it ran.
                     if previous.messages:
+                        replay_previous = previous.status is not SubagentJobStatus.DONE
+                        boundary = previous.messages[0 if replay_previous else -1].id
                         start = next(
-                            (index + 1 for index, message in enumerate(saved_messages)
-                             if message.id == previous.messages[-1].id),
+                            (index + (0 if replay_previous else 1) for index, message in enumerate(saved_messages)
+                             if message.id == boundary),
                             0,
                         )
                     else:
@@ -474,6 +484,14 @@ class SubagentService(ApplicationService):
                     self._flush_activity(job.run_id)
                     # The backend has stopped, so its local watcher is no longer needed.
                     self._task_manager.cancel(job.run_id)
+            # Finish the old turn's local cleanup before another dispatch can
+            # acquire this thread lock and reuse the same agent session.
+            for job in self._registry.list_all():
+                if (
+                    job.subagent == subagent_name and job.thread_id == thread_id
+                    and self._task_manager.owns(job.run_id)
+                ):
+                    await asyncio.gather(self._task_manager[job.run_id], return_exceptions=True)
         # Notify subscribers after every affected registry record is terminal.
         for job in cancelled_jobs:
             self._publish_job_terminal(job)

@@ -40,8 +40,9 @@ The experiment service checks the completed job's JSON response and metric
 values, leaving input validation and provenance to the project runner.
 
 Each experiment owns a public conversation containing user messages, worker
-final responses, and judge replies. Resume the latest successfully completed
-worker thread when supported, sending only messages since its previous turn.
+final responses, and judge replies. Keep one thread per experiment and resumable
+worker, including after cancelled, failed, and interrupted turns. Replay the
+last turn's input when delivery was not confirmed by successful completion.
 Fresh agent threads and the judge receive recent history within a
 40,000-character budget, retaining the latest user instruction where possible.
 Full history remains available through paginated conversation reads.
