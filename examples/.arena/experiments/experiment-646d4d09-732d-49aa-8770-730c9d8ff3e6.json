@@ -1,12 +1,35 @@
 {
   "created_at": "2026-11-05T23:47:19.840592Z",
   "id": "experiment-646d4d09-732d-49aa-8770-730c9d8ff3e6",
+  "messages": [
+    {
+      "author": "developer",
+      "content": "Completed the PPO continuation and published the verified [policy bundle](runs/ppo-graph-cuopt-refinement/policy-bundle). The selected checkpoint averaged **18,636,260.69 CU** over 32 matched annual development episodes, **3.86% below the cuOpt parent**. The original 5% target remains unmet.\n\nThe new checkpoint saved 261.13 CU per episode on the first set and cost 2,130.50 CU more on the 40-episode holdout, so the handoff retains the incumbent.\n\nThe [full experiment report](src/ppo-graph-cuopt-refinement/README.md) records training, evaluation, and reload verification. Official Arena evaluation is pending.",
+      "created_at": "2026-11-20T04:41:13.313657Z",
+      "id": "worker:subagent-run-d6d4d5b7-23b4-4dd2-84a2-24cd1198fd49",
+      "run_id": null
+    },
+    {
+      "author": "evaluator",
+      "content": "The evaluation completed successfully:\n\n```json\n{\n  \"artifacts\": {\n    \"evaluator\": \"evaluator\",\n    \"native_outputs\": \"native\",\n    \"native_receipt\": \"native/evaluation.json\",\n    \"settings\": \"settings.json\"\n  },\n  \"input_hashes\": {\n    \"evaluation/evaluate_inventory_lab.py\": \"b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064\",\n    \"evaluation/evaluation_contract.py\": \"ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f\",\n    \"evaluation/protocol.yaml\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n    \"evaluation/run.sh\": \"fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/allocator.py\": \"c8929920a7db9deb5cd34d9410f83c019c830b408662cffcf4957a0b69679127\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/assets/lead-support.json\": \"c9e6662e18416823bee3de24e4d3d3e1e9049dee203c4d5e5ae990e798fda0f3\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/assets/parent-policy.json\": \"4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/assets/selected.pt\": \"9f44949b14dc22abd96f6c87789a9814a733e8d1340e140b672ec68c6b888490\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/cohort.py\": \"686e327697201d1004eae2e6e55c18f2cecbb27407a3afd8dd049470bd90c055\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/controller.py\": \"d7db1a47ddf74062aba6a640805ed65f535ad0c2b96c618346e42e09616360b5\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/information.py\": \"230d6c5c5db89f0ae18f65e51bf7b9de721c5b61df36d5c0336b955cf95c7b20\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/model.py\": \"d1dcf1af77f827b494bd0960de9d15a040fc3181f0e3d4a8a7e3a5423ed4df82\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/policy.py\": \"0c41a708c6ae62fd139db696904ef57e9618c1df48df37e18b5ddcc20c355d96\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/refill.py\": \"3fad0d743651f556f7ca0dc39bcda56d57994038ef25618002b542c6fc9ed7c8\",\n    \"runs/ppo-graph-cuopt-refinement/policy-bundle/tuned_ss_policy.py\": \"96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900\"\n  },\n  \"metadata\": {\n    \"bundle_hash\": \"5d91d5263babd61959fac1c941fa139567f8d503c872dcbdc744c8db8a97a1f7\",\n    \"evaluator\": \"inventory-lab\",\n    \"settings\": {\n      \"device\": \"cuda\",\n      \"horizon\": 545,\n      \"num_envs\": 32,\n      \"policy_seed\": 42,\n      \"protocol\": \"evaluation/protocol.yaml\",\n      \"protocol_sha256\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n      \"scenario\": \"constrained_economic_sku_classes\"\n    }\n  },\n  \"metrics\": {\n    \"cvar_95\": 18724251.16,\n    \"cvar_95_total_cost\": 18724251.16,\n    \"fill_rate\": 0.9652132773399353,\n    \"mean_fill_rate_percentage\": 96.52132773399353,\n    \"mean_service_level_percentage\": 95.03156967759132,\n    \"mean_total_cost\": 18643982.474,\n    \"service_level\": 0.9503156967759132,\n    \"total_cost\": 18643982.474,\n    \"total_cost_std\": 36613.835343020946\n  },\n  \"request_id\": \"51bc5cc3-6c5d-4f7e-9428-f8527b576e4f\",\n  \"schema_version\": 1,\n  \"status\": \"complete\"\n}\n```",
+      "created_at": "2026-11-20T05:03:29.838501Z",
+      "id": "worker:subagent-run-5213c12c-3b4c-455f-b7d6-b8e1fe855164",
+      "run_id": null
+    },
+    {
+      "author": "judge",
+      "content": "The evaluation of the persisted experiment snapshot is complete. The evaluation receipt provides the full set of configured metrics (mean total cost, fill\u2011rate percentage, service\u2011level percentage, total cost standard deviation, and CVaR\u202f95), all of which have been supplied to `finish_experiment`. The `finish_experiment` call succeeded, marking the experiment as successfully completed.\n\n**Next steps:** None required. The experiment can be closed; its results are now recorded in the leaderboard. If further analysis or reporting is needed, it should be based on the already\u2011available metrics and artifacts. No additional tool calls are needed.",
+      "created_at": "2026-11-21T07:42:24.432349Z",
+      "id": "judge:subagent-run-5213c12c-3b4c-455f-b7d6-b8e1fe855164:0",
+      "run_id": null
+    }
+  ],
   "metrics": {
-    "cvar_95_total_cost": 18723549.2,
-    "mean_fill_rate_percentage": 96.521689,
-    "mean_service_level_percentage": 95.03178,
-    "mean_total_cost": 18643945.382,
-    "total_cost_std": 36889.58232
+    "cvar_95_total_cost": 18724251.16,
+    "mean_fill_rate_percentage": 96.52132773399353,
+    "mean_service_level_percentage": 95.03156967759132,
+    "mean_total_cost": 18643982.474,
+    "total_cost_std": 36613.835343020946
   },
   "name": "Adaptive RL inventory policy discovery \u2014 5% lower cost target",
   "parent_id": "experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61",
@@ -15,5 +38,5 @@
   "run_dir_path": "runs/ppo-graph-cuopt-refinement",
   "src_dir_path": "src/ppo-graph-cuopt-refinement",
   "status": "SUCCESS",
-  "updated_at": "2026-11-06T07:54:52.011212Z"
+  "updated_at": "2026-11-21T23:02:59.117472Z"
 }

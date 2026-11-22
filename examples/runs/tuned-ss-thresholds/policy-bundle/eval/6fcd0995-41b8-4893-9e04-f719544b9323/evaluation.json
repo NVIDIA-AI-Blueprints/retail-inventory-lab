@@ -1,0 +1,44 @@
+{
+  "artifacts": {
+    "evaluator": "evaluator",
+    "native_outputs": "native",
+    "native_receipt": "native/evaluation.json",
+    "settings": "settings.json"
+  },
+  "input_hashes": {
+    "evaluation/evaluate_inventory_lab.py": "b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064",
+    "evaluation/evaluation_contract.py": "ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f",
+    "evaluation/protocol.yaml": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+    "evaluation/run.sh": "fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f",
+    "runs/tuned-ss-thresholds/policy-bundle/policy.json": "4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212",
+    "runs/tuned-ss-thresholds/policy-bundle/policy.py": "bed36bf900311c3dabdc6da800bd0d2e4b34d31260cdab8e350a3313d41e8f4b",
+    "runs/tuned-ss-thresholds/policy-bundle/tuned_ss_policy.py": "96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900"
+  },
+  "metadata": {
+    "bundle_hash": "8e92047c357f9f7ccfd9b20a0ad0c22882d04bbfff4d15260f13602530d0d679",
+    "evaluator": "inventory-lab",
+    "settings": {
+      "device": "cuda",
+      "horizon": 545,
+      "num_envs": 32,
+      "policy_seed": 42,
+      "protocol": "evaluation/protocol.yaml",
+      "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+      "scenario": "constrained_economic_sku_classes"
+    }
+  },
+  "metrics": {
+    "cvar_95": 21777326.52,
+    "cvar_95_total_cost": 21777326.52,
+    "fill_rate": 0.8501633917093276,
+    "mean_fill_rate_percentage": 85.01633917093277,
+    "mean_service_level_percentage": 84.38790140151977,
+    "mean_total_cost": 21626292.344,
+    "service_level": 0.8438790140151977,
+    "total_cost": 21626292.344,
+    "total_cost_std": 71703.21117980115
+  },
+  "request_id": "6fcd0995-41b8-4893-9e04-f719544b9323",
+  "schema_version": 1,
+  "status": "complete"
+}

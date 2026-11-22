@@ -1,0 +1,20 @@
+{
+  "solver": {
+    "absolute_dual_tolerance": 1e-06,
+    "absolute_gap_tolerance": 1e-06,
+    "absolute_primal_tolerance": 1e-06,
+    "crossover": false,
+    "iteration_limit": 20000,
+    "log_to_console": false,
+    "method": 1,
+    "num_cpu_threads": 1,
+    "pdlp_precision": 64,
+    "pdlp_solver_mode": 4,
+    "presolve": 0,
+    "random_seed": 2030101585,
+    "relative_dual_tolerance": 1e-06,
+    "relative_gap_tolerance": 1e-06,
+    "relative_primal_tolerance": 1e-06,
+    "time_limit": 30.0
+  }
+}

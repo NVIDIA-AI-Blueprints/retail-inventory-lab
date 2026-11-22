@@ -1,12 +1,35 @@
 {
   "created_at": "2026-11-05T20:32:10.530107Z",
   "id": "experiment-e5e6a0ac-84ad-4000-b2f1-230c2b71bd61",
+  "messages": [
+    {
+      "author": "developer",
+      "content": "Recreated the `a1-15` [policy bundle](runs/cuopt-multiechelon-optimization/policy-bundle) and completed the [experiment report](src/cuopt-multiechelon-optimization/README.md).\n\nAcross 32 matched CUDA development episodes with 180 warmup days and 365 measured days, the restored bundle averaged **19,385,048.75 CU**. That was **10.33% below the tuned parent** and **21.27% below the native baseline**, with a 96.52% fill rate and a 95.84% service level.\n\nThe fixed bundle passed fresh-process reload and native evaluation. Official Arena evaluation is pending.",
+      "created_at": "2026-11-20T03:28:44.218113Z",
+      "id": "worker:subagent-run-bf9f024b-61d5-4039-af3d-bf17c9205a6d",
+      "run_id": null
+    },
+    {
+      "author": "evaluator",
+      "content": "The evaluation completed successfully:\n\n```json\n{\n  \"artifacts\": {\n    \"evaluator\": \"evaluator\",\n    \"native_outputs\": \"native\",\n    \"native_receipt\": \"native/evaluation.json\",\n    \"settings\": \"settings.json\"\n  },\n  \"input_hashes\": {\n    \"evaluation/evaluate_inventory_lab.py\": \"b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064\",\n    \"evaluation/evaluation_contract.py\": \"ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f\",\n    \"evaluation/protocol.yaml\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n    \"evaluation/run.sh\": \"fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/assets/parent-policy.json\": \"4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/assets/policy.json\": \"70919fc928578af285420a9dd0bc097c81506a2ef4c56c513b5fe0ed2db9aeca\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/assets/protocol.json\": \"f694f3eb267bcbde14e14ab72c3a15b1df6878444c15a69a845eab8439c5f888\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/assets/solver-settings.json\": \"a90162eb08ec4b20fdd8ca9b76cba69858ecd4ce1daa0b2614aa123420719736\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/cuopt_policy.py\": \"09eb99d86b66ea786bcbed4c6421fe4ba9edc79547d72250f3ec17b79d7ee03e\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/policy.py\": \"f3242ca84784bae1f6bda1bcb2a6c74f2484e600fef88cdff64dc44ec5eb3ad2\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/solver-runtime/pyproject.toml\": \"2aa5d9de7ad9e6e413682d9b7670a1e47838ac6188289fa2fefd53dc8553f030\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/solver-runtime/uv.lock\": \"f2c71ca488303ba4ff18c43df744623b434b9837e411ee552fa66e28eab8b741\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/solver_client.py\": \"10403299209bc8e65dde92db315ff8ec06902f39b49700a12e84384994d2d164\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/solver_worker.py\": \"6d8b32572c9550a80e269fd7f60473ad76c2b0edc15fa9dbef670fda4c3f848c\",\n    \"runs/cuopt-multiechelon-optimization/policy-bundle/tuned_ss_policy.py\": \"96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900\"\n  },\n  \"metadata\": {\n    \"bundle_hash\": \"a83409dbe237269a7b1cfa42d6ed6a4213632e40ea77f483aa34730e61c7a32d\",\n    \"evaluator\": \"inventory-lab\",\n    \"settings\": {\n      \"device\": \"cuda\",\n      \"horizon\": 545,\n      \"num_envs\": 32,\n      \"policy_seed\": 42,\n      \"protocol\": \"evaluation/protocol.yaml\",\n      \"protocol_sha256\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n      \"scenario\": \"constrained_economic_sku_classes\"\n    }\n  },\n  \"metrics\": {\n    \"cvar_95\": 19488776.68,\n    \"cvar_95_total_cost\": 19488776.68,\n    \"fill_rate\": 0.9649714193344117,\n    \"mean_fill_rate_percentage\": 96.49714193344117,\n    \"mean_service_level_percentage\": 95.81986240744591,\n    \"mean_total_cost\": 19394927.11,\n    \"service_level\": 0.9581986240744591,\n    \"total_cost\": 19394927.11,\n    \"total_cost_std\": 44231.76457616651\n  },\n  \"request_id\": \"1c357dc6-dd5f-409e-96e7-45f77dab362e\",\n  \"schema_version\": 1,\n  \"status\": \"complete\"\n}\n```",
+      "created_at": "2026-11-20T04:25:53.253794Z",
+      "id": "worker:subagent-run-acc3b96a-1c65-4f41-8b67-aada57da7860",
+      "run_id": null
+    },
+    {
+      "author": "judge",
+      "content": "The evaluation of the persisted experiment snapshot has been completed successfully. The final Arena metrics from the evaluation receipt have been recorded and the experiment has been finished with the following key results:\n\n- **Mean total cost**: 19,394,927.11  \n- **Mean fill rate percentage**: 96.49714193344117  \n- **Mean service level percentage**: 95.81986240744591  \n- **Total cost standard deviation**: 44,231.76457616651  \n- **CVaR\u202f95 total cost**: 19,488,776.68  \n\nThese metrics satisfy the configured evaluation criteria, so the experiment can now be closed. No further actions are required.",
+      "created_at": "2026-11-21T07:42:24.439398Z",
+      "id": "judge:subagent-run-acc3b96a-1c65-4f41-8b67-aada57da7860:0",
+      "run_id": null
+    }
+  ],
   "metrics": {
-    "cvar_95_total_cost": 19492111.846153848,
-    "mean_fill_rate_percentage": 96.50022429414092,
-    "mean_service_level_percentage": 95.82416941411792,
-    "mean_total_cost": 19391849.6796875,
-    "total_cost_std": 45787.86641885725
+    "cvar_95_total_cost": 19488776.68,
+    "mean_fill_rate_percentage": 96.49714193344117,
+    "mean_service_level_percentage": 95.81986240744591,
+    "mean_total_cost": 19394927.11,
+    "total_cost_std": 44231.76457616651
   },
   "name": "cuOpt multi-echelon optimization \u2014 10% lower cost target",
   "parent_id": "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
@@ -15,5 +38,5 @@
   "run_dir_path": "runs/cuopt-multiechelon-optimization",
   "src_dir_path": "src/cuopt-multiechelon-optimization",
   "status": "SUCCESS",
-  "updated_at": "2026-11-06T00:10:10.138589Z"
+  "updated_at": "2026-11-21T23:02:59.112011Z"
 }

@@ -889,7 +889,7 @@ function renderConversationComposer(experiment) {
         <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
         <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canDispatch ? " disabled" : ""}>Send to developer</button>
       </div>
-      <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">${canDispatch ? "Each run receives the experiment conversation." : "New messages are saved for the next run."}</p>
+      ${canDispatch ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.</p>'}
       <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
     </form>`;
 }

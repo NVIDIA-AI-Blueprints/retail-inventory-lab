@@ -1,12 +1,35 @@
 {
   "created_at": "2026-11-05T19:59:35.190750Z",
   "id": "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
+  "messages": [
+    {
+      "author": "developer",
+      "content": "Published [candidate-068](runs/tuned-ss-thresholds/policy-bundle) and wrote the [full experiment report](src/tuned-ss-thresholds/README.md).\n\nAcross 40 matched CUDA development episodes, the bundle averaged **21.63 million CU** over 365 measured days, **12.15% below** the native parent. Fill rate rose 0.015 percentage points and service level fell 3.12 points.\n\nA fresh process reproduced all 40 episode records exactly. Arena\u2019s official evaluation is pending.",
+      "created_at": "2026-11-20T03:08:01.904573Z",
+      "id": "worker:subagent-run-51b2e412-8ee9-466b-b8bf-5d731b45f9b0",
+      "run_id": null
+    },
+    {
+      "author": "evaluator",
+      "content": "The evaluation completed successfully:\n\n```json\n{\n  \"artifacts\": {\n    \"evaluator\": \"evaluator\",\n    \"native_outputs\": \"native\",\n    \"native_receipt\": \"native/evaluation.json\",\n    \"settings\": \"settings.json\"\n  },\n  \"input_hashes\": {\n    \"evaluation/evaluate_inventory_lab.py\": \"b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064\",\n    \"evaluation/evaluation_contract.py\": \"ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f\",\n    \"evaluation/protocol.yaml\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n    \"evaluation/run.sh\": \"fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f\",\n    \"runs/tuned-ss-thresholds/policy-bundle/policy.json\": \"4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212\",\n    \"runs/tuned-ss-thresholds/policy-bundle/policy.py\": \"bed36bf900311c3dabdc6da800bd0d2e4b34d31260cdab8e350a3313d41e8f4b\",\n    \"runs/tuned-ss-thresholds/policy-bundle/tuned_ss_policy.py\": \"96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900\"\n  },\n  \"metadata\": {\n    \"bundle_hash\": \"8e92047c357f9f7ccfd9b20a0ad0c22882d04bbfff4d15260f13602530d0d679\",\n    \"evaluator\": \"inventory-lab\",\n    \"settings\": {\n      \"device\": \"cuda\",\n      \"horizon\": 545,\n      \"num_envs\": 32,\n      \"policy_seed\": 42,\n      \"protocol\": \"evaluation/protocol.yaml\",\n      \"protocol_sha256\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n      \"scenario\": \"constrained_economic_sku_classes\"\n    }\n  },\n  \"metrics\": {\n    \"cvar_95\": 21777326.52,\n    \"cvar_95_total_cost\": 21777326.52,\n    \"fill_rate\": 0.8501633917093276,\n    \"mean_fill_rate_percentage\": 85.01633917093277,\n    \"mean_service_level_percentage\": 84.38790140151977,\n    \"mean_total_cost\": 21626292.344,\n    \"service_level\": 0.8438790140151977,\n    \"total_cost\": 21626292.344,\n    \"total_cost_std\": 71703.21117980115\n  },\n  \"request_id\": \"6fcd0995-41b8-4893-9e04-f719544b9323\",\n  \"schema_version\": 1,\n  \"status\": \"complete\"\n}\n```",
+      "created_at": "2026-11-20T03:08:58.948499Z",
+      "id": "worker:subagent-run-34fec3e0-69a9-47db-81aa-f41643813c92",
+      "run_id": null
+    },
+    {
+      "author": "judge",
+      "content": "The experiment **experiment-841c1418-8d23-47ad-89de-0c7e51722979** has completed the explicit evaluation stage successfully. The final candidate in `runs/tuned-ss-thresholds/policy-bundle` was evaluated, the receipt was read, and the configured metrics were finalized using the exact values from the evaluation JSON. All required evidence (plan, report, and evaluation receipt) was verified, and the experiment has now been closed. No further actions are required.",
+      "created_at": "2026-11-21T07:42:24.427712Z",
+      "id": "judge:subagent-run-34fec3e0-69a9-47db-81aa-f41643813c92:0",
+      "run_id": null
+    }
+  ],
   "metrics": {
     "cvar_95_total_cost": 21777326.52,
-    "mean_fill_rate_percentage": 85.016339,
-    "mean_service_level_percentage": 84.387901,
+    "mean_fill_rate_percentage": 85.01633917093277,
+    "mean_service_level_percentage": 84.38790140151977,
     "mean_total_cost": 21626292.344,
-    "total_cost_std": 71703.21118
+    "total_cost_std": 71703.21117980115
   },
   "name": "Tuned (s,S) thresholds \u2014 echelon and economic class",
   "parent_id": "experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73",
@@ -15,5 +38,5 @@
   "run_dir_path": "runs/tuned-ss-thresholds",
   "src_dir_path": "src/tuned-ss-thresholds",
   "status": "SUCCESS",
-  "updated_at": "2026-11-05T20:23:38.184122Z"
+  "updated_at": "2026-11-21T23:02:59.105237Z"
 }

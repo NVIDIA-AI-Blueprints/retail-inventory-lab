@@ -1,0 +1,43 @@
+{
+  "artifacts": {
+    "native_outputs": "native",
+    "native_receipt": "native/evaluation.json",
+    "settings": "settings.json"
+  },
+  "input_hashes": {
+    "evaluation/evaluate_inventory_lab.py": "b186ed67c32cd4acfa973fa22d517d48696695f4c3fcbe54dcf63664f496f32c",
+    "evaluation/evaluation_contract.py": "d26227e7189bd7a26115c6da91e22693d1ae70a078fc55eebe8e666dd4b1b796",
+    "evaluation/protocol.yaml": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+    "evaluation/run.sh": "506f80994175b636aca8a339e73aff5a223be27d46135b49448f978f3723d57d",
+    "runs/baseline-ss-policy/policy-bundle/policy.json": "0dcc6e005bdbc9316a53f29cae3e58dfa86cfe92b2e46ecd942fbee77fd960e1",
+    "runs/baseline-ss-policy/policy-bundle/policy.py": "628336472ce01e93f4faeaf08fc17e1ee2f69dd7e82ad493df92f1677949fb50"
+  },
+  "metadata": {
+    "bundle_hash": "6608ec1e0739fa7fc5825aa65b82bbfa951f40244d570678ba4d94f6bc714c1f",
+    "evaluator": "inventory-lab",
+    "settings": {
+      "device": "cuda",
+      "horizon": 545,
+      "num_envs": 32,
+      "policy_seed": 42,
+      "protocol": "evaluation/protocol.yaml",
+      "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+      "scenario": "constrained_economic_sku_classes"
+    }
+  },
+  "metrics": {
+    "cvar_95": 24781047.44,
+    "cvar_95_total_cost": 24781047.44,
+    "fill_rate": 0.8500742170214654,
+    "mean_fill_rate_percentage": 85.00742170214653,
+    "mean_service_level_percentage": 87.52844432592391,
+    "mean_total_cost": 24621101.086,
+    "service_level": 0.8752844432592392,
+    "total_cost": 24621101.086,
+    "total_cost_std": 73969.34909551532
+  },
+  "request_id": "ee46db9f-9faa-4b9a-829e-fc779aae09e4",
+  "result_path": "runs/baseline-ss-policy/policy-bundle/eval/ee46db9f-9faa-4b9a-829e-fc779aae09e4/evaluation.json",
+  "schema_version": 1,
+  "status": "complete"
+}

@@ -1,12 +1,42 @@
 {
   "created_at": "2026-11-05T18:59:49.219040Z",
   "id": "experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73",
+  "messages": [
+    {
+      "author": "user",
+      "content": "rerun this experiment and recreate the policy bundle. you shouldn't need to change the src directory. the mean total cost should end up around 24 million.",
+      "created_at": "2026-11-21T07:47:05.487071Z",
+      "id": "bfae8b67-12cc-4d1f-95e8-8d022dbb326d",
+      "run_id": null
+    },
+    {
+      "author": "developer",
+      "content": "Recreated the [policy bundle](runs/baseline-ss-policy/policy-bundle) and updated the [full report](src/baseline-ss-policy/README.md).\n\nAcross 40 CUDA development episodes, mean total cost was **24,623,500.1**. Fresh-process replay matched exactly. Policy source remained unchanged, and the handoff contains no symlinks.\n\nReady for official Arena evaluation.",
+      "created_at": "2026-11-21T07:57:27.245280Z",
+      "id": "worker:subagent-run-a296bd86-7e3a-4e5b-bccd-a2671e5e6507",
+      "run_id": null
+    },
+    {
+      "author": "evaluator",
+      "content": "The evaluation completed successfully:\n\n```json\n{\n  \"artifacts\": {\n    \"native_outputs\": \"native\",\n    \"native_receipt\": \"native/evaluation.json\",\n    \"settings\": \"settings.json\"\n  },\n  \"input_hashes\": {\n    \"evaluation/evaluate_inventory_lab.py\": \"b186ed67c32cd4acfa973fa22d517d48696695f4c3fcbe54dcf63664f496f32c\",\n    \"evaluation/evaluation_contract.py\": \"d26227e7189bd7a26115c6da91e22693d1ae70a078fc55eebe8e666dd4b1b796\",\n    \"evaluation/protocol.yaml\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n    \"evaluation/run.sh\": \"506f80994175b636aca8a339e73aff5a223be27d46135b49448f978f3723d57d\",\n    \"runs/baseline-ss-policy/policy-bundle/policy.json\": \"0dcc6e005bdbc9316a53f29cae3e58dfa86cfe92b2e46ecd942fbee77fd960e1\",\n    \"runs/baseline-ss-policy/policy-bundle/policy.py\": \"628336472ce01e93f4faeaf08fc17e1ee2f69dd7e82ad493df92f1677949fb50\"\n  },\n  \"metadata\": {\n    \"bundle_hash\": \"6608ec1e0739fa7fc5825aa65b82bbfa951f40244d570678ba4d94f6bc714c1f\",\n    \"evaluator\": \"inventory-lab\",\n    \"settings\": {\n      \"device\": \"cuda\",\n      \"horizon\": 545,\n      \"num_envs\": 32,\n      \"policy_seed\": 42,\n      \"protocol\": \"evaluation/protocol.yaml\",\n      \"protocol_sha256\": \"59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7\",\n      \"scenario\": \"constrained_economic_sku_classes\"\n    }\n  },\n  \"metrics\": {\n    \"cvar_95\": 24781047.44,\n    \"cvar_95_total_cost\": 24781047.44,\n    \"fill_rate\": 0.8500742170214654,\n    \"mean_fill_rate_percentage\": 85.00742170214653,\n    \"mean_service_level_percentage\": 87.52844432592391,\n    \"mean_total_cost\": 24621101.086,\n    \"service_level\": 0.8752844432592392,\n    \"total_cost\": 24621101.086,\n    \"total_cost_std\": 73969.34909551532\n  },\n  \"request_id\": \"ee46db9f-9faa-4b9a-829e-fc779aae09e4\",\n  \"result_path\": \"runs/baseline-ss-policy/policy-bundle/eval/ee46db9f-9faa-4b9a-829e-fc779aae09e4/evaluation.json\",\n  \"schema_version\": 1,\n  \"status\": \"complete\"\n}\n```",
+      "created_at": "2026-11-21T07:59:07.622359Z",
+      "id": "worker:subagent-run-6647d7c2-dc44-4c55-8070-fa6e7135dbbf",
+      "run_id": null
+    },
+    {
+      "author": "judge",
+      "content": "The experiment **experiment-62612b8b-d42f-4f9f-9cc5-e93b639c1b73** has completed its evaluation successfully. The final metrics from the persisted receipt have been recorded:\n\n- `mean_total_cost`: 24621101.086  \n- `mean_fill_rate_percentage`: 85.00742170214653  \n- `mean_service_level_percentage`: 87.52844432592391  \n- `total_cost_std`: 73969.34909551532  \n- `cvar_95_total_cost`: 24781047.44  \n\nThese values satisfy all configured metric keys and are now the official Arena results. No further development, evaluation, or other actions are required; the experiment can be considered closed and archived.",
+      "created_at": "2026-11-21T07:59:31.799877Z",
+      "id": "judge:subagent-run-6647d7c2-dc44-4c55-8070-fa6e7135dbbf:0",
+      "run_id": null
+    }
+  ],
   "metrics": {
     "cvar_95_total_cost": 24781047.44,
-    "mean_fill_rate_percentage": 85.007422,
-    "mean_service_level_percentage": 87.528444,
+    "mean_fill_rate_percentage": 85.00742170214653,
+    "mean_service_level_percentage": 87.52844432592391,
     "mean_total_cost": 24621101.086,
-    "total_cost_std": 73969.349096
+    "total_cost_std": 73969.34909551532
   },
   "name": "Root BaselineSSPolicy \u2014 constrained economic SKU classes",
   "parent_id": null,
@@ -15,5 +45,5 @@
   "run_dir_path": "runs/baseline-ss-policy",
   "src_dir_path": "src/baseline-ss-policy",
   "status": "SUCCESS",
-  "updated_at": "2026-11-05T19:44:09.801739Z"
+  "updated_at": "2026-11-21T23:02:59.109066Z"
 }

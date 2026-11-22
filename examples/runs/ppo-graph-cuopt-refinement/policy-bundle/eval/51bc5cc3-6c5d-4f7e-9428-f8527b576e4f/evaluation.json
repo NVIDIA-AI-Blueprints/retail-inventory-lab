@@ -1,0 +1,52 @@
+{
+  "artifacts": {
+    "evaluator": "evaluator",
+    "native_outputs": "native",
+    "native_receipt": "native/evaluation.json",
+    "settings": "settings.json"
+  },
+  "input_hashes": {
+    "evaluation/evaluate_inventory_lab.py": "b8e6a8f8bc8dd11a07a8e7eaaaf90d17e14ccd20d7f303938cccae2b96574064",
+    "evaluation/evaluation_contract.py": "ce6338c7c3aff2c0942b5bcab0c9ae2d433f2575ed8f608cf3c75f8af50c245f",
+    "evaluation/protocol.yaml": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+    "evaluation/run.sh": "fae6ab7158a9de0ed49478c333756bd9ce89483b96c18f92521fa9d9fb2f492f",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/allocator.py": "c8929920a7db9deb5cd34d9410f83c019c830b408662cffcf4957a0b69679127",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/assets/lead-support.json": "c9e6662e18416823bee3de24e4d3d3e1e9049dee203c4d5e5ae990e798fda0f3",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/assets/parent-policy.json": "4f911c806e684132b78dbbbda7ee2102f6889bed3840ff57d34eac0f26f13212",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/assets/selected.pt": "9f44949b14dc22abd96f6c87789a9814a733e8d1340e140b672ec68c6b888490",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/cohort.py": "686e327697201d1004eae2e6e55c18f2cecbb27407a3afd8dd049470bd90c055",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/controller.py": "d7db1a47ddf74062aba6a640805ed65f535ad0c2b96c618346e42e09616360b5",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/information.py": "230d6c5c5db89f0ae18f65e51bf7b9de721c5b61df36d5c0336b955cf95c7b20",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/model.py": "d1dcf1af77f827b494bd0960de9d15a040fc3181f0e3d4a8a7e3a5423ed4df82",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/policy.py": "0c41a708c6ae62fd139db696904ef57e9618c1df48df37e18b5ddcc20c355d96",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/refill.py": "3fad0d743651f556f7ca0dc39bcda56d57994038ef25618002b542c6fc9ed7c8",
+    "runs/ppo-graph-cuopt-refinement/policy-bundle/tuned_ss_policy.py": "96b7244e6292734b02ee7319c00153f03d0b37001166defb3c2620c0abf95900"
+  },
+  "metadata": {
+    "bundle_hash": "5d91d5263babd61959fac1c941fa139567f8d503c872dcbdc744c8db8a97a1f7",
+    "evaluator": "inventory-lab",
+    "settings": {
+      "device": "cuda",
+      "horizon": 545,
+      "num_envs": 32,
+      "policy_seed": 42,
+      "protocol": "evaluation/protocol.yaml",
+      "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+      "scenario": "constrained_economic_sku_classes"
+    }
+  },
+  "metrics": {
+    "cvar_95": 18724251.16,
+    "cvar_95_total_cost": 18724251.16,
+    "fill_rate": 0.9652132773399353,
+    "mean_fill_rate_percentage": 96.52132773399353,
+    "mean_service_level_percentage": 95.03156967759132,
+    "mean_total_cost": 18643982.474,
+    "service_level": 0.9503156967759132,
+    "total_cost": 18643982.474,
+    "total_cost_std": 36613.835343020946
+  },
+  "request_id": "51bc5cc3-6c5d-4f7e-9428-f8527b576e4f",
+  "schema_version": 1,
+  "status": "complete"
+}
