@@ -1,80 +1,146 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for the complete judge system prompt."""
+"""Tests for judge and worker prompts."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from inventory_arena import config
-from inventory_arena.agent.prompts import build_judge_system_prompt
+from inventory_arena.services.experiments.conversation import CONVERSATION_READ_HINT, ConversationMessage
+from inventory_arena.services.subagents.models import SubagentJob
+from inventory_arena.services.subagents.prompts import build_judge_assignment, build_subagent_prompt
+
+_METRICS = {"mean_total_cost": 24621101.086, "mean_fill_rate_percentage": 85.0}
 
 
-def test_judge_prompt_includes_worker_capabilities_and_paths(tmp_path: Path) -> None:
-    """Judge prompt construction owns its static and configured context."""
-    runtime_config = config.get_config()
-    requested_cwd = tmp_path / "requested"
-
-    prompt = build_judge_system_prompt(
-        tmp_path,
-        runtime_config.subagents,
-        requested_cwd,
+def _assignment(tmp_path: Path, *, remaining_send_backs: int = 3, result_path: Path | None = None) -> str:
+    """Build a judge assignment for a project rooted in a temporary directory."""
+    return build_judge_assignment(
+        workspace_root=tmp_path,
+        experiment_id="experiment-1",
+        plan_path=Path("plans/policy.md"),
+        report_path=Path("src/policy/README.md"),
+        src_dir=Path("src/policy"),
+        run_dir=Path("runs/policy"),
+        evaluation_run_id="subagent-run-evaluation",
+        evaluation_request_id="request-1",
+        evaluation_result_path=result_path,
+        evaluation_log_path=Path("runs/policy/evaluation-request-1.log"),
+        provisional_metrics=_METRICS,
+        remaining_send_backs=remaining_send_backs,
     )
 
-    assert prompt.startswith("# Inventory Agent Experiment Judge")
-    assert "## Configured Subagents" in prompt
-    assert "developer (development assistant" in prompt
-    assert str(tmp_path) in prompt
-    assert str(requested_cwd) in prompt
-    normalized_prompt = " ".join(prompt.split())
-    assert "use `read_file` to read the experiment plan" in normalized_prompt
-    assert "call `list_experiment_metrics`" in normalized_prompt
-    assert "resulting experiment report" in normalized_prompt
-    assert "Do not assess the quality of the code" in normalized_prompt
-    assert "Do not reject completed work because you would have done it differently" in normalized_prompt
-    assert "persisted evaluation receipt" in normalized_prompt
-    assert "JSON final response" in normalized_prompt
-    assert "full numeric values" in normalized_prompt
-    assert "do not edit project files" in normalized_prompt
-    assert "Cancel after repeated redispatches fail to make meaningful progress" in normalized_prompt
-    assert "During every review, call exactly one lifecycle tool:" in normalized_prompt
-    assert "Make no further tool calls." in normalized_prompt
-    assert "finish_experiment" in prompt
-    assert "`dispatch_experiment`" in prompt
-    assert 'subagent="developer"' in prompt
-    assert 'subagent="evaluator"' in prompt
-    assert "Every dispatched agent receives the saved conversation" in normalized_prompt
-    assert "Use the optional `message` on `dispatch_experiment`" in normalized_prompt
-    assert "developer must run and document its own native development evaluation" in normalized_prompt
-    assert "Development seeds must be separate from the reserved official protocol" in normalized_prompt
-    assert "executes outside the developer job after it finishes" in normalized_prompt
-    assert "Only its official receipt may supply final Arena metrics" in normalized_prompt
-    assert "without training, tuning, or modifying it" in normalized_prompt
-    assert "Evaluation uses explicit code execution without an agent or model" in normalized_prompt
-    assert "configured project runner" in normalized_prompt
-    assert '`experiment_id` and `subagent="evaluator"`' in normalized_prompt
-    assert "`<experiment.run_dir_path>/policy-bundle`" in normalized_prompt
-    assert "`policy.py` defining `load_policy(bundle_dir)`" in normalized_prompt
-    assert "For the installed Inventory Lab adapter" in normalized_prompt
-    assert "Other tools define their own folder contents and artifact shapes" in normalized_prompt
-    assert "two absolute arguments: the experiment run and source directories" in normalized_prompt
-    assert "`metadata.settings`" in normalized_prompt
-    assert "`inputs`" not in prompt
-    assert "project's root `evaluation/` directory" in normalized_prompt
-    assert "`evaluation/run.sh`" in normalized_prompt
-    assert "supply scenario, horizon, runtime, or protocol settings per experiment" in normalized_prompt
-    assert "No separate evaluator configuration file is required" in normalized_prompt
-    assert "Do not select an input path" in normalized_prompt
-    assert "independently hashes the evaluation directory and candidate files" in normalized_prompt
-    assert "the backend does not interpret candidate files" in normalized_prompt
-    assert "inventory_lab.evaluation" not in prompt
-    assert "policy_bundle" not in prompt
-    assert "config_path" not in prompt
-    assert "dispatch_experiment_development" not in prompt
-    assert "dispatch_experiment_evaluation" not in prompt
-    assert "does not need to copy the receipt's final numbers" in normalized_prompt
-    assert "cancel_experiment" in prompt
-    assert "block_experiment" in prompt
-    assert '"report_markdown"' not in prompt
-    assert "## Experiment Management" not in prompt
+
+def test_judge_assignment_uses_absolute_evidence_paths(tmp_path: Path) -> None:
+    """The judge runs outside the project, so every evidence path is absolute."""
+    root = tmp_path.resolve()
+    result = Path("runs/policy/policy-bundle/eval/request-1/evaluation.json")
+
+    assignment = _assignment(tmp_path, result_path=result)
+
+    assert assignment.startswith("# Integrity review for experiment experiment-1")
+    for label, path in (
+        ("Plan", "plans/policy.md"),
+        ("Report", "src/policy/README.md"),
+        ("Source directory", "src/policy"),
+        ("Run directory", "runs/policy"),
+        ("Policy bundle (evaluated candidate)", "runs/policy/policy-bundle"),
+        ("Evaluation result", result.as_posix()),
+        ("Evaluation log", "runs/policy/evaluation-request-1.log"),
+        ("Project evaluation sources and protocol", "evaluation"),
+    ):
+        assert f"- {label}: {root / path}\n" in assignment
+    assert "- Evaluation job: subagent-run-evaluation (request ID request-1)" in assignment
+    assert "- mean_total_cost: 24621101.086" in assignment
+    assert "experiment ID `experiment-1`" in assignment
+    assert assignment.endswith(CONVERSATION_READ_HINT)
+
+
+def test_judge_assignment_defines_integrity_review_and_one_lifecycle_call(tmp_path: Path) -> None:
+    """The judge checks integrity and evidence, not quality, and calls exactly one tool."""
+    assignment = " ".join(_assignment(tmp_path).split())
+
+    for phrase in (
+        "hidden evaluation seeds, test scenario identities, or simulator state",
+        "must not use the reserved official protocol's seeds",
+        "must not alter the evaluation, scenario, cost, or termination logic",
+        "must not exploit simulator or evaluator bugs or take invalid actions",
+        "request ID, input hashes, and settings must match the evaluated files",
+        "must not fabricate or alter results",
+        "the evaluated policy must be the one the report describes",
+        "the evidence the plan requests",
+        "Do not assess the quality of the code",
+        "Do not reject completed work because you would have done it differently",
+        "Call exactly one of these tools, once",
+        "`finish_experiment`",
+        "Arena promotes the provisional metrics; do not supply metrics",
+        '`dispatch_experiment` with `subagent="developer"` and a `message`',
+        "`cancel_experiment` with a `reason`",
+        "developer's report is kept",
+        "`block_experiment` with a `message`",
+        "You cannot dispatch the evaluator",
+        "make no further tool calls",
+        "Arena reruns the review once and then blocks",
+        "Do not edit, create, move, or delete files",
+        "3 send-backs to development remain",
+    ):
+        assert phrase in assignment, phrase
+    assert 'subagent="evaluator"' not in assignment
+    assert "Supply exactly the configured metrics" not in assignment
+    assert "- Evaluation result: the evaluation job's JSON final response" in assignment
+
+
+def test_judge_assignment_states_remaining_send_backs(tmp_path: Path) -> None:
+    """The assignment tells the judge when a send-back will fail the experiment."""
+    assert "1 send-back to development remains" in " ".join(_assignment(tmp_path, remaining_send_backs=1).split())
+    exhausted = " ".join(_assignment(tmp_path, remaining_send_backs=0).split())
+    assert "No send-backs remain: dispatching the developer now finishes the experiment as failed" in exhausted
+
+
+def test_judge_prompt_uses_saved_assignment_without_relative_paths(tmp_path: Path) -> None:
+    """A judge job receives history and its saved assignment, not developer handoff instructions."""
+    assignment = _assignment(tmp_path)
+    job = SubagentJob(
+        subagent="judge",
+        prompt=assignment,
+        messages=[ConversationMessage(author="user", content="Find a cheaper policy.")],
+        launch_metadata={
+            "experiment_id": "experiment-1",
+            "experiment_job_role": "judge",
+            "run_dir": "runs/policy",
+            "report_path": "src/policy/README.md",
+        },
+    )
+
+    prompt = build_subagent_prompt(job)
+
+    assert prompt.startswith(
+        f"You are a judge agent working for Inventory Agent.\nYour persisted Arena job ID is {job.run_id}."
+    )
+    assert "Experiment conversation, oldest first:\n\nuser:\nFind a cheaper policy." in prompt
+    assert prompt.endswith(assignment)
+    assert "Run directory: runs/policy" not in prompt
+    assert "Publish the final model" not in prompt
+    assert prompt.count(CONVERSATION_READ_HINT) == 1
+
+
+def test_developer_prompt_keeps_relative_context_and_handoff(tmp_path: Path) -> None:
+    """Developer prompts are unchanged by the judge role."""
+    job = SubagentJob(
+        subagent="developer",
+        messages=[ConversationMessage(author="user", content="Train it.")],
+        launch_metadata={
+            "experiment_id": "experiment-1",
+            "experiment_job_role": "developer",
+            "run_dir": "runs/policy",
+            "report_path": "src/policy/README.md",
+        },
+    )
+
+    prompt = build_subagent_prompt(job)
+
+    assert "Run directory: runs/policy" in prompt
+    assert CONVERSATION_READ_HINT in prompt
+    assert "Write the full experiment report to src/policy/README.md." in prompt
+    assert "runs/policy/policy-bundle" in prompt

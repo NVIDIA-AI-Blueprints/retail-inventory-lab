@@ -20,7 +20,12 @@ CONVERSATION_READ_HINT = (
 
 
 class ConversationMessage(BaseModel):
-    """One attributed message, optionally linked to its worker run details."""
+    """One attributed message, optionally linked to its worker run details.
+
+    ``recipient`` names the role that a message was sent to directly, such as
+    a live message to the running judge; other roles see it labelled. Messages
+    for whoever runs next have no recipient.
+    """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
@@ -29,6 +34,7 @@ class ConversationMessage(BaseModel):
     content: str = Field(min_length=1)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     run_id: str | None = Field(default=None, min_length=1)
+    recipient: str | None = Field(default=None, min_length=1)
 
 
 def format_conversation(
@@ -41,7 +47,7 @@ def format_conversation(
     explicit truncation marker. Stored messages are never modified. Passing
     ``max_chars=None`` renders the full transcript for paginated reads.
     """
-    entries = [f"{message.author}:\n{message.content}" for message in messages]
+    entries = [f"{_heading(message)}:\n{message.content}" for message in messages]
     transcript = "\n\n".join(entries)
     if max_chars is None or len(transcript) <= max_chars:
         return transcript
@@ -69,3 +75,10 @@ def format_conversation(
         selected[index] = entries[index]
         remaining -= len(entries[index]) + 2
     return notice + "\n\n".join(selected[index] for index in sorted(selected))
+
+
+def _heading(message: ConversationMessage) -> str:
+    """Label a message with its author and, when it was sent to one role, that recipient."""
+    if message.recipient is None:
+        return message.author
+    return f"{message.author} (to {message.recipient})"

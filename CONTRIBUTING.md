@@ -27,7 +27,7 @@ uv run --no-project python .github/scripts/check_source_headers.py
 The Inventory Simulation and Optimization Blueprint contains two components,
 Arena and Inventory Lab. Its `uv` workspace and examples are organized as follows:
 
-- `inventory-arena/` contains Arena services, the judge, Dashboard, and bundled skills.
+- `inventory-arena/` contains Arena services, including the managed judge, the Dashboard, and bundled skills.
 - `inventory-lab/` contains the simulator, Gymnasium and TorchRL adapters,
   evaluation utilities, training support, and configuration.
 - `examples/` is a separate Python 3.13 project with runnable policy workflows,

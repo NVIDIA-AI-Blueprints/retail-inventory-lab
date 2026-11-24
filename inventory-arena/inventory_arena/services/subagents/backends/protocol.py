@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -16,6 +17,63 @@ from ..models import SubagentActivityKind, SubagentJob, SubagentJobStatus, Subag
 SubagentBackendType: TypeAlias = Literal["acp", "process"]
 SubagentRunState: TypeAlias = Literal["idle", "running", "closed", "unavailable"]
 SubagentTurnState: TypeAlias = Literal["completed", "cancelled", "failed"]
+SubagentSteeringOutcome: TypeAlias = Literal["injected", "promptRequired", "startedNewTurn", "failed", "unconfirmed"]
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentMcpServer:
+    """An HTTP MCP server that a backend adds to one new session.
+
+    Header values can carry credentials, so they never appear in the repr.
+    """
+
+    name: str
+    url: str
+    headers: tuple[tuple[str, str], ...] = field(default=(), repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentSessionContext:
+    """Options for one new backend session.
+
+    ``cwd`` replaces the workspace root as the session's working directory,
+    ``mcp_servers`` are added to that session only, and ``title`` names the
+    session up front where the agent supports it. ``on_created`` receives the
+    session ID as soon as the session exists, before the backend configures
+    it, so activity reported during configuration can reach its run.
+    """
+
+    cwd: Path | None = None
+    mcp_servers: tuple[SubagentMcpServer, ...] = ()
+    title: str | None = None
+    on_created: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentSteeringCapability:
+    """Whether a thread can receive live steering on its current backend connection.
+
+    The connection generation changes whenever the backend starts a new agent
+    connection; a capability never carries over from an earlier connection.
+    """
+
+    supported: bool
+    connection_generation: int | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SubagentSteeringResult:
+    """The outcome of one live steering request.
+
+    An ``unconfirmed`` result may carry the still-pending request's eventual
+    outcome; awaiting it never resends the message.
+    """
+
+    outcome: SubagentSteeringOutcome
+    reason: str | None = None
+    connection_generation: int | None = None
+    late_result: asyncio.Future[SubagentSteeringResult] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,12 +162,24 @@ class SubagentBackend(Protocol):
         """Return the configured response cache directory."""
         ...
 
-    async def new(self) -> str:
-        """Start a new thread and return its thread ID."""
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
+        """Start a new thread, optionally with its own session context, and return its thread ID."""
         ...
 
     async def resume(self, thread_id: str) -> str:
         """Resume a thread and return the active thread ID."""
+        ...
+
+    async def release(self, thread_id: str) -> None:
+        """Drop an isolated thread's session after its run ended, without starting a process."""
+        ...
+
+    def steering_capability(self, thread_id: str) -> SubagentSteeringCapability:
+        """Return whether a thread's current connection accepts live steering."""
+        ...
+
+    async def steer(self, thread_id: str, text: str) -> SubagentSteeringResult:
+        """Send text to a thread's running turn and report the delivery outcome."""
         ...
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:

@@ -12,26 +12,41 @@ inventory-arena logs --tail 100
 inventory-arena logs -f
 ```
 
-`start` and `restart` wait up to 45 seconds for API health and judge readiness.
+`start` and `restart` wait up to 45 seconds for API health and readiness.
+Arena is ready once the API serves the manager and judge MCP endpoints and
+automatic progression is enabled; readiness does not wait for agent processes.
 An initialization exit returns an error with the log path. On readiness timeout,
 the process remains recorded: use `status` and `logs` to inspect it or `stop`
 to stop it. `status --json` emits structured health and readiness information.
 
+Startup reconciles saved jobs before the API serves. Experiment runs that were
+pending or in progress when Arena stopped are interrupted, except an evaluation
+whose recorded successful exit lets Arena recover its response. Leftover judge
+working directories under `<AGENT_ROOT>/judge-sessions` are deleted, and steering deliveries still pending become
+unconfirmed. Arena then enables progression and continues each experiment whose
+current run has ended, so an interrupted run blocks its stage for a retry. On
+shutdown, Arena disables progression before stopping services, so completions
+during shutdown start no new work.
+
 Use `inventory-arena run` to stream application and API logs to stdout while
 also writing them to log files. `start` keeps the daemon's stdout detached and
-reports readiness on stderr. A successful startup verifies service readiness;
-a completed job reaching the judge provides the end-to-end model check. For
-model errors, check the endpoint, model ID, credential-variable name, and
-streaming/tool-calling support in the
-[model reference](reference.md#custom-model-endpoints).
+reports readiness on stderr. A successful startup does not start or check agent
+processes. A valid evaluation that reaches the judge provides the end-to-end
+check of the judge's adapter, credentials, and model; see the
+[judge reference](reference.md#judge-subagent).
 
 ```bash
 inventory-arena restart
 inventory-arena stop
 ```
 
-Restart after changing secrets or developer configuration. If the executable
-is missing, restart your shell and inspect `uv tool dir --bin`.
+Restart after changing secrets or developer or judge configuration. If the
+executable is missing, restart your shell and inspect `uv tool dir --bin`.
+
+New secrets files start with a commented `# OPENAI_API_KEY=` example for the
+default Codex developer and judge; earlier releases created an
+`OPENROUTER_API_KEY=` placeholder for the removed embedded judge. Existing files
+are not changed, and an `OPENROUTER_API_KEY` entry is no longer used.
 
 ## Dashboard Access
 
@@ -76,20 +91,22 @@ example, to move from port `57341` to `57342`:
 
 ## Permissions and Recovery
 
-An interrupted evaluation requires a fresh dispatch with a new request ID and
-output directory under `policy-bundle/eval/<request-id>/`, preserving earlier
-attempts. Dispatch uses only the experiment ID and `subagent="evaluator"`;
-The default runner selects `<experiment.run_dir_path>/policy-bundle`. Evaluation processes
-cannot be continued. Arena only retries pending work automatically when it
-has not begun launching the runner. Active experiment work must finish or
+An interrupted evaluation blocks Evaluate. **Retry evaluation** dispatches a
+fresh attempt with a new request ID and output directory under
+`policy-bundle/eval/<request-id>/`, preserving earlier attempts. Dispatch uses
+only the experiment ID and `subagent="evaluator"`; the default runner selects
+`<experiment.run_dir_path>/policy-bundle`. Evaluation processes
+cannot be continued, and Arena never replays an attempt automatically after a
+restart. Active experiment work must finish or
 stop before another job can continue. Evaluation executes the configured runner
 as code and has no agent permission prompts. The runner must handle any remote
 authentication noninteractively.
 
 Each attempt writes stderr to `runs/<slug>/evaluation-<request-id>.log` and
 stdout to `runs/<slug>/evaluation-<request-id>.response.txt`. Stdout becomes the
-job's final message. A zero exit completes the process; finalizing the experiment
-also requires the matching result JSON and metrics in that final message. Cancellation and shutdown
+job's final message. A zero exit completes the process; Arena accepts the
+evaluation only when that final message holds the matching result JSON and
+metrics, and otherwise returns the experiment to development. Cancellation and shutdown
 stop the owned local process group. A custom SSH or Slurm runner must handle
 `SIGTERM` and cancel or clean up its remote work within the two-second grace
 period before Arena forcibly kills the local group. Arena does not
@@ -103,40 +120,38 @@ the job to **RUNNING**. Choices appear only while the job is pending, running, o
 waiting; a request still unanswered when the job ended shows **Not resolved**.
 See [configuration fields](reference.md#configuration-fields) for permission policies.
 
-If judging blocks, open the experiment drawer, inspect the reason, and resolve
-the underlying cause. Then choose **Rerun judge** to clear the durable block and
-requeue judging. Your manager can also coordinate explicit recovery through MCP.
-An interrupted developer job can be continued through the manager's recovery
-workflow; pending or running jobs should be left to Arena.
+The default judge never waits for a choice. Its `deny` policy approves calls to
+Arena's own `arena_judge` tools and declines every other request, preferring
+the option that lets the turn continue without the action. If a decline still
+ends the turn, Arena asks the judge, at most twice, to continue with read-only
+access; a turn that still ends that way fails the review and blocks Judge. The
+judge runs in a private directory under `<AGENT_ROOT>/judge-sessions`, outside
+the project, so project MCP configuration does not load, but user-level Codex configuration in `~/.codex` does, including MCP
+servers such as `codex_apps`. Arena declines approval requests for those
+servers' tools; tools that need no approval remain available to the judge.
+
+When a stage blocks, open the experiment, read the reason, and resolve the
+underlying cause. Then choose **Retry development**, **Retry evaluation**, or
+**Retry review** to clear the block and dispatch that stage again; your manager
+can call `retry_experiment` instead. A developer retry continues an interrupted
+session or resumes the developer with the conversation, and a review retry
+starts a new judge with a fresh action allowance. If the new run cannot
+start, the block's reason changes to that failure. Arena never retries a
+blocked stage automatically. Pending or running jobs should be left to Arena.
+A job dialog's **Stop and send** replaces a running developer or judge with a
+new run that receives your message; see
+[following activity](experiments.md#follow-activity-in-the-dashboard).
 
 To end active work, move the card to **Fail**. Arena cancels linked active jobs
 and marks the experiment failed.
 Move it to **Draft** to restart from any state: Arena stops active jobs and
-clears the current evaluation request and metrics while preserving code,
-reports, run artifacts, and job history. To move a card with the keyboard,
+starts a new generation, clearing the current evaluation request, metrics,
+block, and send-back counters while preserving code, reports, run artifacts,
+and job history. Runs from earlier generations never advance the experiment. To move a card with the keyboard,
 focus it and press **Space**, choose a destination with **Left/Right**, then
 press **Enter** or **Space**; **Escape** cancels. **Delete** remains in the
 experiment drawer for idle experiments; it removes the record and preserves
 project artifacts and job history.
-
-## LangSmith Tracing
-
-To trace Arena's embedded judge, open `inventory-arena edit secrets` and add the
-following values to the active secrets file (`~/.inventory-agent/.env` by
-default, or the path selected by `AGENT_ENV_FILE`). Enter your LangSmith API key
-in the editor, then run `inventory-arena restart` from the project. Arena loads
-these variables at startup. When a completed job reaches the judge, inspect
-its model and tool calls in the `inventory-arena` LangSmith project. External
-managers and developer clients use their own tracing integrations. Set
-`LANGSMITH_ENDPOINT` to your account's regional or self-hosted API URL if needed;
-set `LANGSMITH_WORKSPACE_ID` when your key requires an explicit workspace.
-See [LangSmith tracing setup](https://docs.langchain.com/langsmith/trace-with-langchain).
-
-```dotenv
-LANGSMITH_TRACING=true
-LANGSMITH_API_KEY=<your-langsmith-api-key>
-LANGSMITH_PROJECT=inventory-arena
-```
 
 ## Logs and State
 
@@ -158,8 +173,13 @@ external state maintenance and restart it to load external changes. See
 `.arena/` is Git-trackable and contains prompts, responses, and pending workflow
 state. Run activity logs in `.arena/subagents/activity/` are the exception: that
 folder's own `.gitignore` keeps them out of Git. Each worktree has its own copy. Stop Arena before switching tracked state;
-starting a copied checkout can resume pending judge work, while external worker
-sessions remain backend-specific. The Slurm sync script excludes `.arena/`.
+starting a copied checkout continues experiments whose current run has ended,
+which can dispatch their next stage, while external worker sessions remain
+backend-specific. The Slurm sync script excludes `.arena/`.
+Arena no longer reads `.arena/judge_inbox/` from earlier releases, and its
+queued judge work is not migrated. Experiments saved by those releases record no
+current run, so Arena does not advance them on its own: dispatch the stage each
+one needs, for example a new evaluation, and progression continues from there.
 Earlier prerelease registries outside the project are not imported automatically;
 Arena leaves them untouched. Legacy DiskCache databases are not read or migrated.
 

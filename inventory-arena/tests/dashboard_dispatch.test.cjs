@@ -143,6 +143,9 @@ test("evaluation accepts a conversation message and reuses its id after scheduli
     payloads.push({ ...payload });
     if (payloads.length === 1) throw new Error("The policy is not ready.");
   });
+  // The dialog says that a valid evaluation leads to a judge review.
+  assert.equal(view.policySection.textContent,
+    "Evaluate this experiment’s final policy bundle. A valid evaluation is followed by a judge review.");
   view.message.value = "Evaluate the latest policy.";
 
   view.submit();
@@ -167,7 +170,8 @@ test("evaluation uses the experiment policy folder and retains scheduling errors
     if (payloads.length === 1) throw new Error("Active development must finish first.");
   });
   assert.equal(view.policySection.hidden, false);
-  assert.equal(view.policySection.textContent, "Evaluate runs/candidate/policy-bundle");
+  assert.equal(view.policySection.textContent,
+    "Evaluate runs/candidate/policy-bundle. A valid evaluation is followed by a judge review.");
   view.submit();
   await nextTask();
 

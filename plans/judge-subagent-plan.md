@@ -1,427 +1,183 @@
-# Plan: Judge subagent and automatic experiment progression
+# Plan: Managed ACP judge and automatic experiment progression
 
-Status: remaining work only. The judge is still inbox-driven; its managed
-subagent migration and automatic stage progression are not implemented.
+Status: implemented on `feat/managed-judge-and-steering`, together with live
+steering from [experiment-chat-plan.md](experiment-chat-plan.md). This document
+is the design record; it replaced the earlier intent-plus-final-JSON design,
+and the decisions below are the user's and take precedence over older drafts.
+User-facing behavior is documented in `docs/arena/` and
+`docs/development/architecture.md`.
 
-## Intended behavior
+## Behavior
 
-Make the judge a normal Arena-managed subagent. Show its work in a Judge column
-after Evaluation. It reviews the evaluated candidate and official evidence for
-reward hacking before Arena can mark the experiment successful. Arena advances
-experiments automatically as each stage produces a validated result.
+The judge is a normal Arena-managed ACP subagent that runs only after a
+successful evaluation. Arena advances experiments automatically between
+stages, and evaluation metrics are recorded without anyone copying them.
 
 ```mermaid
 flowchart LR
-    Draft -->|Initial developer dispatch| Develop
-    Develop -->|Valid candidate handoff| Evaluation
-    Evaluation -->|Validated result and evidence| Judge
-    Judge -->|Approved successful evaluation| Success
-    Judge -->|Changes requested| Develop
-    Judge -->|Rejected or evaluated outcome failed| Fail
+    Draft -->|Developer dispatch| Develop
+    Develop -->|Developer DONE| Evaluate
+    Evaluate -->|Failed or invalid result, up to 3 times| Develop
+    Evaluate -->|Valid result: provisional metrics| Judge
+    Judge -->|finish_experiment| Success
+    Judge -->|dispatch developer with feedback, up to 3 times| Develop
+    Judge -->|cancel_experiment| Fail
+    Judge -->|block_experiment| Judge
 ```
 
-`SubagentService` runs developer and judge jobs through ACP and evaluation jobs
-through the existing code execution backend. `ExperimentService` owns movement
-between stages. Remove `JudgeInboxService`, its queue, and the embedded judge
-graph. Do not replace them with another judge coordinator or workflow framework.
+## Removed
 
-Build on the existing process evaluator and shared experiment conversation.
-Project scripts already own candidate validation, hashes, effective settings,
-and result files; keep those responsibilities there during this migration.
+- The embedded DeepAgents judge (`inventory_arena/agent/`), its prompts,
+  middleware, and the root `judge:` model configuration. Old configuration
+  files fail validation; there is no compatibility path.
+- `JudgeInboxService` (`services/inbox/`), its registry and `.arena/judge_inbox`
+  store, the `/api/judge-inbox` routes, the inbox MCP recovery tools, and the
+  Dashboard "Rerun judge" banner. Old inbox files are simply no longer read.
+- The DeepAgents, LangGraph, and LangChain dependencies, which nothing else used.
 
-## Decisions and proposed defaults
+## Experiment state
 
-The requested decisions are a Judge column after Evaluation, a reward-hacking
-review, automatic stage progression, removal of the inbox service, and MCP
-configuration delivered through ACP. Use the existing evaluation response
-with `status`, `request_id`, and `metrics`; no second KPI schema is needed.
+Add a `JUDGE` status between `EVALUATE` and `SUCCESS`. New experiment fields
+default so existing records load unchanged:
 
-The following defaults complete the proposal:
+- `generation`: incremented by restart; completions from older generations are
+  ignored.
+- `current_run_id`: the job the experiment waits on. Progression acts only on
+  completions of this run.
+- `block`: stage, reason, and the role a retry dispatches. A block suppresses
+  automatic progression until a retry, dispatch, restart, cancel, or finish
+  clears it.
+- `provisional_metrics`: catalog metrics from the latest valid evaluation,
+  pending review. `metrics` remains the official set used by the leaderboard.
+- `evaluation_send_backs`, `review_send_backs`, `judge_reruns`: per-generation
+  counters (limits 3, 3, and 1). Restart resets them.
+- `judge_action`: the run ID, tool, time, and `outcome` (`finished`,
+  `cancelled`, `blocked`, `sent_back`, or `failed`) of the last applied judge
+  action, written in the same registry save as the transition it caused.
+  Experiment listings add `is_review_queued` while the current review is
+  still pending.
 
-- A judge requesting changes automatically returns the experiment to Develop
-  with actionable feedback. Every changed candidate must complete a fresh
-  official evaluation before another judge review.
-- A rejection ends the experiment as Fail while preserving its report and
-  review. Infrastructure problems pause the current stage with a visible block.
-- A successful evaluation result means the evaluator completed successfully
-  and its returned KPIs and provenance validated. Any numerical pass/fail
-  criterion must be explicit code in the project evaluator. Success also
-  requires the judge's approval of that exact evaluation's integrity; the
-  judge cannot change its metrics or override an explicit failed outcome.
-- Limit automatic review revisions, initially to three per workflow generation.
-  Exhaustion ends with a clear failure reason and retains all feedback.
+The public `ExperimentSubagent` stays `developer | evaluator`; `judge` is an
+internal job role.
 
-## Stage transitions
+## Progression
+
+`ExperimentService` handles `JobEnd` and `JobCancelled` for its current run,
+under the per-experiment dispatch lock, after re-reading the record. Stale
+generations, superseded runs, blocked or terminal experiments are ignored.
 
 | Completion | Arena action |
 | --- | --- |
-| Developer `DONE` with a valid handoff and required report | Persist Evaluation stage and schedule one evaluation job. |
-| Developer `DONE` with a missing or invalid handoff/report | Block Develop with actionable preflight findings; require a corrective developer dispatch. |
-| Evaluation `DONE` with a valid completed JSON result and matching evidence | Persist Judge stage and schedule one judge job with that result, including any explicit failed outcome. |
-| Judge `DONE` with `approve` for a successful evaluation | Publish that evaluation's official KPIs and finish Success. |
-| Judge `DONE` with `approve` for an explicit failed evaluation outcome | Finish Fail and retain the measured result and review. |
-| Judge `DONE` with `needs_changes` | Return to Develop with feedback and resume the developer session when supported. |
-| Judge `DONE` with `reject` | Finish Fail without overwriting the developer report. |
-| Judge or evaluator returns a valid `blocked` result | Remain in the current stage with its actionable reason and an explicit retry. |
-| Any job crashes, is interrupted, or returns an invalid result | Remain in that stage, blocked with a reason and stage-specific retry. |
+| Developer `DONE` | Dispatch the evaluator. A dispatch error blocks Evaluate with a retry. |
+| Developer `FAIL` or user `CANCELLED` | Block Develop with the job's error and a developer retry. |
+| Developer or evaluator `INTERRUPTED` | Block the stage; retry uses the existing continue flow for developers. |
+| Evaluator `DONE` with `status: complete` and every catalog metric present and in bounds | Store the catalog metrics as provisional, move to Judge, dispatch a judge run. |
+| Evaluator `FAIL`, or `DONE` with an invalid result | Send back to the developer with the evaluator's error (resumes its session), up to 3 times per generation; then finish Fail with the reason. |
+| Evaluator user `CANCELLED` | Block Evaluate with an evaluator retry. |
+| Judge `DONE` after an applied action | Nothing further. |
+| Judge `DONE` without an action | Start one new judge run automatically; if that run also takes no action, block Judge. |
+| Judge `FAIL`, `INTERRUPTED`, or user `CANCELLED` | Block Judge with the reason; retry starts a new judge run with a fresh allowance. |
 
-An ACP turn ending is execution completion, not review approval. Permission
-requests remain visible as Waiting within the active stage. Infrastructure
-failure must not be confused with a scientific result or an explicit rejection.
-Applying a judge verdict also requires the matching accepted lifecycle intent
-described below; an intent alone cannot advance the experiment.
+Stops caused by Arena itself (Stop and send, a manual action replacing a
+running judge, a superseded run) are recorded as superseded and never trigger
+these rules. Max-token, refusal, and turn-limit stop reasons keep today's
+mapping.
 
-Add a Judge drop that requests a fresh review of a completed evaluation whose
-evidence still matches the current candidate and evaluator. Return an
-actionable error if a fresh evaluation is required. Extend the existing
-Evaluation drop to trigger judge review automatically after evaluation.
-Preserve the existing restart, developer dispatch, cancel, and Delete actions.
+Manual actions remain available. Dispatching the developer or evaluator,
+deleting, cancelling, pausing, restarting, or finishing an experiment while a
+judge runs first stops that judge. Manual dispatch clears a block.
 
-## Structured job results
+## Metrics
 
-### Judge
+When evaluation produces a valid result, Arena writes its catalog metrics to
+`provisional_metrics`. The Dashboard shows them as pending review and excludes
+them from the leaderboard and metric evolution. `finish_experiment` no longer
+takes metrics: finishing promotes the provisional metrics of the current
+generation to `metrics` and marks the experiment Success. Developer dispatch
+and restart clear both sets, as dispatch clears metrics today. Cancel and Fail
+keep provisional metrics visible but never official.
 
-Give the judge an isolated ACP session with the plan, developer job reference
-and report, evaluated candidate, official evaluation job/result, receipt,
-effective settings, and evaluator/protocol source matching the recorded input
-hashes. Locate the exact source in unchanged project files or an available Git
-revision and verify its hashes before review; per-attempt source archives are
-not required. Missing or mismatched required source blocks Judge. Historical
-source does not bypass the freshness checks below.
-Review the code and recorded evidence for reward hacking, including:
+The manager may call `finish_experiment` after a valid evaluation without a
+judge review; this is the user's override and stops any running judge.
 
-- Access to hidden seeds, test identities, simulator state, or metric outputs
-  that the policy should not observe.
-- Changes to evaluation, scenario, cost/reward, or termination logic that make
-  reported performance differ from the intended task.
-- Exploits of simulator/evaluator bugs, bypassed constraints, or invalid actions
-  that appear valid in the result.
-- Fabricated results, altered artifacts, or a mismatch between the policy
-  evaluated and the policy claimed in the developer's report.
+## Judge runtime
 
-Include a reference to the user-approved task and evaluation baseline, plus any
-authorized changes, so the judge can distinguish intentional settings from
-unauthorized weakening. Hashes establish what ran, not whether it was approved.
+Configuration lives under `subagents.judge` and uses the same ACP
+configuration types as `subagents.developer`. The default is a custom ACP
+configuration that launches `@agentclientprotocol/codex-acp@2.9.0`, pinned to
+the release whose permission options were verified, in its read-only session
+mode with the `deny` permission policy. Judges share `subagents.max_concurrent`.
 
-Distinguish legitimate optimization from exploits. Strong scores alone are not
-evidence of reward hacking. Cite concrete files and evaluation artifacts for
-findings and state the limits of the review. The judge can inspect source and
-evidence but must not edit them, retrain the policy, tune official settings, or
-replace the official evaluation with its own run.
+- The judge backend has its own adapter process. Each judge run gets a fresh
+  ACP session whose working directory is a unique private directory under
+  `<AGENT_ROOT>/judge-sessions` (mode `0700`; Arena warns when that root lies
+  inside the project, `/tmp`, or `$TMPDIR`), created before `session/new` and
+  deleted when the job reaches a terminal state, on shutdown, and during
+  reconciliation. The agent therefore does not load the project's `AGENTS.md`
+  or project MCP configuration, and the assignment treats instruction files
+  found in that directory as untrusted.
+- The judge reads project evidence in place through absolute paths given in its
+  assignment: plan, report, run directory and policy bundle, the evaluation
+  receipt and settings, and the project's `evaluation/` sources.
+- Arena injects the `/mcp-judge` endpoint into `session/new` as an HTTP MCP
+  server named `arena_judge`, with a per-run secret header. Tokens live only in
+  memory and are revoked at the run's terminal state.
+- Permission requests: approve calls to the injected `arena_judge` tools and
+  decline everything else without aborting the turn, as verified against the
+  live adapter. When a decline still ends the turn, Arena asks the judge to
+  continue with read-only access at most twice, then fails the run. The judge job is persisted before its session is created so the
+  token is valid during MCP startup.
+- The assignment asks for an integrity review (leaked seeds or simulator state,
+  altered evaluation or costs, exploited simulator bugs, fabricated or
+  mismatched results) and a check that the plan's requested evidence exists.
+  It does not grade code quality. It states the remaining send-backs and that
+  exactly one lifecycle tool must be called.
+- The judge's final message is recorded in the experiment conversation.
 
-The final judge response is one JSON object, for example:
+## Judge tools and allowance
 
-```json
-{
-  "schema_version": 1,
-  "verdict": "approve",
-  "summary": "No evidence of reward hacking was found in the reviewed candidate and official evaluation.",
-  "evaluation_job_id": "<evaluated-job-id>",
-  "evidence": [
-    "<receipt-reference>",
-    "<policy-source-reference>",
-    "<hash-matching-evaluator-source-reference>"
-  ],
-  "feedback": []
-}
-```
+`/mcp-judge` exposes, scoped to the bound experiment: `get_experiment`,
+`get_experiment_messages`, `get_subagent_job`, `list_experiment_metrics`, and
+the lifecycle tools `finish_experiment`, `cancel_experiment(reason)`,
+`dispatch_experiment(subagent="developer", message)`, and
+`block_experiment(message)`. The judge cannot dispatch the evaluator.
 
-Accepted verdicts are `approve`, `needs_changes`, `reject`, and `blocked`.
-Require evidence references for approval and concrete findings for changes or
-rejection. Fixable integrity issues return to Develop; confirmed exploitation
-or fabricated results can be rejected. Missing evidence or infrastructure
-problems block review rather than becoming an unsupported hacking accusation.
-Persist the raw final response and its validated result with the judge job.
-For adapters without message IDs, require a single final JSON assistant
-response and route progress through non-answer activity. Block ambiguous judge
-output; do not extract JSON by searching arbitrary transcript text for braces.
+FastMCP middleware authenticates the per-run header, binds the run through a
+context variable, and requires that run to be the experiment's current judge
+run. Lifecycle tools apply immediately. One successful action is allowed per
+run: the owning service records `judge_action` in the same write as the
+transition, and the middleware rejects a second call. A judge action never
+stops its own run; the run ends after its turn. A send-back beyond the limit
+finishes the experiment as Fail with the reason. A judge cancel keeps the
+developer report.
 
-The judge selects one lifecycle intent through its MCP tools and returns the
-structured verdict as its final response. Tool success acknowledges acceptance
-of that intent; it does not finish, dispatch, cancel, or block the experiment
-yet. After the job completes, `ExperimentService` validates the final response
-against the accepted intent and applies one transition. Neither tool acceptance
-alone nor a final verdict without a matching intent advances the experiment.
-Bind approval to the source developer run, workflow generation, report/plan
-identity, official evaluation job/attempt, candidate/evaluator input digest,
-and receipt digest, along with the approved baseline reference. Persist these
-bindings outside the judge-authored JSON and validate them again before
-finalization. Changed candidate or evaluator inputs
-invalidate the evaluation and review and require a fresh evaluation followed
-by a fresh judge review. Changed plan/report context requires a new review; it
-also requires a fresh evaluation if the evaluated task or inputs changed.
-A missing, malformed, stale, or unfulfillable approval blocks Judge; it never
-permits Success. Preserve rejected and superseded evidence for inspection.
+After each judge run ends, `ExperimentService` checks `judge_action` against
+that run and applies the rerun or block rule above.
 
-### Evaluation review and metric promotion
+## Startup and shutdown
 
-The existing process backend already returns stdout unchanged on a zero exit
-and reports the exit code and stderr on failure. Experiment finalization checks
-completed-job identity, `status`, `request_id`, finite numeric `metrics`, and
-catalog bounds. The chat already presents formatted JSON or failure details.
-
-The remaining work is to gate official metric publication on the managed
-judge's review. Retain a completed result as provisional and send its raw JSON
-and evidence references to Judge. Keep valid measured metrics visible with
-their review status, but exclude unapproved results from the official
-leaderboard. On approval, promote the exact evaluated `metrics`; the judge
-must not copy or edit them.
-
-Define how project-owned fields report an explicit failed scientific outcome
-or a blocked evaluation, distinct from a process failure. Preserve the existing
-runner contract and keep interpretation out of the process backend. An explicit
-failed outcome remains Fail even if the judge approves its integrity; process
-or provenance failures block Evaluation before review.
-
-## Service ownership and recovery
-
-Extend existing experiment and job models instead of creating another registry.
-Persist workflow generation, current stage job, predecessor/transition identity,
-pending next-stage intent, approval reference, revision count, and blocking
-reason through the owning services. `SubagentService` owns jobs and their
-results; `ExperimentService` owns experiment state and progression.
-
-Extend the experiment service's existing completion handler to advance stages
-and reconcile pending transitions from persisted jobs on startup. The event bus
-is an in-memory notification mechanism, so delivery alone cannot guarantee
-progression.
-
-Under the existing per-experiment dispatch lock:
-
-1. Check that the completed job belongs to the current stage and generation.
-2. Validate its result and any required artifact/provenance bindings.
-3. Persist the next-stage intent with a stable transition identity derived from
-   the predecessor job and destination stage.
-4. Create or find the one successor job for that identity and persist its link.
-5. Publish status/activity updates after their corresponding state is saved.
-
-Job creation must support finding an already-created successor after a crash.
-Do not claim an atomic transaction across the existing file-backed registries.
-Duplicate notifications and startup reconciliation must converge on the same
-successor. Restarting or cancelling an experiment advances its generation and
-prevents old completions from launching work or restoring obsolete KPIs.
-
-Add managed judge recovery through a new linked job. Preserve the existing
-explicit retry behavior for submitted developer/evaluation work; do not rerun
-historical jobs by scanning all old completions.
-
-Startup must finish job reconciliation and make the worker tool endpoint
-available before enabling automatic progression or accepting dispatches.
-Extend the existing readiness and completion-buffering checks to cover
-managed judge setup and pending automatic transitions.
-
-### Judge activity and the lifecycle-action allowance
-
-Extend the existing `JobStart`, `JobEnd`, and `JobCancelled` events with the
-managed judge's role and workflow generation. Emit `JobStart` after saving the
-first `RUNNING` state and before starting the agent prompt or permitting its
-tool calls; the current runner's polling after prompt launch is too late for
-this boundary.
-Permission waits and a return to `RUNNING` do not start a new run or allowance.
-
-`APIService` consumes these events to project the current judge run for each
-experiment and populate `is_judging`. Subscribe before dispatch is enabled,
-reconcile from persisted jobs, and refresh this projection before declaring
-readiness. The event bus schedules callbacks without awaiting them: middleware
-must check current persisted job and workflow state on every call, even when
-the start event has not been handled. Reject calls while reconciliation is
-incomplete. Events notify; they do not grant authority or reset an allowance.
-
-Terminal status, cancellation, or a superseded workflow clears only the matching
-run/generation from the active projection. Ignore duplicate or out-of-order
-events after checking current state; an old end event cannot clear a newer
-judge run, and a delayed start cannot reactivate a terminal run. A queued job
-does not count as judging; permission waits remain associated with the same
-active run. Use owning-service getters rather than inspecting another service's
-registry.
-
-Replace the inbox-owned `_JudgeActions` state with an allowance keyed by judge
-run ID, not experiment ID or inbox item. Bind the MCP connection through the
-runtime ACP session context to its authenticated role, run, experiment, and
-generation; tool arguments cannot select another judge's authority. Require
-that binding to match the current active Judge stage. The manager keeps its
-separate permissions and is not subject to the judge's allowance.
-
-Retain the existing lifecycle tool names in the judge's role-specific catalog,
-but have their judge handlers validate and record the proposed action instead
-of immediately calling the manager's mutating handler:
-
-| Judge verdict and evaluated outcome | Allowed lifecycle intent |
-| --- | --- |
-| `approve`, successful evaluation | `finish_experiment`; metrics come from the validated receipt, not judge-supplied numbers. |
-| `approve`, explicit failed evaluation outcome | `cancel_experiment`; retain the failed scientific outcome and approved integrity review. |
-| `needs_changes` | `dispatch_experiment` targeting Developer with the review feedback. |
-| `reject` | `cancel_experiment` with the rejection reason. |
-| `blocked` | `block_experiment` with the actionable reason. |
-
-No judge intent can dispatch directly to Evaluation or bypass fresh evaluation
-after development. Require the final verdict, evidence bindings, and relevant
-feedback to agree with the accepted intent. Missing or conflicting output blocks
-Judge without applying it. Use that intent's identity for the pending transition
-and successor job; completion handling must not create a second action. Replies
-explicitly say Accepted, pending judge completion rather than claiming that an
-experiment has already finished or a successor has started.
-
-Persist action reservation, identity, and outcome with the run through
-`SubagentService`; the API's active-run map is a rebuildable projection. Serialize
-competing lifecycle calls for one run while allowing independent experiments
-to act concurrently. Validation/domain failures before intent acceptance do
-not consume the allowance. Retry the same action identity by returning its
-stored result; reject a different action after one succeeds. If a timeout or
-crash leaves the outcome uncertain, reconcile the persisted action and owning
-service's transition before allowing another attempt. Restarting Arena cannot
-reset a spent allowance. An explicit judge retry uses a new linked run and a
-fresh allowance; the old run remains unauthorized.
-
-## ACP and MCP configuration
-
-Add `subagents.judge` using the same ACP backend configuration types as
-`subagents.developer`. Use their shared concurrency limit. Keep judge sessions
-separate from developer sessions and unrelated external manager conversations.
-Pass the existing conversation snapshot to managed judge jobs, preserving
-the current separation from private run activity.
-
-Allocate and persist the job identity before creating its ACP session. Pass an
-Arena-built session context to backend creation and loading so tool access can
-be associated with the role, experiment, and job. Both `session/new` and
-`session/load` receive runtime `mcpServers`; resuming must not restore obsolete
-connection settings.
-
-ACP v1 supports this on both session operations. Check the initialization
-response for HTTP MCP support and session loading support before using those
-features. Derive the endpoint from the actual runtime configuration and use
-ordinary HTTP MCP server descriptors delivered by ACP. This plan does not
-require experimental MCP tunneling or the currently unsupported proxy callbacks.
-See the official [session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
-and [initialization](https://agentclientprotocol.com/protocol/v1/initialization)
-contracts.
-
-Inject only each role's allowed tool catalog. The judge receives review queries
-and the lifecycle-intent tools above, without the manager's immediate mutations.
-Configure and verify an adapter's read-only native filesystem/terminal mode and
-permission behavior; a prompt or a restricted MCP catalog alone does not make
-those native tools read-only. Explicitly allow the scoped MCP intent calls in
-that mode. Fail clearly for unsupported capabilities or unsafe inherited manager
-access. Evaluation remains a process and receives no ACP session or MCP
-configuration.
-
-Stop creating project-local Arena MCP and generated approval settings during
-project init/update. Preserve guidance, skills discovery, evaluation scripts,
-and unrelated client preferences. Store runtime worker connection settings
-outside the project repository and inject them through ACP. Verify managed
-adapters do not also inherit a broader Arena connection from project or user
-configuration.
-
-An already-running external manager app is not Arena's ACP child and cannot
-receive session configuration this way. Keep its Arena connection in the
-client's user-level settings, or supply it through an explicit external launch
-configuration outside the repository. Document this boundary; do not silently
-remove its only working connection or expand this change into an embedded
-manager implementation.
-
-## Removal and migration
-
-- Remove `services/inbox/`, inbox registry configuration, inbox startup/shutdown
-  wiring, inbox recovery API/MCP tools, and the old `/mcp-judge/` lifecycle
-  endpoint. Use the normal role-scoped worker tool path where needed.
-- Retire the embedded judge graph and its prompt wiring. Replace the MCP
-  middleware's inbox-owned allowance with the run-scoped guard above; retain
-  the one-successful-action rule. Move useful review instructions into the
-  managed judge assignment and project guidance.
-  Remove graph/model dependencies only after checking their remaining users.
-- Replace the old root `judge` model configuration with `subagents.judge`.
-  Existing HTTP model/provider settings cannot in general be converted into an
-  ACP executable. Provide actionable migration guidance and require an explicit
-  backend choice instead of silently switching the user's model or provider.
-- Migrate through service-owned tooling with a preview and backup. Preserve
-  old inbox records as historical artifacts; the new runtime does not maintain
-  or process an inbox registry. Resume pending legacy work only after resolving
-  it to one current stage/job, and retain ambiguous cases as explicit blocks.
-  Existing Success/Fail experiments remain terminal until manually retried.
-- For existing MCP files, migrate only recognized Arena-owned entries and
-  generated permissions after establishing the external manager connection.
-  Preserve other servers, comments, and user settings. Never delete an entire
-  mixed client configuration merely because it contains Arena.
-- Update template guidance and matching example skills together. Do not change
-  example experiment registries, training artifacts, or results.
-
-## Implementation sequence
-
-1. **Models and review contract:** add `JUDGE`, the judge role, a typed judge
-   result, and durable workflow fields. Reuse the existing evaluator response;
-   specify provisional metrics, explicit scientific outcomes, stage transitions,
-   and failure semantics in focused service tests.
-2. **Managed judge and ACP setup:** add `subagents.judge`, runtime MCP injection
-   on new/load, authenticated run/role bindings, capability checks, and job-first
-   session setup. Persist and emit start state before the agent can call tools.
-3. **Automatic progression:** implement completion handling, idempotent
-   successor scheduling, official KPI promotion, retry behavior, and ordered
-   startup/reconciliation. Apply a judge's accepted lifecycle intent only after
-   matching its validated final result. Preserve evaluator process ownership
-   and provenance.
-4. **Dashboard and API:** render Draft, Develop, Evaluation, Judge, Success,
-   Fail; add judge job activity and parsed results; replace inbox recovery with
-   stage retry. Project active judge runs from subagent events and reconcile
-   durable per-run allowances for MCP middleware. Backend events move cards
-   without browser-driven dispatch. Preserve the existing board controls.
-5. **Migration and removal:** remove the inbox and embedded graph, migrate old
-   config/state and Arena-owned repository MCP entries, and update CLI help,
-   architecture, root/package `AGENTS.md`, workflow docs, template skills, and
-   matching example skills.
-6. **Validation and rollout:** use an isolated fixture project to exercise the
-   whole pipeline before upgrading a live project. Run the migration preview,
-   preserve a rollback snapshot, and verify readiness before resuming work.
-
-The main code areas are `config.py`, `core.py`, `services/experiments/`,
-`services/subagents/` and its ACP/evaluation backends, `services/api/` and its
-static dashboard modules, `cli/project_setup.py`, and project-template guidance.
-Keep simulator semantics and native Inventory Lab evaluation outside Arena.
+Start subagents and reconcile jobs, start experiments, start the API, then
+enable progression and schedule a scan of persisted experiments whose current
+run already ended. Readiness does not wait for agent processes. On shutdown,
+disable progression before stopping services.
 
 ## Acceptance checks
 
-- A single developer dispatch progresses through Develop, Evaluation, Judge,
-  and Success with the browser closed and no manual stage dispatch.
-- Review changes produce a bounded developer follow-up; rejection preserves
-  the report; infrastructure errors remain blocked in their actual stage.
-- A judge turn without valid JSON does not approve anything. A successful
-  evaluation job without valid JSON KPIs and matching evidence cannot finish.
-- `JobStart` follows persisted `RUNNING` state and precedes agent tool calls.
-  The API tracks the matching judge run through permission waits and clears it
-  on terminal/superseded state. Missing, duplicate, reordered, and delayed events
-  cannot authorize stale calls or clear a newer run.
-- MCP middleware permits at most one successful lifecycle intent per judge run,
-  across all lifecycle tools. Validation failures can be corrected; concurrent
-  calls, idempotent retries, uncertain outcomes, and restarts cannot create a
-  second accepted action. Independent runs retain independent allowances.
-- Only the authenticated current judge run can act for its bound experiment
-  and generation. Tool acceptance does not advance stages or publish KPIs;
-  matching final JSON causes exactly one service-owned transition after `DONE`.
-  Missing/mismatched intent or final output blocks Judge. Manager permissions
-  remain separate, and a new linked judge retry invalidates the old run.
-- Judge streams without message IDs must satisfy the final JSON contract;
-  ambiguous concatenated output cannot approve an experiment.
-- A completed developer job missing its candidate or report blocks Develop
-  with actionable preflight findings and cannot launch Evaluation or Judge.
-- Judge receives the exact evaluated candidate, receipt, settings, and
-  hash-matching evaluator/protocol source; unavailable required source blocks
-  review. Seed leakage, metric tampering, constraint bypasses, and simulator
-  exploits produce evidence-backed findings; legitimate optimization can pass.
-- Evaluation alone cannot finish Success or publish official leaderboard KPIs.
-  Judge approval cannot turn an explicit failed evaluation outcome into Success.
-- Duplicate/lost events, concurrent retries, and crashes between each durable
-  write cannot create duplicate successor jobs or skip a stage.
-- Restart reconciliation cannot consume work before dependencies are ready.
-  Include a regression for the observed early completion notification race.
-- Cancel/restart invalidates stale results, approvals, and pending transitions;
-  candidate or evaluator changes require fresh evaluation and review. Changed
-  receipts and stale review bindings cannot approve a different result.
-- ACP new/load both receive the intended MCP descriptors; unsupported
-  capabilities fail clearly; judge native tools remain read-only and its MCP
-  catalog exposes scoped intents without immediate manager mutations.
-- Project init/update creates no Arena MCP configuration in the project repo;
-  migration preserves unrelated settings and external manager connectivity.
-- Backend stage updates move cards and show ordinary judge job status, feedback,
-  waiting permissions, and retry controls without inbox-specific UI or routes.
-- Run focused service, ACP, config, API, CLI, and dashboard tests, then Arena
-  lint, type checking, and its package test suite. Document environment-specific
-  exclusions. Do not train a real policy for this refactor's test coverage.
+- One developer dispatch progresses through Develop, Evaluate, Judge, and
+  Success with no manual stage dispatch and the browser closed.
+- Failed evaluations return to the developer at most 3 times; judge
+  send-backs at most 3 times; both then fail with a recorded reason.
+- A judge run that ends without a lifecycle call is automatically rerun once
+  per generation, then blocks; a crash blocks with a retry, and a manual action
+  that stops a running review but cannot start its own run blocks Judge with a
+  review retry.
+- Only the current judge run can act, once, for its bound experiment; stale or
+  replayed tokens are rejected.
+- Provisional metrics never reach the leaderboard before finish.
+- Judge sessions run in removable private directories under
+  `<AGENT_ROOT>/judge-sessions`, whose instruction files the assignment treats
+  as untrusted, with only the injected `arena_judge` server added by Arena.
+- Duplicate or reordered events and restarts cannot dispatch twice or skip a
+  stage.
+- Run focused service, ACP, config, API, MCP, CLI, and Dashboard tests, then
+  Arena lint, type checking, and the package test suite.

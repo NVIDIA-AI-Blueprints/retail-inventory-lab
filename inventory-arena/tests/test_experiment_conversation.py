@@ -8,10 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
-from typing import cast
 
 import pytest
-from langchain_core.messages import AIMessage
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
@@ -22,11 +20,10 @@ from inventory_arena.services.experiments.conversation import (
     format_conversation,
 )
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.inbox import JudgeInboxService
 from inventory_arena.services.subagents import SubagentJobStatus
 from inventory_arena.services.subagents.events import JobEnd
 from inventory_arena.services.subagents.runner import job_event_payload
-from test_experiment_service import _evaluation_inputs, _FakeSubagents, _service
+from test_experiment_service import _evaluation_inputs, _FakeSubagents, _reviewing, _service
 
 
 def test_prompt_history_preserves_latest_user_and_recent_whole_messages() -> None:
@@ -302,48 +299,40 @@ def test_recorded_cached_final_is_independent_of_the_original_artifact(tmp_path:
 
 
 def test_judge_sees_the_conversation_and_adds_its_final_reply(tmp_path: Path) -> None:
-    """The current judge shares public history and records its own attributed final."""
+    """A review receives the public history and its final reply joins the conversation as the judge's."""
 
     async def scenario() -> None:
         bus = EventBus()
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, event_bus=bus, subagents=subagents)
-        experiment = service.create(name="Conversation", slug="conversation")
-        job = await service.dispatch(experiment.id, "developer", message="Train the small policy.")
-        job.status = SubagentJobStatus.DONE
-        job.response = "The bundle is ready for review."
-
-        class JudgeGraph:
-            """Inspect public context and simulate one existing lifecycle action."""
-
-            async def ainvoke(self, inputs: dict[str, object], config: dict[str, object]) -> dict[str, object]:
-                """Confirm prior final output is present before making a decision."""
-                messages = cast(list[dict[str, str]], inputs["messages"])
-                assert "Train the small policy." in messages[0]["content"]
-                assert "The bundle is ready for review." in messages[0]["content"]
-                with inbox.apply_judge_action(experiment.id):
-                    service.set_status(experiment.id, ExperimentStatus.EVALUATE)
-                return {"messages": [AIMessage(content="Proceed to official evaluation.")]}
-
-        inbox = JudgeInboxService.from_config(
-            graph=JudgeGraph(),  # type: ignore[arg-type]
-            experiments=service, event_bus=bus, max_concurrent=1, registry_path=tmp_path / "inbox",
-        )
+        service, _, experiment, judge = await _reviewing(tmp_path, event_bus=bus)
         try:
-            await inbox.handle_events(JobEnd(job_event_payload(job)))
-            async with asyncio.timeout(2):
-                while inbox.is_judging(experiment.id):
-                    await asyncio.sleep(0.001)
+            history = [(message.author, message.content) for message in judge.messages]
+            assert ("user", "Develop the policy.") in history
+            assert ("developer", "The policy bundle is ready.") in history
+            assert [author for author, _ in history] == ["user", "developer", "evaluator"]
+
+            await service.finish(experiment.id, actor_run_id=judge.run_id)
+            judge.status = SubagentJobStatus.DONE
+            judge.response = "The policy passes the integrity review."
+            await service.handle_events(JobEnd(job_event_payload(judge)))
+
             messages = service.get_messages(experiment.id)
-            assert [message.author for message in messages] == ["user", "developer", "judge"]
-            assert messages[-1].content == "Proceed to official evaluation."
-            assert messages[-1].run_id == job.run_id
-            await inbox.reconcile()
+            final = messages[-1]
+            assert (final.id, final.author, final.run_id) == (f"worker:{judge.run_id}", "judge", judge.run_id)
+            assert final.content == "The policy passes the integrity review."
+            # Recovering finals again does not duplicate the reply.
             assert service.get_messages(experiment.id) == messages
-            service.delete(experiment.id)
-            await inbox.reconcile()
+            assert [message.author for message in messages] == ["user", "developer", "evaluator", "judge"]
         finally:
-            await inbox.close()
+            await wait_for_callbacks(bus)
             await service.close()
 
     asyncio.run(scenario())
+
+
+def test_messages_sent_to_one_role_are_labelled_with_their_recipient() -> None:
+    """A message for a specific role names it; older records without a recipient still load."""
+    legacy = ConversationMessage.model_validate({"id": "m-1", "author": "user", "content": "Train it."})
+    to_judge = ConversationMessage(author="user", content="The plot is optional.", recipient="judge")
+
+    assert legacy.recipient is None
+    assert format_conversation([legacy, to_judge]) == "user:\nTrain it.\n\nuser (to judge):\nThe plot is optional."

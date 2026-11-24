@@ -46,6 +46,12 @@ class JobStop(AssistantEvent):
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-stop"
 
 
+class JobSteering(AssistantEvent):
+    """A live steering delivery for a running job was recorded or changed outcome."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-steering"
+
+
 class Stop(AssistantEvent):
     """The subagent service has stopped."""
 

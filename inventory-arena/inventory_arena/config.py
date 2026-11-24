@@ -16,7 +16,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SecretStr,
     ValidationError,
     field_validator,
     model_validator,
@@ -35,8 +34,6 @@ EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
-JUDGE_INBOX_STORE_DEFAULT = "judge_inbox"
-JUDGE_INBOX_STORE_ENV_VAR = "AGENT_JUDGE_INBOX_STORE"
 SUBAGENT_STORE_DEFAULT = "subagents"
 SUBAGENT_STORE_ENV_VAR = "AGENT_SUBAGENT_STORE"
 
@@ -44,6 +41,7 @@ _PathKind = Literal["file", "dir"]
 DEVELOPER_SUBAGENT_DESCRIPTION = (
     "ACP-compatible coding agent for implementation, debugging, tests, and repository changes."
 )
+JUDGE_SUBAGENT_DESCRIPTION = "Read-only ACP agent that reviews evaluated experiments for integrity."
 
 
 class InventoryAgentConfigError(ValueError):
@@ -158,55 +156,6 @@ class MetricCatalog(BaseModel):
         if self.metrics and sum(metric.leaderboard_priority == 1 for metric in self.metrics) != 1:
             raise ValueError("a nonempty catalog requires exactly one priority-1 primary metric")
         return self
-
-
-class ModelConfig(BaseModel):
-    """OpenAI-compatible model settings for Inventory Agent."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    url: str = Field(
-        min_length=1,
-        description="Base URL for the OpenAI-compatible chat completion API.",
-    )
-    name: str = Field(
-        min_length=1,
-        description="Model identifier to pass to the chat completion API.",
-    )
-    api_key_var: str | None = Field(
-        default=None,
-        min_length=1,
-        description="Optional environment variable name containing the model API key.",
-    )
-    temperature: float = Field(
-        default=0,
-        ge=0,
-        le=2,
-        description="Sampling temperature passed to the model API.",
-    )
-    max_retries: int = Field(
-        default=3,
-        ge=0,
-        description="Maximum number of model request retries.",
-    )
-    timeout: float = Field(
-        default=120,
-        gt=0,
-        description="Model request timeout in seconds.",
-    )
-
-    @property
-    def api_key(self) -> SecretStr | None:
-        """Return the configured API key from the process environment."""
-        if self.api_key_var is None:
-            return None
-        env_value = os.environ.get(self.api_key_var)
-        return SecretStr(env_value) if env_value else None
-
-    @property
-    def api_key_never_null(self) -> SecretStr:
-        """Return the configured API key from the process environment."""
-        return self.api_key or SecretStr("not-set")
 
 
 class SubagentConfigBase(BaseModel):
@@ -396,6 +345,25 @@ SubagentConfig: TypeAlias = Annotated[
 ]
 
 
+def default_judge_config() -> ACPSubagentConfig:
+    """Return the read-only Codex ACP judge used when no judge is configured.
+
+    A custom ACP block keeps the Codex preset's fixed `agent` mode for
+    developers while the judge starts each fresh session in `read-only` mode.
+    The adapter version is pinned because its permission options, which the
+    judge's `deny` policy answers, were verified for this release.
+    """
+    return ACPSubagentConfig(
+        type="acp",
+        command="npx",
+        args=["-y", "@agentclientprotocol/codex-acp@2.9.0"],
+        env=["OPENAI_API_KEY"],
+        session_mode="read-only",
+        permission_policy="deny",
+        resumable=False,
+    )
+
+
 class SubagentsConfig(BaseModel):
     """Configuration for Arena-managed subagents."""
 
@@ -404,7 +372,7 @@ class SubagentsConfig(BaseModel):
     max_concurrent: int = Field(
         default=4,
         ge=1,
-        description="Maximum number of subagent jobs that may run at the same time.",
+        description="Maximum number of subagent jobs, including judge reviews, that may run at the same time.",
     )
     developer_description: str = Field(
         default=DEVELOPER_SUBAGENT_DESCRIPTION,
@@ -415,34 +383,23 @@ class SubagentsConfig(BaseModel):
     developer: SubagentConfig = Field(
         description="Backend configuration for the developer subagent.",
     )
+    judge_description: str = Field(
+        default=JUDGE_SUBAGENT_DESCRIPTION,
+        min_length=1,
+        description="Description exposed for the judge subagent.",
+    )
+    judge: SubagentConfig = Field(
+        default_factory=default_judge_config,
+        description="Backend configuration for the read-only judge that reviews evaluated experiments.",
+    )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        return {"developer": self.developer}
+        return {"developer": self.developer, "judge": self.judge}
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
-        return {"developer": self.developer_description}
-
-
-class JudgeConfig(BaseModel):
-    """Configuration for the internal experiment judge."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    model: ModelConfig = Field(
-        description="OpenAI-compatible model used for judge evaluations.",
-    )
-    tool_call_limit: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one judge evaluation.",
-    )
-    max_concurrent: int = Field(
-        default=4,
-        ge=1,
-        description="Maximum number of judge evaluations that may run concurrently across experiments.",
-    )
+        return {"developer": self.developer_description, "judge": self.judge_description}
 
 
 class APIConfig(BaseModel):
@@ -509,7 +466,6 @@ class InventoryAgentConfig(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     api: APIConfig = Field(default_factory=APIConfig)
@@ -621,13 +577,6 @@ SUBAGENT_STORE = _get_path(
 )
 EXPERIMENT_STORE = _get_path(
     EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT, create=False
-)
-JUDGE_INBOX_STORE = _get_path(
-    JUDGE_INBOX_STORE_DEFAULT,
-    JUDGE_INBOX_STORE_ENV_VAR,
-    kind="dir",
-    root=PROJECT_STATE_ROOT,
-    create=False,
 )
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 

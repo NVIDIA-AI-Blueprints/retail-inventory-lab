@@ -42,6 +42,12 @@ class ExperimentResultsChanged(AssistantEvent):
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.results-changed"
 
 
+class ExperimentBlocked(AssistantEvent):
+    """An experiment stage was blocked and now waits for a retry or another manual action."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.blocked"
+
+
 class Stop(AssistantEvent):
     """The experiment service has stopped."""
 

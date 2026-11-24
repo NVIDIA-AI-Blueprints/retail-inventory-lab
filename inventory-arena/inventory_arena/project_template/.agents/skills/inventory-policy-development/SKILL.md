@@ -39,7 +39,8 @@ with its experiment and only genuinely useful shared code in
   recreate that lifecycle in policy code. Direct local development and checks
   remain valid when requested; recording validation evidence is not Arena state.
 - After the developer freezes the candidate and reports development results,
-  Arena's judge dispatches official evaluation through a deterministic process.
+  Arena dispatches official evaluation through a deterministic process, and a
+  read-only judge reviews a valid result for integrity.
   The project runner owns that evaluation's settings and receipt. The developer
   does not run reserved official seeds, write official receipts, or finalize the
   experiment. No evaluator agent is involved.
@@ -64,8 +65,9 @@ with its experiment and only genuinely useful shared code in
    under matched development settings. Disclose bounded horizons and incomplete
    comparisons; total costs from different measurement windows are incomparable.
 7. Record the development results and limitations, freeze the handoff bundle,
-   and let the judge dispatch official evaluation. Tune using development
-   evidence, keeping the reserved official protocol out of candidate selection.
+   and finish your job; Arena then dispatches official evaluation. Tune using
+   development evidence, keeping the reserved official protocol out of
+   candidate selection.
 
 For Arena work, read the actual `evaluation/run.sh` and its protocol to identify
 the shared official settings and reserved seeds. Do not choose per-experiment
@@ -76,18 +78,21 @@ Use a real directory with regular files and real subdirectories throughout
 the handoff path and contents. Export or copy the final assets, including any
 nested linked assets, into place; the default runner rejects symlinks even within the project.
 Track the actual exported files using the project's Git LFS rules as applicable.
-Record that fixed handoff and reload evidence in the report. The judge dispatches
-`dispatch_experiment(experiment_id=..., subagent="evaluator")`;
+Record that fixed handoff and reload evidence in the report. Arena dispatches
+the evaluator when the developer job completes; manual evaluation uses
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`, and
 managed developer work uses the same tool with `subagent="developer"` and optional
 `message` and `thread_id`. The message joins the shared experiment conversation
 alongside worker final responses and judge replies. Workers receive that history;
-the code evaluator ignores it. These lifecycle calls belong to the manager
-and judge, not the developer's policy code.
+the code evaluator ignores it. These lifecycle calls belong to Arena, the
+manager, and the judge, not the developer's policy code.
 
 The development report must include the developer's own native measurements.
 It may leave official evaluation pending. Final Arena metrics come from the
 official process receipt; the judge reads it independently, so copying official
-metrics into the report is optional.
+metrics into the report is optional. A failed or invalid evaluation, or a judge
+send-back, resumes the developer with the error or feedback in the
+conversation: fix the cause, update the bundle and report, and finish again.
 
 ## Required Evidence
 

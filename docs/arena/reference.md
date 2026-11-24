@@ -4,7 +4,7 @@
 
 | Command | Purpose |
 | --- | --- |
-| `inventory-arena run` | Start services, judge automation, Dashboard, and MCP in the foreground. |
+| `inventory-arena run` | Start services, automatic experiment progression, Dashboard, and MCP in the foreground. |
 | `inventory-arena start` | Start Arena as a detached process for the current project. |
 | `inventory-arena restart` | Stop and replace the project's detached Arena process, or start it when stopped. |
 | `inventory-arena stop` | Stop the project's detached Arena process. |
@@ -26,16 +26,6 @@ The following example uses a custom two-metric catalog; omit `experiments` to
 use the default Inventory Lab metrics.
 
 ```yaml
-judge:
-  model:
-    url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3-super-120b-a12b:free
-    api_key_var: OPENROUTER_API_KEY
-    temperature: 0
-    max_retries: 3
-    timeout: 120
-  tool_call_limit: 100
-  max_concurrent: 4
 experiments:
   metric_catalog:
     metrics:
@@ -67,16 +57,15 @@ subagents:
   developer_description: ACP-compatible coding agent for implementation, debugging, tests, and repository changes.
   developer:
     type: codex
+  # Omit judge to use the default read-only Codex judge; see Judge Subagent.
 ```
 
 ### Configuration fields
 
-- `judge` (required): configures the internal experiment judge.
-  `judge.model.url` and `judge.model.name` are required. `api_key_var` is optional;
-  `temperature` accepts values from `0` through `2` and defaults to `0`;
-  `max_retries` defaults to `3`; `timeout` defaults to `120` seconds.
-  `judge.tool_call_limit` defaults to `100`, and `judge.max_concurrent` defaults
-  to `4`.
+- The root `judge:` section of earlier releases, which configured an embedded
+  model endpoint, was removed without a compatibility path. A configuration
+  that still contains it fails validation: delete the section and configure
+  the judge, if needed, under [`subagents.judge`](#judge-subagent).
 - `experiments` (optional): configures the metric catalog used to validate,
   persist, rank, and display experiment results. `metric_catalog.metrics` is an
   ordered list of definitions. Omitting `experiments` uses the five Inventory
@@ -98,114 +87,120 @@ subagents:
   evaluator config file is needed. See the [runner contract](#evaluation-runner).
 - `api` (optional): `host` defaults to `127.0.0.1` and `port` defaults to
   `57341`. The service hosts the Dashboard, experiment API, health and readiness
-  checks, SSE event stream, and manager-facing FastMCP tools at `/mcp`.
-  Keep the configured port and your manager's MCP URL aligned.
-  Binding a non-loopback host such as `0.0.0.0` also exposes unauthenticated
-  mutation tools, so restrict access at the network boundary.
+  checks, SSE event stream, manager-facing FastMCP tools at `/mcp`, and the
+  [judge endpoint](#judge-endpoint) at `/mcp-judge/`. Judge sessions reach it
+  at this host and port, through `127.0.0.1` when `host` is `0.0.0.0` and
+  through `[::1]` when it is `::` or `[::]`. Keep the configured port and your manager's MCP URL aligned.
+  Only `/mcp-judge/` requires a credential; `/mcp`, the REST API, and the
+  Dashboard are unauthenticated. Binding a non-loopback host such as `0.0.0.0`
+  therefore exposes unauthenticated mutation tools, so restrict access at the
+  network boundary.
 - `logging` (optional): `max_bytes` defaults to 10 MiB per active file and
   `backup_count` defaults to `5`. Rotation uses a process-safe file lock.
 - `subagents` (required): `developer` is required and supports `codex`,
-  `claude-code`, or custom `acp` backends. `max_concurrent` defaults to `4`;
-  `developer_description` is optional. The explicit evaluation stage uses
-  Arena's built-in process backend, separately configured by `evaluation`.
+  `claude-code`, or custom `acp` backends. `judge` is optional, accepts the same
+  backend types, and defaults to the read-only Codex block described under
+  [Judge Subagent](#judge-subagent). `developer_description` and
+  `judge_description` are optional. `max_concurrent` defaults to `4` and limits
+  running jobs of every role together, including judge reviews and evaluation
+  processes. The evaluation stage uses Arena's built-in process backend,
+  separately configured by `evaluation`.
 - A custom ACP subagent requires `type: acp` and `command`. Optional fields are
   `args: []`, `env: []`, `model: null`, `model_config_id: model`, `session_mode: null`, and
-  `resumable: true`. `permission_policy` defaults to `allow_once`; set it to
-  `ask` to route requests to the Dashboard or `deny` to reject every request.
+  `resumable: true`. `session_mode` must be a mode that the adapter advertises.
+  `permission_policy` defaults to `allow_once`, which approves each request
+  once. `ask` routes requests to the Dashboard. `deny` declines each request
+  with the agent's one-time reject option, preferring one that lets the turn
+  continue without the action. If the agent still ends its turn after a
+  decline, Arena asks it on the same session to continue with read-only access,
+  at most twice, and then fails the run. Under every policy, Arena approves
+  once each call to a tool of an MCP server that it added to the session
+  itself, such as the judge's `arena_judge` server, when the agent marks the
+  request as an MCP tool approval, as Codex does.
 - A `codex` or `claude-code` subagent may set `type`, optional `model`, and
   optional `permission_policy`. Their command, arguments, environment, model
-  option ID, `auto` session mode, and resumability are fixed by Inventory Agent.
+  option ID, session mode (`agent` for Codex, `auto` for Claude Code), and
+  resumability are fixed by Inventory Agent. A preset rejects overrides of
+  those fields and prints an equivalent custom `acp` block to edit instead.
   Both presets default to `ask`: a running tool request pauses until the user
   selects one of the ACP adapter's choices in the Dashboard subagent-job dialog.
   The job reports `WAITING` while that choice is pending, then returns to
   `RUNNING` after the permission is resolved.
+- Arena passes an ACP subagent only `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`,
+  `AGENT_ROOT`, and the variables named in its `env` list, plus
+  `INITIAL_AGENT_MODE` set to the configured `session_mode` when one is set, so
+  adapters that read it start sessions in that mode. Arena loads its
+  secrets file into its own environment at startup, so listed secrets come
+  from that file or from the environment that started Arena.
 
 The executable schema and defaults live in
 [`inventory-arena/inventory_arena/config.py`](../../inventory-arena/inventory_arena/config.py).
 
-## Custom Model Endpoints
+## Judge Subagent
 
-Inventory Agent can use any endpoint that implements the OpenAI-compatible
-chat-completions API. The model must support streaming responses and tool
-calling well enough to operate the internal judge.
-
-Open the active configuration with:
-
-```bash
-inventory-arena edit config
-```
-
-Configure the judge model:
+The judge reviews each valid evaluation before its metrics become official. It
+is an Arena-managed ACP subagent configured under `subagents.judge` with the
+same fields as a developer block. Without that block, Arena uses:
 
 ```yaml
-judge:
-  model:
-    url: https://models.example.com/v1
-    name: provider/model-name
-    api_key_var: CUSTOM_MODEL_API_KEY
-    temperature: 0
-    max_retries: 3
-    timeout: 120
+subagents:
+  judge:
+    type: acp
+    command: npx
+    args: [-y, "@agentclientprotocol/codex-acp@2.9.0"]
+    env: [OPENAI_API_KEY]
+    session_mode: read-only
+    permission_policy: deny
+    resumable: false
 ```
 
-- `url` is the API base URL, usually ending in `/v1`. Do not include
-  `/chat/completions`; Inventory Agent adds the operation path.
-- `name` is the exact model identifier accepted by the provider.
-- `api_key_var` names the environment variable containing the credential. It
-  is not the credential itself.
-- `temperature` controls sampling randomness from `0` through `2` and defaults
-  to the lowest sampling randomness at `0`.
-- `max_retries` controls request retries, and `timeout` is measured in seconds.
+The adapter version is pinned because the `deny` policy's answers to its
+permission options were verified for that release. Write the whole block to
+change any setting, for example to add `model:` with a value that the adapter
+offers. Keep `session_mode: read-only` and `permission_policy: deny` unless the
+judge should be able to change files or run commands that need approval. The
+`codex` and `claude-code` presets are accepted but are not read-only: they use
+their developer session modes and route permission requests to the Dashboard.
 
-### Authentication
+Each review is a separate run:
 
-Edit the Inventory Agent secret file:
+- It starts a new session, never a resumed one, whose working directory is a
+  new, empty directory under `<AGENT_ROOT>/judge-sessions` (by default
+  `~/.inventory-agent/judge-sessions`). Arena creates that root with mode
+  `0700` and deletes each run's directory when the run ends, at shutdown, or at
+  the next startup. Arena logs a warning at startup if the root lies inside the
+  project, `/tmp`, or `$TMPDIR`, where agents' sandboxes can usually write
+  files; set `AGENT_ROOT` to a private directory outside them. The agent
+  therefore does not load the project's `AGENTS.md` or project MCP
+  configuration, and its assignment tells it to treat any instruction files it
+  finds in its working directory, such as `AGENTS.md`, as untrusted. The
+  assignment names the plan, report, run directory, policy bundle, evaluation
+  receipt and log, and `evaluation/` sources by absolute path.
+- Arena adds an HTTP MCP server named `arena_judge` to the session. It points
+  at the [judge endpoint](#judge-endpoint) and carries the run's credential.
+  The adapter must advertise HTTP MCP servers; otherwise the review cannot
+  start and the Judge stage is blocked.
+- The review must call exactly one lifecycle tool. Its final message joins the
+  experiment conversation.
 
-```bash
-inventory-arena edit secrets
-```
-
-Add the variable named by `api_key_var` and enter its value in the editor:
+The default judge receives `OPENAI_API_KEY`. Add it with
+`inventory-arena edit secrets`, entering the value in the editor; never place a
+secret in `config.yaml`, a command argument, or chat:
 
 ```dotenv
-CUSTOM_MODEL_API_KEY=
+OPENAI_API_KEY=
 ```
 
-Never place the secret value in `config.yaml`, a VS Code setting, a command
-argument, or chat. For a local endpoint that does not require authentication,
-omit `api_key_var` or set it to `null`:
+Because Arena passes `HOME` through, user-level Codex configuration and
+credentials under `~/.codex` also apply to judge sessions, including MCP
+servers such as `codex_apps`. Under `deny`, Arena declines their approval
+requests, but tools that need no approval stay available to the judge. Review
+that configuration with the judge's access in mind.
 
-```yaml
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: local-model
-    api_key_var: null
-```
-
-### Endpoint validation
-
-Run:
-
-```bash
-inventory-arena run
-```
-
-The configuration editor validates YAML and the supported schema. Successful
-startup does not prove that the remote endpoint, model identifier, credentials,
-tool calling, or streaming behavior works. A completed experiment job that
-reaches the judge provides the end-to-end model check.
-
-If a request fails, verify the base URL, model identifier, secret-variable name,
-provider account access, and endpoint support for OpenAI-compatible tool calls.
-Inventory Agent does not currently expose configuration for arbitrary custom
-HTTP headers or provider-specific request fields.
-
-### Model scope
-
-`judge.model` configures only the internal judge. It does not configure
-an external manager or an ACP coding subagent. Configure those runtimes through their own
-supported model settings.
+The configuration editor validates only the schema. A valid evaluation that
+reaches the judge is the end-to-end check of the adapter, credentials, and
+model. A review that cannot start or fails blocks the Judge stage; see
+[recovery](operations.md#permissions-and-recovery).
 
 ## Paths and Environment Variables
 
@@ -216,11 +211,13 @@ supported model settings.
 | `AGENT_ENV_FILE` | `$AGENT_ROOT/.env` |
 | `AGENT_LOGS` | `$AGENT_ROOT/logs` |
 | `AGENT_EXPERIMENT_STORE` | Override experiment registry location |
-| `AGENT_JUDGE_INBOX_STORE` | Override judge inbox registry location |
 | `AGENT_SUBAGENT_STORE` | Override subagent registry location |
 
-Project state lives in `<project-root>/.arena/`, with `experiments/`, `subagents/`,
-and `judge_inbox/` directories. Arena searches the current directory and its
+Project state lives in `<project-root>/.arena/`, with `experiments/` and
+`subagents/` directories; run activity logs are in `subagents/activity/`.
+Earlier releases also kept a `judge_inbox/` directory, which Arena no longer
+reads; delete it when convenient. `AGENT_JUDGE_INBOX_STORE` has no effect.
+Arena searches the current directory and its
 parents for the nearest `.arena/`; the containing directory is the project root.
 Commands run inside a project's subdirectories use that same project.
 Discovery never searches child directories.
@@ -328,11 +325,27 @@ entry is:
 ```
 
 The endpoint exposes experiment queries and mutations, metric definitions,
-subagent activity and permissions, and blocked-judge recovery. Call
-`list_experiment_metrics` to discover the configured catalog. Use
-`list_pending_subagent_permissions` and `resolve_subagent_permission` for the
-user's selected permission option. Query and mutation tools retain `query`
-and `mutation` tags. Expected domain errors return MCP tool errors.
+subagent activity and permissions, stage blocks and retries, and messages to
+running agents. Call `list_experiment_metrics` to discover the configured
+catalog. Use `list_pending_subagent_permissions` and
+`resolve_subagent_permission` for the user's selected permission option. Query
+and mutation tools retain `query` and `mutation` tags. Expected domain errors
+return MCP tool errors.
+
+| Area | Tools |
+| --- | --- |
+| Experiment queries | `list_experiments`, `list_experiment_metrics`, `get_experiment`, `get_experiment_activity`, `get_experiment_messages` |
+| Experiment records | `create_experiment`, `update_experiment`, `add_experiment_message`, `delete_experiment` |
+| Lifecycle | `dispatch_experiment`, `continue_experiment_job`, `pause_experiment`, `restart_experiment`, `cancel_experiment`, `finish_experiment`, `block_experiment`, `retry_experiment` |
+| Running agents | `steer_subagent`, `stop_and_send_subagent`, `stop_subagent` |
+| Subagents | `list_subagents`, `get_subagent_status`, `get_subagent_job`, `list_subagent_jobs`, `list_pending_subagent_permissions`, `resolve_subagent_permission` |
+
+The judge inbox tools `list_blocked_judge_items` and `resume_judge_item` were
+removed; use `block_experiment` and `retry_experiment`. `finish_experiment` now
+takes only `experiment_id`. `project init` and `project update` add current
+tool names to supported harness permission settings without removing entries,
+so an existing project may keep approvals for the removed tools. They no longer
+match any tool and can be deleted.
 
 ### Dispatch experiment work
 
@@ -343,10 +356,15 @@ and `mutation` tags. Expected domain errors return MCP tool errors.
 | `experiment_id` | Existing experiment identifier. |
 | `subagent` | Required role: `developer` or `evaluator`. |
 | `message` | Optional message to append to the experiment conversation before dispatch. |
+| `message_id` | Optional stable ID for the request. Repeating it returns the job it started instead of dispatching again, unless that job was cancelled, failed, or interrupted. Reusing it with different text is rejected. |
 | `thread_id` | Optional existing developer thread; must match the experiment's saved thread once assigned. Resumable workers reuse it automatically. Omit for `evaluator`. |
 
-The saved conversation contains user messages, worker final responses, and
-judge replies. Each experiment keeps the same thread for a resumable worker,
+The saved conversation contains user messages, worker final responses, judge
+replies, and Arena's notes, such as an evaluation error sent back to
+development. A message sent to a running developer or judge, through steering
+or stop and send, records that role as its `recipient`; agents see it in their
+history as, for example, `user (to judge):`, and the Dashboard labels it
+**User → Judge** or **User → Developer**. Each experiment keeps the same thread for a resumable worker,
 including after cancellation, interruption, or failure. Dispatching while that
 thread is active reports it as busy. A resumed worker receives only messages
 not already supplied to that thread, excluding its own previous final response.
@@ -371,7 +389,9 @@ and job listings omit saved histories; activity queries omit duplicate job
 histories and raw responses. Use `get_subagent_job` for an individual run's final
 response and the paginated reader for the complete experiment conversation.
 
-The developer role advances the experiment to `DEVELOP`. Its assignment must
+A manual dispatch clears a stage block and stops a running judge review as
+superseded; see [progression](#progression-blocks-and-retries). The developer
+role advances the experiment to `DEVELOP`. Its assignment must
 include native development evaluation: smoke checks and, where applicable under
 project guidance, a matched parent or baseline comparison at an appropriate
 budget, using seeds separate from the reserved official protocol and clearly
@@ -385,7 +405,8 @@ path and contents, with regular files for every inference asset. Symlinks are
 rejected even when their targets are inside the project. Export or copy the
 selected files into this portable folder and stage them with the project's
 Git LFS rules where applicable. Development must update this handoff before
-completing; Arena does not infer the newest model from training outputs.
+completing; Arena does not infer the newest model from training outputs. When
+the developer job completes, Arena dispatches the evaluator automatically.
 
 The Dashboard uses `POST /api/experiments/{experiment_id}/dispatch` with the
 same role arguments in its JSON body, omitting `experiment_id` from the body.
@@ -394,25 +415,33 @@ shapes return HTTP 422; missing experiments return 404, lifecycle conflicts
 return 409, and unavailable worker backends return 503. Dispatch errors include
 corrective details under `detail`.
 
-Board moves to Draft call `POST /api/experiments/{experiment_id}/restart`,
-which stops linked work and clears the current evaluation and metrics while
-preserving files and job history. Moving to Fail calls the corresponding
-`/cancel` endpoint. Moving to the current column does nothing, and Success has
-no manual drop action.
+Board moves to Develop or Evaluate dispatch that role; Evaluate does not accept
+a Draft experiment. Moves to Draft call
+`POST /api/experiments/{experiment_id}/restart`, which stops linked work and
+starts a new generation: it clears the current evaluation, official and
+provisional metrics, any block, and the send-back counters while preserving
+files and job history. Moving to Fail calls the corresponding `/cancel`
+endpoint. Moving to the current column does nothing. Judge and Success have no
+manual drop action: Arena starts reviews, and Success requires a finish after
+a valid evaluation.
 
-### Explicit evaluation
+### Evaluation
 
-After development finishes, call `dispatch_experiment` with the
-`experiment_id` and `subagent="evaluator"`. This advances the experiment to
-`EVALUATE` and launches the official runner outside the developer job. Input
-paths and `thread_id` are not evaluator arguments; an optional `message` is
-recorded in the conversation without changing execution. The candidate is
-always `<run_dir_path>/policy-bundle/`.
+Arena dispatches the evaluator when a developer job completes. Call
+`dispatch_experiment` with the `experiment_id` and `subagent="evaluator"` to
+evaluate manually, for example after a block or to re-evaluate a finished
+experiment. Dispatch advances the experiment to `EVALUATE` and launches the
+official runner outside the developer job. Input paths and `thread_id` are not
+evaluator arguments; an optional `message` is recorded in the conversation
+without changing execution. The candidate is always
+`<run_dir_path>/policy-bundle/`.
 
 To re-evaluate a completed candidate, dispatch the evaluator directly from
-`SUCCESS` or `FAIL`. Each attempt clears displayed metrics, gets a fresh ID and
-output directory, and preserves previous receipts and job history. No developer
-job or restart is required. Active experiment work must finish first; `DRAFT`
+`SUCCESS` or `FAIL`. Each attempt clears the official and provisional metrics,
+gets a fresh ID and output directory, and preserves previous receipts and job
+history. A valid result is reviewed again before its metrics become official,
+and a failed one returns the experiment to development. No developer job or
+restart is required. Active experiment work must finish first; `DRAFT`
 candidates still require development before evaluation.
 
 The default project adapter hashes the root `evaluation/` directory and policy
@@ -430,15 +459,162 @@ the frozen candidate and writes artifacts without editing the report. Each
 attempt writes `policy-bundle/eval/<request-id>/evaluation.json`.
 The evaluation job returns the receipt JSON as its final message and retains the attempt details.
 
-`finish_experiment` requires a valid receipt and a matching runner job in `DONE`,
-then validates final metrics against the receipt. A receipt left by a failed
-runner is insufficient. Only the official receipt supplies final Arena metrics;
-development measurements remain labeled development evidence. Read
-`list_experiment_metrics` for configured keys and units. The judge reads the
-report independently; it must exist but may leave official evaluation pending
-without copying final numbers. Changes to policy assets, evaluation code,
-shared settings, or protocol require a fresh evaluation. Dispatch accepts no
-per-experiment scenario, horizon, runtime, or protocol overrides.
+Changes to policy assets, evaluation code, shared settings, or protocol require
+a fresh evaluation. Dispatch accepts no per-experiment scenario, horizon,
+runtime, or protocol overrides.
+
+### Progression, blocks, and retries
+
+Arena advances an experiment when its current run ends:
+
+| Run outcome | Arena action |
+| --- | --- |
+| Developer completes | Dispatch the evaluator. |
+| Developer fails, is interrupted, or is cancelled by a user | Block Develop. |
+| Evaluation is valid | Record its catalog metrics as provisional, move to `JUDGE`, and start a review. |
+| Evaluation fails or is invalid | Return to the developer with the evaluation error, up to 3 times per generation; the next failure finishes the experiment as `FAIL` with the reason. |
+| Evaluation is interrupted or cancelled by a user | Block Evaluate. |
+| Judge ends after its lifecycle action | Nothing further; the action applied when the judge called it. |
+| Judge ends without a lifecycle action | Rerun the review automatically, once per generation; after that, block Judge. |
+| Judge fails, is interrupted, or is cancelled by a user | Block Judge. |
+
+An evaluation is valid when the evaluator job is `DONE` and its JSON response
+has `status: complete`, the attempt's `request_id`, and every configured catalog
+metric as a finite number within its bounds; other keys are ignored. The judge
+may finish the experiment, cancel it as failed, block it, or send it back to the
+developer with feedback. Send-backs resume the developer's session, up to 3 per
+generation; a further send-back finishes the experiment as `FAIL` with the
+feedback as its reason. Restart starts a new generation and resets these
+counters. If Arena cannot start the next run, it blocks that stage instead.
+Progression after a developer or judge run waits while a steering delivery to
+that run is still `pending` and resumes when the delivery settles, including
+as `unconfirmed` after the 30-second timeout or a restart. If a delivery's outcome is `startedNewTurn`,
+Arena blocks the run's stage instead (Develop for a developer run, Judge for a
+judge run) and keeps the agent's thread busy, refusing new runs on it, until
+`stop_subagent` stops that thread.
+
+`judge_action` records the lifecycle tool that the current review applied, its
+`run_id`, `applied_at`, and `outcome`: `finished`, `cancelled`, `blocked`,
+`sent_back`, or `failed` when a send-back had no allowance left and failed the
+experiment. Records written before this field have no `outcome`. Experiment
+listings report `is_judging` while the current review is running or waiting
+and `is_review_queued` while it is still pending, for example behind
+`subagents.max_concurrent`; the Dashboard shows **Review queued**.
+
+Runs that Arena itself stops are recorded as superseded and never advance or
+block the experiment. Stop and send supersedes the run it replaces, and a
+manual dispatch, retry, continue, pause, restart, cancel, delete, or finish
+supersedes a running review. When a manual dispatch or continue stops a running
+review but its own run cannot start, Arena blocks Judge with a review retry so
+the experiment is not left in Judge with nothing running.
+
+`metrics` holds the official values used by the Leaderboard and metric views;
+`provisional_metrics` holds the latest valid evaluation's values while they
+await review. `finish_experiment(experiment_id)` takes no metrics. It requires
+the `JUDGE` stage with a valid evaluation pending review, a nonempty report,
+and no other active developer or evaluator job. It promotes the provisional
+metrics, marks the experiment `SUCCESS`, and stops a running review, so a
+manager may finish without waiting for the judge. Development measurements,
+report prose, and receipts from failed runners never become official.
+Developer and evaluator dispatch and restart clear both metric sets. Finishing
+as `FAIL` clears official metrics and leaves provisional ones visible as
+unapproved. Read `list_experiment_metrics` for configured keys and units.
+
+`block_experiment(experiment_id, message)` holds the current Develop, Evaluate,
+or Judge stage with an actionable reason. A block does not stop running work;
+it suspends automatic progression until `retry_experiment(experiment_id)` or a
+manual dispatch, continue, pause, restart, cancel, or finish clears it. A retry
+dispatches the role that the blocked stage needs: an interrupted developer run
+continues on its thread, other developer retries resume the developer's session
+with the conversation, an evaluation retry runs a new attempt, and a Judge
+retry starts a new review with a fresh action allowance. An optional
+`expected_block_created_at`, the `created_at` of the block that the caller
+reviewed, rejects the retry when the experiment has been blocked again since.
+If the new run cannot start, Arena replaces the block's reason with that
+failure. The HTTP equivalent, `POST /api/experiments/{experiment_id}/retry`,
+accepts `expected_block_created_at` in an optional JSON body or as a query
+parameter and returns the new job. It returns 404 for a missing experiment;
+409 when the experiment is not blocked, the block changed, the worker thread is
+busy, or the new run could not start, with a JSON `detail`; and 503 when the
+agent backend is not connected or Arena is shutting down.
+
+### Messages to running agents
+
+`steer_subagent(run_id, message, message_id)` sends a message to the running
+turn of a developer or judge run without stopping it. It works only while
+`get_subagent_job` reports `steering_status.supported`: the run is the active
+turn of an ACP session on the current agent connection, and that connection's
+initialization advertises the pre-standard `_session/steering` extension. Arena
+records the message in the experiment conversation and saves a delivery record
+on the job before sending, and it asks the agent never to start a turn of its
+own for the message. The record's `outcome` is:
+
+| Outcome | Meaning |
+| --- | --- |
+| `pending` | Sent; the agent has not answered. |
+| `injected` | The running agent accepted the message. This does not mean that it has read or followed it. |
+| `promptRequired` | The turn had already ended; the message was not delivered to this run. |
+| `failed` | Not delivered, with the reason. |
+| `unconfirmed` | No answer within 30 seconds, a lost connection, or an Arena restart. Arena never resends; a later answer replaces this outcome. |
+| `startedNewTurn` | The agent started a turn of its own, a protocol mismatch. Arena blocks the stage (Develop for a developer run, Judge for a judge run) and keeps the thread busy until `stop_subagent` stops it. |
+
+Repeating a `message_id` returns the existing record without sending again.
+Messages to one session are sent in order. A later resume of the same developer
+thread omits messages that the agent accepted; messages that were not
+delivered stay in the experiment conversation and reach the next run. Automatic
+progression waits while a delivery is `pending`.
+
+`stop_and_send_subagent(run_id, message, message_id)` is the explicit
+alternative when steering is unavailable. It records the message, stops the
+experiment's current developer or judge run as superseded, and dispatches the
+same role: the developer resumes its thread with the message, and a judge is
+replaced by a new review with a fresh action allowance, only while the stopped
+review has not applied a lifecycle action. A judge replacement is not the
+automatic rerun. Repeating the request returns the run that the first one
+started. If the new run cannot start, Arena blocks the stage for a retry. The evaluation process accepts neither tool, and steering
+never changes a role's permissions or what its stage must produce.
+
+The HTTP equivalents are `POST /api/subagent-jobs/{run_id}/steer`, which
+returns the delivery record, and `POST /api/subagent-jobs/{run_id}/stop-and-send`,
+which returns `{"job": ...}` for the new run. Both take
+`{"content": "...", "message_id": "..."}` and return 404 for an unknown run and
+409 when the run cannot accept the request. An empty or missing field fails
+schema validation with 422, and a whitespace-only field returns 400. When the
+run ended after Arena recorded the message, steer's 409 detail ends with
+`The message was added to the experiment conversation, so the next run
+receives it.` Stop and send also returns 409 with a JSON `detail` when the new
+run cannot start, and 503 when the agent backend is not connected or Arena is
+shutting down.
+`GET /api/subagent-jobs/{run_id}` includes `steering_status` with the reason
+when steering is unavailable.
+
+### Judge endpoint
+
+Arena serves the judge's tools at `/mcp-judge/`. Every request must carry the
+`X-Arena-Judge-Token` header of a live judge run; other requests receive HTTP
+401, and OAuth discovery paths receive 404. Arena creates a random credential
+for each review, keeps only its hash in memory, accepts it from just before the
+review's session starts until the run ends, and revokes it at the run's end or
+at shutdown. Credentials never survive a restart.
+
+The endpoint offers `get_experiment`, `get_experiment_messages`,
+`get_subagent_job`, and `list_experiment_metrics`, plus the lifecycle tools
+`finish_experiment`, `cancel_experiment(reason)`,
+`dispatch_experiment(subagent="developer", message)`, and
+`block_experiment(message)`. Every tool is limited to the reviewed experiment,
+and the judge cannot dispatch the evaluator. A lifecycle tool applies only for
+the experiment's current, running review and only once per review; Arena
+records the action in the same write as the transition. Manager tools at
+`/mcp` remain unauthenticated, so keep `api.host` on loopback or restrict
+network access.
+
+### Health and readiness
+
+`GET /health` reports `healthy` while the API serves requests. `GET /ready`
+returns 200 with `ready` once the API serves both MCP endpoints and automatic
+progression is enabled, and 503 with `not-ready` before that and during
+shutdown. Readiness does not wait for agent processes, which start on demand.
+`inventory-arena start`, `restart`, and `status` use both checks.
 
 ### Evaluation runner
 
@@ -475,14 +651,17 @@ Write progress to stderr and print one JSON object to stdout as the final
 response. On a zero exit, Arena retains stdout unchanged as the evaluation job's
 response and adds a success message with formatted JSON to the experiment chat.
 On a nonzero exit, the response and chat message include the exit code and
-captured stderr. Finalizing an experiment additionally requires a successful
-job and a JSON response containing:
+captured stderr. Arena accepts an evaluation, and starts its review, only for a
+successful job whose JSON response contains:
 
 | Field | Meaning |
 | --- | --- |
 | `status` | `complete` for successful evaluation. |
 | `request_id` | The supplied attempt ID. |
-| `metrics` | Configured metric keys mapped to finite JSON numbers. |
+| `metrics` | Every configured metric key mapped to a finite JSON number within its bounds. |
+
+Otherwise Arena returns the experiment to development with the error; see
+[progression](#progression-blocks-and-retries).
 
 Additional JSON fields are project-owned and remain in the saved job response.
 Arena reads only `status`, `request_id`, and `metrics`. The default adapter also

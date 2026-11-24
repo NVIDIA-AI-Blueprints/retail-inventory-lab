@@ -18,7 +18,8 @@ import pytest
 import inventory_arena.services.subagents.backends.evaluation.backend as evaluation_module
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction, SubagentSessionContext
+from inventory_arena.services.subagents.errors import SubagentOperationNotSupported
 from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
 _RUNNER_SOURCE = """
@@ -621,3 +622,22 @@ def test_evaluation_backend_reconcile_never_signals_reused_process_id(
             await task
 
     asyncio.run(run())
+
+
+def test_evaluation_backend_has_no_session_to_steer_or_release(tmp_path: Path) -> None:
+    """The process evaluator ignores session context, cannot be steered, and has nothing to release."""
+    backend = _backend(tmp_path)
+
+    async def run() -> None:
+        """Exercise the agent-session members of the backend protocol."""
+        thread_id = await backend.new(SubagentSessionContext(cwd=tmp_path / "elsewhere"))
+        capability = backend.steering_capability(thread_id)
+        assert capability.supported is False
+        assert capability.reason is not None and "process evaluator" in capability.reason
+        with pytest.raises(SubagentOperationNotSupported, match="cannot be steered"):
+            await backend.steer(thread_id, "Use more seeds.")
+        await backend.release(thread_id)
+        assert await backend.job_status(thread_id) is SubagentJobStatus.PENDING
+
+    asyncio.run(run())
+    assert not (tmp_path / "elsewhere").exists()

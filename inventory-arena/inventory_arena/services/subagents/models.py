@@ -15,9 +15,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..experiments.conversation import ConversationMessage
 
 EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
-ExperimentJobRole: TypeAlias = Literal["developer", "evaluator"]
+# The judge is an internal role; managers dispatch only developers and evaluators.
+ExperimentJobRole: TypeAlias = Literal["developer", "evaluator", "judge"]
+_EXPERIMENT_JOB_ROLES: tuple[ExperimentJobRole, ...] = ("developer", "evaluator", "judge")
 SubagentPermissionOptionKind: TypeAlias = Literal[
     "allow_once", "allow_always", "reject_once", "reject_always"
+]
+SteeringOutcome: TypeAlias = Literal[
+    "pending", "injected", "promptRequired", "startedNewTurn", "failed", "unconfirmed"
 ]
 
 
@@ -60,6 +65,20 @@ TERMINAL_SUBAGENT_JOB_STATUSES = {
 }
 
 
+class SteeringDelivery(BaseModel):
+    """One user message sent to a running job, with its delivery outcome."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
+
+    message_id: str = Field(min_length=1)
+    content: str = Field(min_length=1)
+    outcome: SteeringOutcome = "pending"
+    reason: str | None = None
+    connection_generation: int | None = Field(default=None, ge=0)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class SubagentJob(BaseModel):
     """Persisted subagent job state."""
 
@@ -84,13 +103,24 @@ class SubagentJob(BaseModel):
     response_path: str | None = Field(
         default=None, min_length=1, description="Cached response path relative to the project root."
     )
+    superseded: bool = Field(
+        default=False,
+        description="Arena stopped this run for a lifecycle action; its end never triggers progression.",
+    )
+    session_cwd: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Temporary session working directory to remove after the run, such as a judge review's.",
+    )
+    steering: list[SteeringDelivery] = Field(default_factory=list)
 
     @property
     def experiment_role(self) -> ExperimentJobRole:
         """Return and validate the persisted experiment role metadata."""
         role = self.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
-        if role in ("developer", "evaluator"):
-            return role  # pyright: ignore[reportReturnType]
+        for known in _EXPERIMENT_JOB_ROLES:
+            if role == known:
+                return known
         raise ValueError(f"Subagent job {self.run_id} has invalid experiment role metadata: {role!r}.")
 
 

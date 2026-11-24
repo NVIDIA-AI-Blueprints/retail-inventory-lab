@@ -23,6 +23,8 @@ from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService, SubagentTurnResult
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
+from inventory_arena.services.subagents.events import JobEnd
+from inventory_arena.services.subagents.runner import job_event_payload
 
 _RUNNER_SOURCE = '''\
 """Evaluate a numeric candidate using an independent project's scoring rule."""
@@ -110,6 +112,17 @@ def _write_runner(
     return [sys.executable, path.relative_to(root).as_posix()]
 
 
+async def _advance(experiments: ExperimentService, job: SubagentJob) -> None:
+    """Apply Arena's progression to a finished evaluation.
+
+    These services configure no judge or developer, so a valid result waits in
+    a blocked Judge stage with provisional metrics, and an invalid one is
+    blocked on its way back to development.
+    """
+    experiments.start_progression()
+    await experiments.handle_events(JobEnd(job_event_payload(job)))
+
+
 async def _wait_for_completion(subagents: SubagentService, run_id: str) -> SubagentJob:
     """Wait for the service to persist the real subprocess's terminal status."""
     async with asyncio.timeout(10):
@@ -174,16 +187,21 @@ def test_project_evaluator_runs_without_inventory_lab(
             if failure:
                 assert message.content.startswith("The evaluation failed:\n\n```text\n")
                 assert "Project evaluator completed." in message.content
-                with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
-                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 12})
-                assert experiments.get(experiment.id).status is ExperimentStatus.EVALUATE
+                await _advance(experiments, finished)
+                current = experiments.get(experiment.id)
+                assert current.provisional_metrics == {}
+                assert current.block is not None and current.block.retry_role == "developer"
+                with pytest.raises(ExperimentActionRejectedError, match="valid evaluation pending review"):
+                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS)
             else:
                 assert message.content == (
                     "The evaluation completed successfully:\n\n```json\n"
                     + json.dumps(json.loads(finished.response or ""), indent=2)
                     + "\n```"
                 )
-                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 12})
+                await _advance(experiments, finished)
+                assert experiments.get(experiment.id).provisional_metrics == {"score": 12}
+                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS)
                 assert completed.status is ExperimentStatus.SUCCESS
                 assert completed.metrics == {"score": 12}
         finally:
@@ -406,9 +424,8 @@ def test_replacing_evaluator_preserves_previous_attempt(tmp_path: Path) -> None:
                 assert spec is not None
                 specs.append(spec)
                 score = 6 if index == 0 else 3
-                completed = experiments.finalize(
-                    experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": score},
-                )
+                await _advance(experiments, finished)
+                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS)
                 assert completed.metrics == {"score": score}
             assert [spec.runner for spec in specs] == runners
             assert specs[0].request_id != specs[1].request_id
@@ -464,14 +481,18 @@ def test_custom_runner_controls_inputs_and_returns_json(tmp_path: Path, response
             spec = experiments.get(experiment.id).evaluation
             assert spec is not None
             assert "Evaluating custom files" in experiments.artifact_path(spec.log_path).read_text()
+            await _advance(experiments, finished)
             if response_kind == "valid":
                 assert finished.response is not None
                 assert '"score": 9' in finished.response
-                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 9})
+                completed = experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS)
                 assert completed.metrics == {"score": 9}
             else:
-                with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
-                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics={"score": 9})
+                current = experiments.get(experiment.id)
+                assert current.provisional_metrics == {}
+                assert current.block is not None and "invalid result" in current.block.reason
+                with pytest.raises(ExperimentActionRejectedError, match="valid evaluation pending review"):
+                    experiments.finalize(experiment.id, status=ExperimentStatus.SUCCESS)
         finally:
             await subagents.stop_all()
 

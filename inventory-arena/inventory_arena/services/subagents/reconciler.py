@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Container
 from dataclasses import dataclass
 
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
@@ -20,11 +20,24 @@ from .runner import (
 from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
+_UNSAVED_DISPATCH_REASON = (
+    "Experiment dispatch may have stopped before its board state was saved. "
+    "Retry this work from the experiment."
+)
+_ISOLATED_RUN_REASON = (
+    "Arena restarted during this run, and its isolated session cannot be resumed. "
+    "Retry this work from the experiment."
+)
 
 
 @dataclass(slots=True)
 class SubagentServiceReconciler:
-    """Apply backend-owned recovery decisions through service operations."""
+    """Apply backend-owned recovery decisions through service operations.
+
+    Runs of isolated subagents, such as judge reviews, own a session, working
+    directory, and credential that end with the process. They are always
+    interrupted instead of continued or dispatched again.
+    """
 
     backends: dict[str, SubagentBackend]
     list_jobs: Callable[[bool], list[SubagentJob]]
@@ -32,6 +45,9 @@ class SubagentServiceReconciler:
     update_lifecycle: UpdateSubagentLifecycle
     task_manager: RunTaskManager
     runner: SubagentJobRunner
+    isolated_subagents: frozenset[str] = frozenset()
+    # Runs this process is still dispatching, such as isolated sessions being created.
+    dispatching_runs: Container[str] = frozenset()
 
     async def reconcile(self) -> dict[str, int]:
         """Reconcile every persisted job that still needs runtime ownership."""
@@ -40,7 +56,7 @@ class SubagentServiceReconciler:
 
         # Only jobs without active runtime ownership need recovery.
         for job in self.list_jobs(True):
-            if self.task_manager.owns(job.run_id):
+            if self.task_manager.owns(job.run_id) or job.run_id in self.dispatching_runs:
                 continue
 
             backend = self.backends.get(job.subagent)
@@ -61,7 +77,14 @@ class SubagentServiceReconciler:
 
             try:
                 experiment_id = job.launch_metadata.get("experiment_id")
-                if (
+                if job.subagent in self.isolated_subagents:
+                    # Its session, directory, and credential ended with the old process.
+                    outcome = SubagentReconciliation(
+                        action=SubagentReconciliationAction.INTERRUPT,
+                        reason=_ISOLATED_RUN_REASON,
+                        thread_id=job.thread_id,
+                    )
+                elif (
                     job.status is SubagentJobStatus.PENDING
                     and not job.submission_started
                     and job.remote_job_id is None
@@ -72,10 +95,7 @@ class SubagentServiceReconciler:
                     # update. A restart cannot prove that dispatch finished.
                     outcome = SubagentReconciliation(
                         action=SubagentReconciliationAction.INTERRUPT,
-                        reason=(
-                            "Experiment dispatch may have stopped before its board state was saved. "
-                            "The judge must retry this work through experiment dispatch."
-                        ),
+                        reason=_UNSAVED_DISPATCH_REASON,
                     )
                 else:
                     # Backends own recovery for submitted and standalone work.

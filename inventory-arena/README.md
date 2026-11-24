@@ -4,8 +4,10 @@
 
 Arena is the agent orchestration component of the
 [Inventory Simulation and Optimization Blueprint](../README.md). It coordinates
-policy discovery through experiment services, managed developer workers, an
-automated judge, a Dashboard, and MCP tools for external managers.
+policy discovery through experiment services, managed developer agents,
+official evaluation, a read-only judge agent that reviews each evaluated
+candidate, automatic progression between those stages, a Dashboard, and MCP
+tools for external managers.
 
 - [Get started with Arena](../docs/arena/getting-started.md)
 - [Run experiments](../docs/arena/experiments.md)

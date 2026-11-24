@@ -25,7 +25,7 @@ const activitySource = [
   between("const TONE_CLASSES = {", "const APP_BASE_URL"),
   between("function jobStatusTone(", "function metricMarkup("),
   between("function jobRoleLabel(", "function conversationAuthorLabel("),
-  between("function judgeState(", "async function showExperimentDetail("),
+  between("function recordActivityRetention(", "async function showExperimentDetail("),
   between('jobContent.addEventListener("click"', "async function fetchJson("),
   between("async function resolvePermission(", "async function refresh("),
   between("function showSubagentActivity(", "function appUrl("),
@@ -244,7 +244,7 @@ function harness(jobs) {
     REFRESH_EVENTS: [],
     connectionDot: {},
     connectionLabel: {},
-    showJudgeBlockedToast: () => {},
+    showBlockedToast: () => {},
     EventSource: class {
       constructor(url) {
         this.url = url;
@@ -279,10 +279,10 @@ function harness(jobs) {
           .map((item) => item.permission_id));
         response = {
           job: { ...record.job, status: record.status },
-          judge: null,
           activity: saved.slice(-100),
           pending_permissions: saved.filter((item) => item.kind === "permission" && item.tool_status === "pending"
             && !answered.has(item.permission_id) && !record.resolved.has(item.permission_id)),
+          steering_status: { supported: false, connection_generation: null, reason: "The run is not running." },
         };
       }
       const hold = nextHold;

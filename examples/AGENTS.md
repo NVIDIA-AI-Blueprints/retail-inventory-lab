@@ -19,9 +19,10 @@ compare inventory policies. Run example commands from `examples/`.
 - Each developer must run native development evaluation before handoff: smoke
   checks and a matched parent or heuristic-baseline comparison at an appropriate
   budget. Use development seeds separate from the reserved official protocol
-  and label bounded checks. Hand off a frozen bundle and report; the judge then
-  dispatches official evaluation as managed code outside the developer job.
-  Only the official receipt supplies final Arena metrics.
+  and label bounded checks. Hand off a frozen bundle and report; Arena then
+  runs official evaluation as managed code outside the developer job, and the
+  judge reviews a valid result. Only the official receipt supplies final Arena
+  metrics, which become official when the experiment is finished.
 - Arena's shared final evaluation lives in `evaluation/`: `run.sh`,
   `evaluate_inventory_lab.py`, `evaluation_contract.py`, and `protocol.yaml`.
   Keep its settings as constants in `run.sh`: scenario
@@ -36,8 +37,9 @@ compare inventory policies. Run example commands from `examples/`.
   the handoff and regular files inside it; symlinks are rejected even when
   their targets are inside this project. Export or copy all final assets into
   this folder and use the project's Git LFS rules for tracked binary files.
-  The judge uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`
-  without choosing paths or passing `thread_id` or per-experiment settings.
+  Arena dispatches evaluation when development completes; a manual
+  `dispatch_experiment(experiment_id=..., subagent="evaluator")` likewise
+  chooses no paths and passes no `thread_id` or per-experiment settings.
   An optional `message` adds to the shared conversation received by workers
   and the judge; evaluation ignores its prose.
   Each attempt keeps `evaluation.json`, `native/`, and `settings.json`

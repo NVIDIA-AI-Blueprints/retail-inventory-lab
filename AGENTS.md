@@ -9,7 +9,8 @@ and service boundaries.
 This repository is a `uv` workspace with two primary projects:
 
 - `inventory-arena/`: the Arena service, including experiment and subagent
-  services, the judge, API, Dashboard, registries, and reusable project skills.
+  services, automatic progression with the managed ACP judge, API, Dashboard,
+  registries, and reusable project skills.
 - `inventory-lab/`: the Python package for the multi-echelon, multi-SKU
   inventory simulator, Gymnasium/TorchRL environment adapters, training
   utilities and Monte Carlo evaluation. Root `examples/` contains

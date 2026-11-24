@@ -189,7 +189,9 @@ separate checks when setting up the project's Slurm execution workflow.
 ## 4. Continue With the Arena Quickstart
 
 From the Devlab, follow [Get started with Arena](../../docs/arena/getting-started.md#install)
-to install the CLI, configure models and secrets, and initialize a project.
+to install the CLI, configure the developer and judge agents and their secrets,
+and initialize a project. The default judge runs the Codex ACP adapter with
+`OPENAI_API_KEY`.
 For the browser editor, set this before running the configuration commands:
 
 ```bash

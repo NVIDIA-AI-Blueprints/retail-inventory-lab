@@ -5,7 +5,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from collections.abc import Iterable
+from datetime import datetime
 
 from ...helpers import tool_response_json
 from ..subagents import (
@@ -13,50 +14,80 @@ from ..subagents import (
     SubagentJobStatus,
     SubagentService,
 )
+from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 from .conversation import MAX_CONVERSATION_CHARS, format_conversation
-from .models import ExperimentStatus, ExperimentSubagent, MetricValue
+from .models import Experiment, ExperimentSubagent
 from .service import (
     EXPERIMENT_ID_METADATA_KEY,
     ExperimentService,
 )
 
-if TYPE_CHECKING:
-    from ..inbox import JudgeInboxService
-
 _DISPATCH_RECEIPT_TEMPLATE = (
     "{label} is running asynchronously and linked to the experiment. Return control to the user "
-    "without waiting or polling. The judge will evaluate the completed job, and owning services "
-    "will apply the next action."
+    "without waiting or polling. Arena advances the experiment when the job ends: completed development "
+    "is evaluated, a valid evaluation is reviewed by the judge, and a stage that cannot continue is "
+    "blocked until it is retried."
 )
+_STAGE_LABELS = {"developer": "Development", "evaluator": "Evaluation", "judge": "Judge review"}
+_ALIVE_STATUSES = frozenset({SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING})
+_REVIEWING_STATUSES = frozenset({SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING})
+
+
+def experiment_activity_flags(
+    experiment: Experiment,
+    jobs: Iterable[SubagentJob],
+    pending_permission_run_ids: Iterable[str] | None = None,
+) -> dict[str, bool]:
+    """Summarize an experiment's linked work for list and detail views.
+
+    ``is_running`` covers developer and evaluator work, which can change the
+    candidate or its evidence. A judge review is reported by ``is_judging``
+    only while it is the experiment's current run and running or waiting,
+    and by ``is_review_queued`` while it is the current run and still pending,
+    for example behind ``subagents.max_concurrent``. ``is_awaiting_approval``
+    is included when pending permissions are given.
+    """
+    alive = [job for job in jobs if job.status in _ALIVE_STATUSES]
+    flags = {
+        "is_running": any(_job_role(job) != "judge" for job in alive),
+        "is_judging": any(
+            _job_role(job) == "judge"
+            and job.run_id == experiment.current_run_id
+            and job.status in _REVIEWING_STATUSES
+            for job in alive
+        ),
+        "is_review_queued": any(
+            _job_role(job) == "judge"
+            and job.run_id == experiment.current_run_id
+            and job.status is SubagentJobStatus.PENDING
+            for job in alive
+        ),
+        "is_blocked": experiment.block is not None,
+    }
+    if pending_permission_run_ids is not None:
+        awaiting = set(pending_permission_run_ids)
+        flags["is_awaiting_approval"] = any(job.run_id in awaiting for job in alive)
+    return flags
 
 
 class ExperimentOperations:
     """Expose experiment behavior without binding it to one tool transport."""
 
-    def __init__(
-        self,
-        experiments: ExperimentService,
-        subagents: SubagentService,
-        judge_inbox: JudgeInboxService | None = None,
-    ) -> None:
+    def __init__(self, experiments: ExperimentService, subagents: SubagentService) -> None:
         self._experiments: ExperimentService = experiments
         self._subagents: SubagentService = subagents
-        self._judge_inbox: JudgeInboxService | None = judge_inbox
 
     async def list_experiments(self) -> str:
         """List experiment state without repeating every conversation."""
-        active_experiment_ids = {
-            experiment_id
-            for job in self._subagents.list_jobs(alive_only=True)
-            if isinstance(
-                experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY),
-                str,
-            )
-        }
+        jobs_by_experiment: dict[str, list[SubagentJob]] = {}
+        for job in self._subagents.list_jobs(alive_only=True):
+            experiment_id = job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
+            if isinstance(experiment_id, str):
+                jobs_by_experiment.setdefault(experiment_id, []).append(job)
         payloads = [
             {
                 **experiment.model_dump(mode="json", exclude={"messages"}),
-                "is_running": experiment.id in active_experiment_ids,
+                **experiment_activity_flags(experiment, jobs_by_experiment.get(experiment.id, ())),
             }
             for experiment in self._experiments.list_all()
         ]
@@ -72,16 +103,14 @@ class ExperimentOperations:
         """Return one tracked experiment by id."""
         self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
-        is_running = bool(
-            self._subagents.list_jobs(
-                alive_only=True,
-                launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
-            )
+        jobs = self._subagents.list_jobs(
+            alive_only=True,
+            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id},
         )
         return tool_response_json({
             **experiment.model_dump(mode="json", exclude={"messages"}),
             "conversation": format_conversation(experiment.messages),
-            "is_running": is_running,
+            **experiment_activity_flags(experiment, jobs),
         })
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
@@ -89,25 +118,24 @@ class ExperimentOperations:
         messages = self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
+
+        def summaries(role: str) -> list[dict[str, object]]:
+            # Job snapshots and raw finals would repeat the full conversation.
+            # Individual results remain available through get_subagent_job.
+            return [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in jobs if _job_role(job) == role
+            ]
+
         payload = {
             "experiment": {
                 **experiment.model_dump(mode="json", exclude={"messages"}),
-                "is_running": any(
-                    job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
-                    for job in jobs
-                ),
+                **experiment_activity_flags(experiment, jobs),
             },
             "conversation": format_conversation(messages),
-            # Job snapshots and raw finals would repeat the full conversation.
-            # Individual results remain available through get_subagent_job.
-            "developer_jobs": [
-                job.model_dump(mode="json", exclude={"messages", "response"})
-                for job in jobs if job.experiment_role == "developer"
-            ],
-            "evaluator_jobs": [
-                job.model_dump(mode="json", exclude={"messages", "response"})
-                for job in jobs if job.experiment_role == "evaluator"
-            ],
+            "developer_jobs": summaries("developer"),
+            "evaluator_jobs": summaries("evaluator"),
+            "judge_jobs": summaries("judge"),
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         }
@@ -176,52 +204,39 @@ class ExperimentOperations:
     async def pause_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and return the experiment to draft."""
         await self._experiments.pause(experiment_id)
-        if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def restart_experiment(self, experiment_id: str) -> str:
         """Stop linked work and reset an experiment to a clean draft."""
         await self._experiments.restart(experiment_id)
-        if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
     async def delete_experiment(self, experiment_id: str) -> str:
         """Remove an experiment record while preserving associated artifacts."""
-        self._experiments.delete(experiment_id)
-        if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+        await self._experiments.delete(experiment_id)
         return "success"
 
     async def cancel_experiment(self, experiment_id: str) -> str:
         """Stop active experiment work and finish the experiment as failed."""
         await self._experiments.cancel(experiment_id)
-        if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
         return "success"
 
-    async def finish_experiment(
-        self,
-        experiment_id: str,
-        metrics: dict[str, MetricValue],
-    ) -> str:
-        """Use the persisted report and mark an experiment successful."""
-        self._experiments.finalize(
-            experiment_id,
-            status=ExperimentStatus.SUCCESS,
-            metrics=metrics,
-        )
-        if self._judge_inbox is not None:
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
+    async def finish_experiment(self, experiment_id: str) -> str:
+        """Promote the evaluation's provisional metrics and mark an experiment successful."""
+        await self._experiments.finish(experiment_id)
         return "success"
 
     async def block_experiment(self, experiment_id: str, message: str) -> str:
-        """Block the pending judge item for an experiment."""
-        if self._judge_inbox is None:
-            raise ValueError("Judge inbox service is unavailable.")
-        self._judge_inbox.block_experiment(experiment_id, message)
+        """Hold the experiment's current stage until a retry or another manual action."""
+        await self._experiments.block(experiment_id, message)
         return "success"
+
+    async def retry_experiment(
+        self, experiment_id: str, *, expected_block_created_at: datetime | None = None,
+    ) -> str:
+        """Clear a block and dispatch the role its stage needs, optionally only for the reviewed block."""
+        job = await self._experiments.retry(experiment_id, expected_block_created_at=expected_block_created_at)
+        return _dispatch_response(self._experiments, experiment_id, job)
 
     async def dispatch_experiment(
         self,
@@ -230,27 +245,17 @@ class ExperimentOperations:
         message: str | None = None,
         thread_id: str | None = None,
         *,
-        action_id: str | None = None,
-        message_author: str = "user",
         message_id: str | None = None,
     ) -> str:
         """Dispatch one worker role through the experiment's owning service."""
-        stage = "development" if subagent == "developer" else "evaluation"
         job = await self._experiments.dispatch(
             experiment_id,
             subagent,
             message=message,
             thread_id=thread_id,
-            action_id=action_id,
-            message_author=message_author,
             message_id=message_id,
         )
-        if self._judge_inbox is not None:
-            if subagent == "evaluator":
-                self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-            elif thread_id is not None:
-                self._judge_inbox.clear_blocked_for_thread(thread_id)
-        return _dispatch_response(self._experiments, experiment_id, job, stage.title())
+        return _dispatch_response(self._experiments, experiment_id, job, _STAGE_LABELS[subagent])
 
     async def continue_experiment_job(
         self,
@@ -264,24 +269,37 @@ class ExperimentOperations:
             run_id,
             message,
         )
-        return _dispatch_response(
-            self._experiments,
-            experiment_id,
-            job,
-            "Continuation",
-        )
+        return _dispatch_response(self._experiments, experiment_id, job, "Continuation")
+
+    async def steer_subagent(self, run_id: str, message: str, message_id: str) -> str:
+        """Send a user message to a running developer or judge without stopping it."""
+        delivery = await self._experiments.steer(run_id, content=message, message_id=message_id)
+        return tool_response_json(delivery.model_dump(mode="json"))
+
+    async def stop_and_send_subagent(self, run_id: str, message: str, message_id: str) -> str:
+        """Stop a running developer or judge and send the message to a new run of its role."""
+        job = await self._experiments.stop_and_send(run_id, content=message, message_id=message_id)
+        return _dispatch_response(self._experiments, str(job.launch_metadata[EXPERIMENT_ID_METADATA_KEY]), job)
+
+
+def _job_role(job: SubagentJob) -> object:
+    """Return a job's experiment role without rejecting legacy metadata."""
+    return job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
 
 
 def _dispatch_response(
     service: ExperimentService,
     experiment_id: str,
     job: SubagentJob,
-    label: str,
+    label: str | None = None,
 ) -> str:
+    role = _job_role(job)
     return tool_response_json(
         {
             "experiment": service.get(experiment_id).model_dump(mode="json"),
             "job": job.model_dump(mode="json"),
-            "message": _DISPATCH_RECEIPT_TEMPLATE.format(label=label),
+            "message": _DISPATCH_RECEIPT_TEMPLATE.format(
+                label=label or _STAGE_LABELS.get(role if isinstance(role, str) else "", "The job"),
+            ),
         }
     )

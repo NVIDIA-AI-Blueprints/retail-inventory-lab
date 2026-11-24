@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -40,6 +41,13 @@ from ...errors import SubagentPermissionError
 from ...models import SubagentActivityKind, SubagentPermissionOption
 from ..protocol import SubagentActivitySink, SubagentActivityUpdate
 
+# Agents flatten a permission request's `_meta` into keyword arguments. Codex
+# marks approvals for MCP tool calls with this key.
+_MCP_TOOL_APPROVAL_META_KEY = "is_mcp_tool_approval"
+# Codex reports MCP tool calls with this title prefix: `mcp.<server>.<tool>`.
+_MCP_TOOL_TITLE_PREFIX = "mcp."
+_DECLINE_OPTION_ID = "decline"
+
 
 @dataclass(slots=True)
 class _PendingPermission:
@@ -50,8 +58,22 @@ class _PendingPermission:
     resolution: asyncio.Future[str]
 
 
+@dataclass(frozen=True, slots=True)
+class _ToolCallInfo:
+    """What a turn's tool call reported before any permission request names it by ID."""
+
+    server: str | None
+    title: str | None
+
+
 class _ACPBackendClient:
-    """Client callbacks used by command-launched ACP subagents."""
+    """Client callbacks used by command-launched ACP subagents.
+
+    Approvals for tools of MCP servers that Arena added to a session are
+    granted once, whatever the policy. Under the ``deny`` policy every other
+    request is declined with the agent's least disruptive reject option, and
+    the session is marked as declined for its current turn.
+    """
 
     def __init__(self, permission_policy: Literal["ask", "allow_once", "deny"]) -> None:
         self._permission_policy: Literal["ask", "allow_once", "deny"] = permission_policy
@@ -60,6 +82,12 @@ class _ACPBackendClient:
         self._sessions_with_progress: set[str] = set()
         self._activity_sink: SubagentActivitySink | None = None
         self._pending_permissions: dict[str, _PendingPermission] = {}
+        # Tool calls reported during each session's current turn, by tool call ID.
+        self._tool_calls: dict[str, dict[str, _ToolCallInfo]] = {}
+        # MCP server names that Arena itself added to each session.
+        self._injected_mcp_servers: dict[str, frozenset[str]] = {}
+        # Sessions whose current turn had a request declined by the deny policy.
+        self._declined_sessions: set[str] = set()
 
     def on_connect(self, conn: object) -> None:
         """Accept the ACP connection callback."""
@@ -94,6 +122,8 @@ class _ACPBackendClient:
                 self._emit(session_id, SubagentActivityKind.PROGRESS, "Agent is working")
             return
         if isinstance(update, (ToolCallStart, ToolCallProgress, ToolCallUpdate)):
+            # A later permission request may name this call only by its ID.
+            self._remember_tool_call(session_id, update)
             label = _tool_call_label(update)
             status = _enum_value(update.status) if update.status is not None else "unknown"
             self._emit(
@@ -143,34 +173,118 @@ class _ACPBackendClient:
         options: list[PermissionOption],
         **kwargs: object,
     ) -> RequestPermissionResponse:
-        """Apply a static policy or wait for a Dashboard permission choice."""
-        del kwargs
+        """Apply a static policy or wait for a Dashboard permission choice.
+
+        ``kwargs`` holds the request's flattened ``_meta``. An approval for a
+        tool of an MCP server that Arena added to this session is granted once.
+        """
+        mcp_tool_approval = kwargs.get(_MCP_TOOL_APPROVAL_META_KEY) is True
+        label = self._permission_label(session_id, tool_call)
+        if mcp_tool_approval and self._is_injected_server_call(session_id, tool_call):
+            allow_once = next((option for option in options if option.kind == "allow_once"), None)
+            if allow_once is not None:
+                return self._select(session_id, tool_call, label, allow_once, "allowed_once")
+
         if self._permission_policy == "ask":
             return await self._request_user_permission(session_id, tool_call, options)
 
-        selected = next(
-            (option for option in options if self._permission_policy == "allow_once" and option.kind == "allow_once"),
-            None,
-        )
-        label = _tool_call_label(tool_call)
-        if selected is not None:
-            self._emit(
-                session_id,
-                SubagentActivityKind.PERMISSION,
-                label,
-                tool_call_id=tool_call.tool_call_id,
-                tool_status="allowed_once",
-            )
-            return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=selected.option_id))
+        if self._permission_policy == "allow_once":
+            selected = next((option for option in options if option.kind == "allow_once"), None)
+            if selected is not None:
+                return self._select(session_id, tool_call, label, selected, "allowed_once")
+            self._emit_permission(session_id, tool_call, label, "denied")
+            return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
 
+        # Decline without cancelling the turn where the agent offers that choice.
+        # Rejecting an MCP tool approval fails only that tool call.
+        self._declined_sessions.add(session_id)
+        decline = _reject_once_option(options) if mcp_tool_approval else _decline_option(options)
+        if decline is not None:
+            return self._select(session_id, tool_call, label, decline, "denied")
+        self._emit_permission(session_id, tool_call, label, "denied")
+        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+    def _select(
+        self,
+        session_id: str,
+        tool_call: ToolCallUpdate,
+        label: str,
+        option: PermissionOption,
+        tool_status: str,
+    ) -> RequestPermissionResponse:
+        """Record an automatic choice and return it to the agent."""
+        self._emit_permission(session_id, tool_call, label, tool_status)
+        return RequestPermissionResponse(outcome=AllowedOutcome(outcome="selected", option_id=option.option_id))
+
+    def _emit_permission(self, session_id: str, tool_call: ToolCallUpdate, label: str, tool_status: str) -> None:
+        """Report an automatic permission decision as activity."""
         self._emit(
             session_id,
             SubagentActivityKind.PERMISSION,
             label,
             tool_call_id=tool_call.tool_call_id,
-            tool_status="denied",
+            tool_status=tool_status,
         )
-        return RequestPermissionResponse(outcome=DeniedOutcome(outcome="cancelled"))
+
+    def _permission_label(self, session_id: str, tool_call: ToolCallUpdate) -> str:
+        """Label a request with its tool call's reported title when the request has none."""
+        if not (tool_call.title and tool_call.title.strip()):
+            known = self._tool_calls.get(session_id, {}).get(tool_call.tool_call_id)
+            if known is not None and known.title:
+                return known.title
+        return _tool_call_label(tool_call)
+
+    def _is_injected_server_call(self, session_id: str, tool_call: ToolCallUpdate) -> bool:
+        """Return whether an MCP approval targets a server that Arena added to this session.
+
+        The request names the server itself when the agent cannot correlate it
+        with a reported tool call; otherwise its tool call ID was reported earlier.
+        """
+        server = _mcp_server_name(tool_call)
+        if server is None:
+            known = self._tool_calls.get(session_id, {}).get(tool_call.tool_call_id)
+            server = None if known is None else known.server
+        return server is not None and server in self._injected_mcp_servers.get(session_id, frozenset())
+
+    def _remember_tool_call(
+        self, session_id: str, update: ToolCallStart | ToolCallProgress | ToolCallUpdate,
+    ) -> None:
+        """Keep a reported tool call's MCP server and title for later permission requests."""
+        calls = self._tool_calls.setdefault(session_id, {})
+        previous = calls.get(update.tool_call_id)
+        server = _mcp_server_name(update) or (None if previous is None else previous.server)
+        title = update.title.strip() if update.title and update.title.strip() else None
+        calls[update.tool_call_id] = _ToolCallInfo(
+            server=server,
+            title=title or (None if previous is None else previous.title),
+        )
+
+    def set_injected_mcp_servers(self, session_id: str, names: Iterable[str]) -> None:
+        """Record the MCP servers that Arena added to a session."""
+        self._injected_mcp_servers[session_id] = frozenset(names)
+
+    def begin_turn(self, session_id: str) -> None:
+        """Start tracking declines and tool calls for a session's next turn."""
+        self._declined_sessions.discard(session_id)
+        self._tool_calls.pop(session_id, None)
+
+    def declined_during_turn(self, session_id: str) -> bool:
+        """Return whether the deny policy declined a request during the session's current turn."""
+        return session_id in self._declined_sessions
+
+    def forget_session(self, session_id: str) -> None:
+        """Drop every per-session record for a released session."""
+        self.cancel_permissions(session_id)
+        self._session_output.pop(session_id, None)
+        self._session_output_message_ids.pop(session_id, None)
+        self._sessions_with_progress.discard(session_id)
+        self._tool_calls.pop(session_id, None)
+        self._injected_mcp_servers.pop(session_id, None)
+        self._declined_sessions.discard(session_id)
+
+    def emit_progress(self, session_id: str, message: str) -> None:
+        """Report a backend-level progress note for a session."""
+        self._emit(session_id, SubagentActivityKind.PROGRESS, message)
 
     async def _request_user_permission(
         self,
@@ -377,6 +491,48 @@ class _ACPBackendClient:
                 permission_options=permission_options,
             ),
         )
+
+
+def _mcp_server_name(update: ToolCallStart | ToolCallProgress | ToolCallUpdate) -> str | None:
+    """Return the MCP server a tool call or approval names, when it names one.
+
+    Codex reports MCP tool calls with ``rawInput.server`` and the title
+    ``mcp.<server>.<tool>``. An approval it cannot correlate with a reported
+    tool call names the server in ``rawInput.serverName``.
+    """
+    raw_input: object = update.raw_input
+    if isinstance(raw_input, dict):
+        for key in ("server", "serverName"):
+            value: object = raw_input.get(key)
+            if isinstance(value, str) and value:
+                return value
+    title = (update.title or "").strip()
+    if title.startswith(_MCP_TOOL_TITLE_PREFIX):
+        server, separator, tool = title.removeprefix(_MCP_TOOL_TITLE_PREFIX).partition(".")
+        if server and separator and tool:
+            return server
+    return None
+
+
+def _reject_once_option(options: list[PermissionOption]) -> PermissionOption | None:
+    """Return the first one-time reject option; persistent rejections are never chosen."""
+    return next((option for option in options if option.kind == "reject_once"), None)
+
+
+def _decline_option(options: list[PermissionOption]) -> PermissionOption | None:
+    """Prefer a reject option that lets the turn continue without the action.
+
+    Codex offers ``decline`` ("No, continue without running it") for some
+    requests and only ``cancel`` for others; cancelling ends the turn.
+    """
+    rejects = [option for option in options if option.kind == "reject_once"]
+    for option in rejects:
+        if option.option_id.lower() == _DECLINE_OPTION_ID or _DECLINE_OPTION_ID in option.name.lower():
+            return option
+    for option in rejects:
+        if "continue" in option.name.lower():
+            return option
+    return rejects[0] if rejects else None
 
 
 def _content_text(content: object) -> str:

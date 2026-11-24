@@ -24,9 +24,15 @@ const markdownSource = source.slice(
   source.indexOf("function renderMarkdown("),
   source.indexOf("function renderArtifactActions("),
 );
-const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "SUCCESS", "FAIL"].map((status) => ({
+const boardRules = vm.createContext({});
+vm.runInContext(
+  fs.readFileSync(path.join(__dirname, "../inventory_arena/services/api/static/board.js"), "utf8")
+    .replace(/\bexport\s+/g, ""),
+  boardRules,
+);
+const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "JUDGE", "SUCCESS", "FAIL"].map((status) => ({
   status,
-  label: status === "EVALUATE" ? "Evaluation" : status,
+  label: { EVALUATE: "Evaluation", JUDGE: "Judge" }[status] ?? status,
   description: `Experiments in ${status}`,
   tone: "info",
 }));
@@ -49,6 +55,7 @@ test("evaluation has its own column and retains cards when terminal columns are 
     },
     board,
     boardControls: null,
+    isDropStatus: boardRules.isDropStatus,
     escapeHtml: metrics.escapeHtml,
     statusPill: (status) => `<span>${metrics.escapeHtml(status.label)}</span>`,
     experimentActivity: () => ({ className: "activity-led--active", label: "Active subagent" }),
@@ -60,7 +67,7 @@ test("evaluation has its own column and retains cards when terminal columns are 
 
   context.renderKanban();
 
-  assert.equal((board.innerHTML.match(/<section /g) ?? []).length, 5);
+  assert.equal((board.innerHTML.match(/<section /g) ?? []).length, 6);
   const sections = board.innerHTML.split("<section ");
   const evaluation = sections.find((section) => section.includes('aria-labelledby="EVALUATE-heading"'));
   assert.match(evaluation, /id="EVALUATE-heading"[^>]*>Evaluation</);
@@ -72,7 +79,7 @@ test("evaluation has its own column and retains cards when terminal columns are 
   for (const status of ["DRAFT", "DEVELOP", "EVALUATE", "FAIL"]) {
     assert.match(board.innerHTML, new RegExp(`data-drop-status="${status}"`));
   }
-  assert.doesNotMatch(board.innerHTML, /data-drop-status="SUCCESS"/);
+  assert.doesNotMatch(board.innerHTML, /data-drop-status="(?:SUCCESS|JUDGE)"/);
 
   context.toggleKanbanColumn("EVALUATE");
   assert.equal(context.state.collapsedStatuses.has("EVALUATE"), true);
@@ -101,7 +108,9 @@ function detailHarness(activity, jobDetail) {
     formatDate: (value) => value,
     statusPill: (status) => `<span>${metrics.escapeHtml(status.label)}</span>`,
     jobStatusTone: () => "done",
-    ACTIVITY_TONE_CLASSES: { done: "done", failed: "failed", judging: "judging" },
+    LIVE_JOB_STATUSES: ["PENDING", "RUNNING", "WAITING"],
+    TONE_CLASSES: { neutral: "neutral", info: "info", warning: "warning", success: "success", danger: "danger" },
+    ACTIVITY_TONE_CLASSES: { running: "running", done: "done", failed: "failed", judging: "judging" },
     renderArtifactActions: () => "",
     mergeJobActivity: (_existing, activityItems) => activityItems,
     renderJobActivity: () => "",
@@ -150,7 +159,7 @@ test("conversation shows active evaluation and preserves run details", async () 
     experiment,
     developer_jobs: [developerJob],
     evaluator_jobs: [evaluationJob],
-  }, { job: evaluationJob, activity: [], judge: null });
+  }, { job: evaluationJob, activity: [] });
 
   await context.showExperimentDetail(experiment.id);
 
@@ -195,7 +204,7 @@ test("older evaluator agent jobs preserve their original prompt and backend", as
     created_at: experiment.created_at,
     launch_metadata: { experiment_job_role: "evaluator" },
   };
-  const { context } = detailHarness({}, { job: legacyJob, activity: [], judge: null });
+  const { context } = detailHarness({}, { job: legacyJob, activity: [] });
 
   await context.showJobDetail(legacyJob.run_id);
 
@@ -299,7 +308,7 @@ test("developer job details omit the sidebar conversation and retain execution o
     created_at: experiment.created_at, launch_metadata: {}, response: "Policy exported.",
     messages: [{ id: "user-1", author: "user", content: "Train this policy.", created_at: experiment.created_at }],
   };
-  const { context } = detailHarness({}, { job, activity: [], judge: null });
+  const { context } = detailHarness({}, { job, activity: [] });
 
   await context.showJobDetail(job.run_id);
 

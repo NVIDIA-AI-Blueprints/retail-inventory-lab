@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { confirmAction } from "./confirmation.js";
-import { attachExperimentBoard, canMoveExperiment } from "./board.js";
+import { attachExperimentBoard, canMoveExperiment, isDropStatus } from "./board.js";
 import { requestDispatch } from "./dispatch.js";
 
 const metrics = window.DashboardMetrics;
@@ -53,8 +53,7 @@ const REFRESH_EVENTS = [
   "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
-  "experiments.judge-blocked",
-  "experiments.judge-resumed",
+  "experiments.blocked",
   "subagents.job-scheduled",
   "subagents.job-start",
   "subagents.job-end",
@@ -83,6 +82,13 @@ const state = {
   conversationDrafts: {},
   expandedConversationMessages: new Set(),
   submittingMessageFor: null,
+  retryingExperimentId: null,
+  // The latest failed retry, shown until its block is replaced.
+  retryFeedback: null,
+  // Live-message drafts, feedback, and the pending request, by run ID.
+  steeringDrafts: {},
+  steeringFeedback: {},
+  submittingSteeringFor: null,
 };
 
 let boardControls;
@@ -144,6 +150,13 @@ function toneClass(tone) {
 
 function statusPill(status) {
   return `<span class="status-pill ${toneClass(status.tone)}">${escapeHtml(status.label)}</span>`;
+}
+
+/** Return a lifecycle status's column label, such as "Judge" for JUDGE. */
+function statusLabel(status) {
+  const value = String(status ?? "");
+  return state.statuses.find((item) => item.status === value)?.label
+    ?? value.charAt(0) + value.slice(1).toLowerCase();
 }
 
 function jobStatusTone(status) {
@@ -433,23 +446,71 @@ function updateJobActivityContent(options) {
 }
 
 function metricMarkup(experiment) {
-  const markup = metrics.metricMarkup(experiment, state.definitions);
+  // Metrics pending review fill a card only while it has no official metrics.
+  const provisional = !metrics.hasMetricValues(experiment, state.definitions)
+    && metrics.hasProvisionalMetrics(experiment, state.definitions);
+  const markup = metrics.metricMarkup(experiment, state.definitions, { provisional });
+  const label = provisional
+    ? `<span class="metric-pending-label" data-metric-pending-label>${escapeHtml(provisionalMetricsLabel(experiment))}</span>`
+    : "";
   return markup
-    ? `<div class="mt-3 flex flex-wrap gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">${markup}</div>`
+    ? `<div class="mt-3 flex flex-wrap gap-3 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-white/10 dark:text-slate-400">${label}${markup}</div>`
     : "";
 }
 
+/** Name unofficial metrics honestly: only a Judge-stage evaluation awaits review. */
+function provisionalMetricsLabel(experiment) {
+  if (experiment.status === "JUDGE") return "Pending review";
+  return experiment.status === "FAIL" ? "Not approved" : "Not reviewed";
+}
+
+// Block reasons can hold long agent output; previews keep toasts and card names short.
+const BLOCK_REASON_PREVIEW_CHARS = 200;
+
+/** Return a one-line preview of a block reason, ending with an ellipsis when shortened. */
+function previewReason(reason) {
+  const text = String(reason ?? "").replace(/\s+/g, " ").trim();
+  return text.length > BLOCK_REASON_PREVIEW_CHARS
+    ? `${text.slice(0, BLOCK_REASON_PREVIEW_CHARS - 1).trimEnd()}…`
+    : text;
+}
+
+/**
+ * Describe a stage block, such as "Blocked in Judge: The evaluation was altered."
+ *
+ * With `preview`, a long reason is shortened; the drawer banner and tooltips keep the full text.
+ */
+function blockedSummary(experiment, { preview = false } = {}) {
+  const block = experiment.block;
+  const summary = `Blocked in ${statusLabel(block?.stage ?? experiment.status)}`;
+  if (!block?.reason) return summary;
+  return `${summary}: ${preview ? previewReason(block.reason) : block.reason}`;
+}
+
+/** Return the activity LED class, its accessible label, and an optional full-text tooltip. */
 function experimentActivity(experiment) {
-  if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Judge action blocked" };
+  if (experiment.is_blocked) {
+    return {
+      className: "activity-led--blocked",
+      label: blockedSummary(experiment, { preview: true }),
+      title: blockedSummary(experiment),
+    };
+  }
   if (experiment.is_awaiting_approval) return { className: "activity-led--approval", label: "User approval required" };
+  // A judge run can also count as active work, so review is reported first.
+  if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge reviewing" };
+  // A review queued behind other subagent work has not started yet.
+  if (experiment.is_review_queued) return { className: "activity-led--judging", label: "Review queued" };
   if (experiment.is_running) return { className: "activity-led--active", label: "Active work" };
-  if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge evaluating" };
   return { className: "", label: "No active work" };
 }
 
 function renderExperimentCard(experiment, status) {
+  const cardState = renderCardState(experiment);
   const activity = experimentActivity(experiment);
-  const activityLed = `<span class="activity-led ${activity.className}" role="img" aria-label="${activity.label}" title="${activity.label}"></span>`;
+  // The LED is decorative only when the card text restates it; a pending approval outranks the review text.
+  const restated = Boolean(cardState) && activity.className !== "activity-led--approval";
+  const activityLed = activityLedMarkup(activity, { decorative: restated });
   return `
     <button
       type="button"
@@ -467,11 +528,35 @@ function renderExperimentCard(experiment, status) {
       <span class="mt-2 block truncate font-mono text-[11px] text-slate-400" title="${escapeHtml(experiment.id)}">
         ${escapeHtml(experiment.id)}
       </span>
+      ${cardState}
       ${metricMarkup(experiment)}
       <span class="mt-3 block text-xs text-slate-400" title="${escapeHtml(formatDate(experiment.updated_at))}">
         Updated ${escapeHtml(relativeTime(experiment.updated_at))}
       </span>
     </button>`;
+}
+
+/** Render an activity LED; when visible text states the same thing, the LED is decorative. */
+function activityLedMarkup(activity, { decorative = false } = {}) {
+  const label = escapeHtml(activity.label);
+  const name = decorative ? 'aria-hidden="true"' : `role="img" aria-label="${label}"`;
+  return `<span class="activity-led ${activity.className}" ${name} title="${escapeHtml(activity.title ?? activity.label)}"></span>`;
+}
+
+/** Spell out a blocked stage, with a preview of its reason, or a running or queued judge review on a board card. */
+function renderCardState(experiment) {
+  if (experiment.is_blocked) {
+    // The card's text is part of its button's accessible name, so it holds a preview; the tooltip has the full reason.
+    const preview = escapeHtml(blockedSummary(experiment, { preview: true }));
+    return `<span class="experiment-card__state experiment-card__state--blocked" data-card-blocked title="${escapeHtml(blockedSummary(experiment))}">${preview}</span>`;
+  }
+  if (experiment.is_judging) {
+    return '<span class="experiment-card__state experiment-card__state--judging" data-card-judging>Judge reviewing…</span>';
+  }
+  if (experiment.is_review_queued) {
+    return '<span class="experiment-card__state experiment-card__state--judging" data-card-review-queued>Review queued…</span>';
+  }
+  return "";
 }
 
 function renderKanban() {
@@ -491,8 +576,12 @@ function renderKanban() {
     const cards = experiments.length
       ? experiments.map((experiment) => renderExperimentCard(experiment, status)).join("")
       : '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-400 dark:border-white/10 dark:text-slate-500">No experiments</p>';
+    // Columns reached only through automatic progression, such as Judge, are not drop targets.
+    const dropTarget = isDropStatus(status.status)
+      ? `data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}"`
+      : "";
     return `
-      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" ${status.status === "SUCCESS" ? "" : `data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}"`} aria-labelledby="${escapeHtml(status.status)}-heading">
+      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" ${dropTarget} aria-labelledby="${escapeHtml(status.status)}-heading">
         <header class="mb-3 px-1 pb-1">
           <div class="flex items-center justify-between gap-2">
             <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
@@ -650,8 +739,7 @@ function renderFamilyTree() {
   lineageSummary.textContent = `${state.experiments.length} experiment${state.experiments.length === 1 ? "" : "s"} · ${rootCount} root${rootCount === 1 ? "" : "s"} · Drag to pan · Scroll to zoom`;
   const cards = state.experiments.map((experiment) => {
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const activity = experimentActivity(experiment);
-    const activityLed = `<span class="activity-led ${activity.className}" role="img" aria-label="${activity.label}" title="${activity.label}"></span>`;
+    const activityLed = activityLedMarkup(experimentActivity(experiment));
     return `
       <article
         class="lineage-card"
@@ -868,11 +956,11 @@ function renderMetricEvolution(hierarchy) {
     .attr("aria-label", (node) => metrics.pointLabel(node, definition))
     .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.metrics[definition.key])})`);
 
-  points.filter((node) => node.data.is_running && !node.data.is_blocked)
+  points.filter((node) => node.data.is_running && !node.data.is_judging && !node.data.is_blocked)
     .append("circle")
     .attr("class", "running-halo")
     .attr("r", 15);
-  points.filter((node) => node.data.is_judging && !node.data.is_running && !node.data.is_blocked)
+  points.filter((node) => node.data.is_judging && !node.data.is_blocked)
     .append("circle")
     .attr("class", "judging-halo")
     .attr("r", 15);
@@ -970,26 +1058,38 @@ async function showArtifact(kind) {
 
 function jobRoleLabel(job) {
   // Persisted jobs retain their lifecycle role across backend changes.
-  return job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : job.subagent;
+  const role = job.launch_metadata?.experiment_job_role;
+  if (role === "evaluator") return "Evaluation";
+  return role === "judge" ? "Judge" : job.subagent;
 }
 
 function conversationAuthorLabel(author) {
-  return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge" }[author]
+  return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge", arena: "Arena" }[author]
     ?? author.charAt(0).toUpperCase() + author.slice(1);
+}
+
+/** Label a message's author and, for a message sent to a running agent, its recipient, such as "User → Judge". */
+function conversationMessageLabel(message) {
+  const author = conversationAuthorLabel(message.author);
+  const recipient = steeringRecipientLabel(message.recipient);
+  return recipient ? `${author} → ${recipient}` : author;
 }
 
 /** Render final messages and active-worker placeholders in the same conversation. */
 function renderConversationMessage(message, pending = false) {
-  const label = conversationAuthorLabel(message.author);
-  const avatar = ["user", "developer", "evaluator", "judge"].includes(message.author) ? message.author : "agent";
+  const label = conversationMessageLabel(message);
+  // Arena authors automatic notices, such as send-backs and failures.
+  const avatar = ["user", "developer", "evaluator", "judge", "arena"].includes(message.author) ? message.author : "agent";
   const messageKey = `${state.selectedExperimentId ?? ""}:${message.id ?? message.run_id ?? `pending:${message.author}`}`;
   const contentId = `message-content-${encodeURIComponent(messageKey)}`;
   const expanded = state.expandedConversationMessages?.has(messageKey) ?? false;
   const content = message.author === "evaluator" && !pending
     ? renderMarkdown(message.content) : escapeHtml(message.content);
   const tag = message.run_id ? "button" : "div";
+  const runLabel = message.author === "arena"
+    ? "View related run details" : `View ${conversationAuthorLabel(message.author)} run details`;
   const attributes = message.run_id
-    ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="View ${escapeHtml(label)} run details"`
+    ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="${escapeHtml(runLabel)}"`
     : "";
   return `
     <li class="conversation-message${message.author === "user" ? " conversation-message--user" : ""}" data-author="${avatar}">
@@ -1030,23 +1130,44 @@ function toggleConversationMessage(button) {
   button.textContent = expanded ? "Less" : "More";
 }
 
+/** Report whether a judge review is running or queued as the experiment's current run. */
+function hasCurrentReview(experiment) {
+  return Boolean(experiment?.is_judging || experiment?.is_review_queued);
+}
+
+/**
+ * Return the experiment's live developer, evaluation, and judge runs, oldest first, with their roles.
+ *
+ * Without listed judge jobs, a running or queued review is represented by the experiment's current run.
+ */
+function activeExperimentRuns(activity) {
+  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? []), ...(activity.judge_jobs ?? [])];
+  const runs = jobs.filter((job) => ["PENDING", "RUNNING", "WAITING"].includes(job.status))
+    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at))
+    .map((job) => ({ job, role: job.launch_metadata?.experiment_job_role ?? job.subagent }));
+  const experiment = activity.experiment ?? {};
+  if (hasCurrentReview(experiment) && !experiment.is_blocked && !runs.some(({ role }) => role === "judge")) {
+    const listed = runs.some(({ job }) => job.run_id === experiment.current_run_id);
+    const status = experiment.is_judging ? "RUNNING" : "PENDING";
+    runs.push({ job: { run_id: listed ? null : experiment.current_run_id ?? null, status }, role: "judge" });
+  }
+  return runs;
+}
+
 function renderConversation(activity) {
   const messages = [...(activity.messages ?? [])]
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
-  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? [])];
-  const activeJobs = jobs.filter((job) => ["PENDING", "RUNNING", "WAITING"].includes(job.status))
-    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
   const rendered = messages.map((message) => renderConversationMessage(message));
-  for (const job of activeJobs) {
+  for (const { job, role } of activeExperimentRuns(activity)) {
+    let content = role === "judge" ? "Reviewing…" : "Working…";
+    if (job.status === "WAITING") content = "Waiting for approval…";
+    else if (job.status === "PENDING") content = "Queued…";
     rendered.push(renderConversationMessage({
-      author: job.launch_metadata?.experiment_job_role ?? job.subagent,
-      content: job.status === "WAITING" ? "Waiting for approval…" : job.status === "PENDING" ? "Queued…" : "Working…",
+      author: role,
+      content,
       created_at: job.started_at ?? job.created_at,
       run_id: job.run_id,
     }, true));
-  }
-  if (activity.experiment.is_judging && !activity.experiment.is_blocked) {
-    rendered.push(renderConversationMessage({ author: "judge", content: "Reviewing…" }, true));
   }
   return `
     <section class="mt-6" aria-labelledby="conversation-heading">
@@ -1056,10 +1177,16 @@ function renderConversation(activity) {
     </section>`;
 }
 
-function renderConversationComposer(experiment) {
+function renderConversationComposer(experiment, activity = { experiment }) {
   const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
   const submitting = state.submittingMessageFor === experiment.id;
-  const canDispatch = !experiment.is_running && !experiment.is_judging;
+  const canDispatch = !experiment.is_running && !hasCurrentReview(experiment);
+  // A running developer or judge accepts live messages from its run details; a queued run has not started.
+  const agentRun = canDispatch ? null : activeExperimentRuns(activity)
+    .find(({ job, role }) => job.run_id && ["RUNNING", "WAITING"].includes(job.status) && steeringRecipientLabel(role));
+  const runLink = agentRun
+    ? ` <button type="button" data-job-run-id="${escapeHtml(agentRun.job.run_id)}" class="font-semibold text-nvidia-dark underline underline-offset-2 hover:text-nvidia dark:text-nvidia">Message the running ${escapeHtml(steeringRecipientLabel(agentRun.role))} now</button>`
+    : "";
   return `
     <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>
       <label for="experiment-message" class="mb-2 block text-sm font-medium">Message</label>
@@ -1068,57 +1195,123 @@ function renderConversationComposer(experiment) {
         <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
         <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canDispatch ? " disabled" : ""}>Send to developer</button>
       </div>
-      ${canDispatch ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.</p>'}
+      ${canDispatch ? "" : `<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.${runLink}</p>`}
       <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
     </form>`;
 }
 
-function judgeState(judge) {
-  if (!judge) return { label: "Not queued", tone: ACTIVITY_TONE_CLASSES.done };
-  if (judge.block) return { label: "Blocked", tone: ACTIVITY_TONE_CLASSES.failed };
-  if (judge.consumed_at) return { label: "Completed", tone: ACTIVITY_TONE_CLASSES.done };
-  return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
+// Mirrors the per-generation limits that ExperimentService applies to automatic progression.
+const PROGRESSION_LIMITS = { evaluationSendBacks: 3, reviewSendBacks: 3, judgeReruns: 1 };
+
+/** Show the automatic send-backs used in this generation while they can apply, or once any was used. */
+function renderSendBackCounts(experiment) {
+  const counts = [
+    ["Evaluation send-backs", experiment.evaluation_send_backs ?? 0, PROGRESSION_LIMITS.evaluationSendBacks,
+      "Failed or invalid evaluations returned to the developer in this generation."],
+    ["Review send-backs", experiment.review_send_backs ?? 0, PROGRESSION_LIMITS.reviewSendBacks,
+      "Judge reviews that returned the experiment to the developer in this generation."],
+  ];
+  if (experiment.judge_reruns) {
+    counts.push(["Judge reruns", experiment.judge_reruns, PROGRESSION_LIMITS.judgeReruns,
+      "Reviews restarted because the previous judge run ended without a lifecycle action."]);
+  }
+  const progressing = ["DEVELOP", "EVALUATE", "JUDGE"].includes(experiment.status);
+  if (!progressing && counts.every(([, count]) => !count)) return "";
+  return `
+    <ul class="mt-3 flex flex-wrap gap-2" aria-label="Automatic send-backs" data-send-back-counts>${counts.map(([label, count, limit, description]) => `
+      <li class="status-pill ${count >= limit ? TONE_CLASSES.warning : TONE_CLASSES.neutral}" title="${escapeHtml(description)}">${escapeHtml(label)} ${escapeHtml(count)}/${escapeHtml(limit)}</li>`).join("")}
+    </ul>`;
 }
 
-function renderBlockedJudgeItems(items) {
-  if (!items.length) return "";
-  const blockedItem = items[0];
-  const kindLabels = {
-    judge_requested: "Judge requested human attention",
-    judge_error: "Judge execution failed",
-  };
-  const recoveryLabel = "Rerun judge";
+const RETRY_ACTIONS = {
+  developer: {
+    label: "Retry development",
+    message: "Arena will clear the block and resume the developer with the experiment conversation.",
+  },
+  evaluator: {
+    label: "Retry evaluation",
+    message: "Arena will clear the block and run the configured evaluation on the current policy bundle again.",
+  },
+  judge: {
+    label: "Retry review",
+    message: "Arena will clear the block and start a new judge review with a fresh action allowance.",
+  },
+};
+
+/** Identify one block so a retry error is not shown for a later block. */
+function retryBlockKey(experiment) {
+  return `${experiment.id}:${experiment.block?.stage ?? ""}:${experiment.block?.created_at ?? ""}`;
+}
+
+/** Explain why automatic progression stopped and offer the retry that the blocked stage needs. */
+function renderExperimentBlock(experiment) {
+  const block = experiment.block ?? (experiment.is_blocked ? { stage: experiment.status, reason: "" } : null);
+  if (!block) return "";
+  const retry = RETRY_ACTIONS[block.retry_role];
+  const retrying = state.retryingExperimentId === experiment.id;
+  const feedback = state.retryFeedback?.key === retryBlockKey(experiment) ? state.retryFeedback.message : "";
+  const reason = block.reason
+    ? ` <span class="whitespace-pre-wrap break-words">${escapeHtml(block.reason)}</span>`
+    : "";
   return `
-    <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
+    <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10" data-experiment-block aria-labelledby="experiment-block-title">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div class="flex items-start gap-3">
+        <div class="flex min-w-0 items-start gap-3">
           <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
-          <div>
-            <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
-            <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
+          <div class="min-w-0">
+            <p class="text-sm text-red-800 dark:text-red-200"><strong id="experiment-block-title" class="font-semibold">Blocked in ${escapeHtml(statusLabel(block.stage))}${reason ? ":" : ""}</strong>${reason}</p>
+            <p class="mt-1 text-xs text-red-700 dark:text-red-300/80">Automatic progression is paused until this stage is retried or another action replaces it.</p>
+            ${block.created_at ? `<p class="mt-1 text-xs text-red-700/80 dark:text-red-300/70">Blocked <time datetime="${escapeHtml(block.created_at)}">${escapeHtml(formatDate(block.created_at))}</time></p>` : ""}
           </div>
         </div>
-        <div class="shrink-0 sm:text-right">
-          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">${recoveryLabel}</wa-button>
-          <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
-        </div>
+        ${retry ? `
+          <div class="shrink-0 sm:text-right">
+            <button type="button" data-retry-experiment-id="${escapeHtml(experiment.id)}" class="rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-wait disabled:opacity-60"${retrying ? ' disabled aria-busy="true"' : ""}>${retrying ? "Retrying…" : escapeHtml(retry.label)}</button>
+            <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-retry-feedback role="status" aria-live="polite">${escapeHtml(feedback)}</p>
+          </div>` : ""}
       </div>
-      <div class="mt-4 space-y-3">${items.map((item) => {
-        const block = item.block;
-        const subagent = item.payload?.subagent ?? "subagent";
-        return `
-          <article class="rounded-lg border border-red-200 bg-white p-3 dark:border-red-500/20 dark:bg-[#1e1e1e]">
-            <p class="text-xs font-semibold uppercase tracking-wide text-red-600 dark:text-red-400">${escapeHtml(kindLabels[block.kind] ?? "Manual recovery required")}</p>
-            <p class="mt-2 text-sm font-medium text-slate-900 dark:text-white">${escapeHtml(block.message)}</p>
-            <dl class="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2 dark:text-slate-400">
-              <div><dt class="font-medium text-slate-400">Affected job</dt><dd class="mt-0.5">${escapeHtml(subagent)}</dd></div>
-              <div><dt class="font-medium text-slate-400">Blocked at</dt><dd class="mt-0.5">${escapeHtml(formatDate(block.blocked_at))}</dd></div>
-              ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
-            </dl>
-            <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
-          </article>`;
-      }).join("")}</div>
     </section>`;
+}
+
+/** Show official metrics, then metrics from the latest valid evaluation that are not official. */
+function renderExperimentMetrics(experiment) {
+  if (!state.definitions.length) return "";
+  const official = `
+    <section class="mt-6" aria-labelledby="official-metrics-heading">
+      <h2 id="official-metrics-heading" class="mb-3 text-sm font-semibold">Official metrics</h2>
+      <div class="grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
+    </section>`;
+  if (!metrics.hasProvisionalMetrics(experiment, state.definitions)) return official;
+  const label = provisionalMetricsLabel(experiment);
+  const note = {
+    JUDGE: "From the latest valid evaluation. They become official only if the experiment finishes successfully; until then the leaderboard and metric evolution do not use them.",
+    FAIL: "From the latest valid evaluation. The experiment ended without approving them, so the leaderboard and metric evolution do not use them.",
+  }[experiment.status]
+    ?? "From the latest valid evaluation. Their review stopped, so they cannot become official; the next development run replaces them. The leaderboard and metric evolution do not use them.";
+  return `${official}
+    <section class="mt-6" data-provisional-metrics aria-labelledby="provisional-metrics-heading">
+      <h2 id="provisional-metrics-heading" class="text-sm font-semibold">${escapeHtml(label)}</h2>
+      <p class="mb-3 mt-1 text-xs text-slate-500 dark:text-slate-400">${note}</p>
+      <div class="grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions, { provisional: true })}</div>
+    </section>`;
+}
+
+/** Show whether the experiment is blocked or has a judge review running or queued, or other work running. */
+function experimentStateIndicator(experiment) {
+  if (experiment.is_blocked) {
+    return '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>';
+  }
+  // A judge run can also count as active work, so review is reported first.
+  if (experiment.is_judging) {
+    return '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judge reviewing</span>';
+  }
+  if (experiment.is_review_queued) {
+    return '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400" data-review-queued><span class="h-2 w-2 rounded-full bg-blue-500"></span>Review queued</span>';
+  }
+  if (experiment.is_running) {
+    return '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>';
+  }
+  return "";
 }
 
 /**
@@ -1199,6 +1392,262 @@ function newJobActivityHistory() {
   };
 }
 
+// Live messages reach ACP agent runs only; the process evaluator has no session to steer.
+const STEERING_RECIPIENTS = { developer: "Developer", judge: "Judge" };
+
+const STEERING_OUTCOME_LABELS = {
+  pending: "Sending…",
+  // The agent reports only that it accepted the message, not that it read or followed it.
+  injected: "Accepted by the running agent",
+  promptRequired: "Not delivered to this run",
+  unconfirmed: "Delivery unconfirmed",
+  startedNewTurn: "The agent started a turn Arena did not request",
+};
+
+const JUDGE_ACTION_LABELS = {
+  finish_experiment: "Finished the experiment",
+  cancel_experiment: "Cancelled the experiment",
+  dispatch_experiment: "Sent the experiment back to the developer",
+  block_experiment: "Blocked the experiment",
+};
+
+/** End text with exactly one sentence mark so reasons can be followed by more guidance. */
+function asSentence(text) {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** Return the recipient label for a developer or judge role, or null for roles that cannot be steered. */
+function steeringRecipientLabel(role) {
+  return Object.hasOwn(STEERING_RECIPIENTS, role ?? "") ? STEERING_RECIPIENTS[role] : null;
+}
+
+function jobStageLabel(job) {
+  const role = job.launch_metadata?.experiment_job_role;
+  if (role === "evaluator") return "Evaluation";
+  return role === "judge" ? "Review" : "Development";
+}
+
+const JUDGE_SEND_BACK_FAILED_LABEL = "Requested another development round; the send-back limit failed the experiment";
+const JUDGE_SEND_BACK_REQUESTED_LABEL = "Requested another development round";
+
+/**
+ * Label a judge send-back by what it did: past the send-back limit, Arena fails the experiment instead.
+ *
+ * A saved `outcome` decides. Without it, a failed experiment whose send-backs are used and whose loaded runs
+ * show no development after the action was failed by the limit; when the runs are not loaded, only the request
+ * is certain.
+ */
+function judgeSendBackLabel(experiment, action) {
+  if (action.outcome === "failed") return JUDGE_SEND_BACK_FAILED_LABEL;
+  if (action.outcome || experiment.status !== "FAIL") return JUDGE_ACTION_LABELS.dispatch_experiment;
+  if ((experiment.review_send_backs ?? 0) < PROGRESSION_LIMITS.reviewSendBacks) return JUDGE_ACTION_LABELS.dispatch_experiment;
+  const activity = state.selectedActivity?.experiment?.id === experiment.id ? state.selectedActivity : null;
+  if (!activity) return JUDGE_SEND_BACK_REQUESTED_LABEL;
+  const appliedAt = Date.parse(action.applied_at);
+  const developedAfter = (activity.developer_jobs ?? []).some((job) => Date.parse(job.created_at) >= appliedAt);
+  return developedAfter ? JUDGE_ACTION_LABELS.dispatch_experiment : JUDGE_SEND_BACK_FAILED_LABEL;
+}
+
+/** Show a judge run's lifecycle action while it is the experiment's latest recorded action. */
+function renderJudgeAction(job) {
+  if (job.launch_metadata?.experiment_job_role !== "judge") return "";
+  const experiment = state.experiments?.find((item) => item.id === job.launch_metadata?.experiment_id);
+  const action = experiment?.judge_action;
+  if (!action || action.run_id !== job.run_id) return "";
+  let label = Object.hasOwn(JUDGE_ACTION_LABELS, action.tool) ? JUDGE_ACTION_LABELS[action.tool] : action.tool;
+  if (action.tool === "dispatch_experiment") label = judgeSendBackLabel(experiment, action);
+  const time = action.applied_at ? ` · ${escapeHtml(formatDate(action.applied_at))}` : "";
+  return `<div><dt class="text-xs text-slate-400">Lifecycle action</dt><dd class="mt-1">${escapeHtml(label)}${time}</dd></div>`;
+}
+
+/** Label a delivery outcome without claiming that the agent read or followed the message. */
+function steeringOutcomeLabel(delivery) {
+  if (delivery.outcome === "failed") return delivery.reason ? `Not delivered: ${delivery.reason}` : "Not delivered";
+  return Object.hasOwn(STEERING_OUTCOME_LABELS, delivery.outcome ?? "")
+    ? STEERING_OUTCOME_LABELS[delivery.outcome]
+    : "Delivery unconfirmed";
+}
+
+function steeringOutcomeTone(outcome) {
+  if (outcome === "pending") return ACTIVITY_TONE_CLASSES.running;
+  if (outcome === "injected") return TONE_CLASSES.success;
+  if (outcome === "failed" || outcome === "startedNewTurn") return TONE_CLASSES.danger;
+  return TONE_CLASSES.warning;
+}
+
+/** Merge delivery records by message ID, keeping each one's newest state, in the order they were sent. */
+function mergeSteeringDeliveries(existing, updates) {
+  const time = (value) => {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? -Infinity : parsed;
+  };
+  const merged = new Map(existing.map((delivery) => [delivery.message_id, delivery]));
+  for (const update of updates) {
+    const current = merged.get(update.message_id);
+    // A redelivered or older state never replaces a newer one; a settled state replaces a pending one.
+    const newer = !current || time(update.updated_at) > time(current.updated_at)
+      || (time(update.updated_at) === time(current.updated_at) && current.outcome === "pending");
+    if (newer) merged.set(update.message_id, update);
+  }
+  return [...merged.values()].sort((left, right) => time(left.created_at) - time(right.created_at));
+}
+
+function renderSteeringDelivery(delivery) {
+  // A failed delivery's reason is part of its label; other outcomes show theirs as detail.
+  const detail = delivery.outcome !== "failed" && delivery.reason
+    ? `<p class="mt-1 text-xs text-slate-500 dark:text-slate-400">${escapeHtml(delivery.reason)}</p>`
+    : "";
+  return `
+    <li class="rounded-lg border border-slate-200 p-3 dark:border-white/10" data-steering-message-id="${escapeHtml(delivery.message_id)}" data-steering-outcome="${escapeHtml(delivery.outcome)}">
+      <p class="whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-200">${escapeHtml(delivery.content)}</p>
+      <div class="mt-2 flex flex-wrap items-center gap-2">
+        <span class="inline-flex max-w-full rounded-md px-2 py-0.5 text-[11px] font-semibold break-words ${steeringOutcomeTone(delivery.outcome)}" data-steering-outcome-label>${escapeHtml(steeringOutcomeLabel(delivery))}</span>
+        ${delivery.created_at ? `<time class="text-[10px] text-slate-400" datetime="${escapeHtml(delivery.created_at)}">${escapeHtml(formatDate(delivery.created_at))}</time>` : ""}
+      </div>
+      ${detail}
+    </li>`;
+}
+
+/** Render a live run's composer, or an explicit Stop and send when the run cannot be steered. */
+function renderSteeringComposer(job, recipient, steeringStatus) {
+  const runId = job.run_id;
+  const supported = steeringStatus?.supported === true;
+  const submitting = state.submittingSteeringFor === runId;
+  const draft = state.steeringDrafts?.[runId]?.content ?? "";
+  const feedback = submitting ? "Sending…" : state.steeringFeedback?.[runId] ?? "";
+  const disabled = submitting ? " disabled" : "";
+  const reason = steeringStatus?.reason?.trim();
+  const unavailable = reason ? `: ${escapeHtml(asSentence(reason))}` : ".";
+  const help = supported
+    ? '<p id="job-steering-help" class="mt-2 text-xs text-slate-500 dark:text-slate-400">Arena sends this to the current turn without stopping it. The agent decides when to act on it.</p>'
+    : `<p id="job-steering-help" data-steering-unavailable class="mt-2 text-xs text-amber-700 dark:text-amber-300">Live messages are unavailable for this run${unavailable} Stop and send stops the current turn and sends your message in a new one.</p>`;
+  const action = supported
+    ? `<button type="submit" data-steer-run class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${disabled}>Send to ${escapeHtml(recipient)}</button>`
+    : `<button type="button" data-stop-and-send class="rounded-lg border border-red-300 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-50 dark:border-red-500/40 dark:text-red-300 dark:hover:bg-red-500/10"${disabled}>Stop and send</button>`;
+  return `
+    <form class="conversation-composer" data-steering-form data-steering-run-id="${escapeHtml(runId)}" data-steering-mode="${supported ? "steer" : "stop-and-send"}"${submitting ? ' aria-busy="true"' : ""}>
+      <label for="job-steering-message" class="mb-2 block text-sm font-medium">Message the running ${escapeHtml(recipient)}</label>
+      <textarea id="job-steering-message" data-steering-message rows="3" placeholder="Add guidance for the agent." aria-describedby="job-steering-help"${disabled}>${escapeHtml(draft)}</textarea>
+      ${help}
+      <div class="mt-3 flex flex-wrap justify-end gap-2">${action}</div>
+      <p data-steering-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite">${escapeHtml(feedback)}</p>
+    </form>`;
+}
+
+/**
+ * Keep a message that was still being written when its run ended, and offer to add it to the experiment
+ * conversation, which the next run receives.
+ */
+function renderUnsentSteeringDraft(job) {
+  const runId = job.run_id;
+  const content = state.steeringDrafts?.[runId]?.content ?? "";
+  if (!content.trim() || !job.launch_metadata?.experiment_id) return "";
+  const submitting = state.submittingSteeringFor === runId;
+  const disabled = submitting ? " disabled" : "";
+  const feedback = submitting ? "Adding…" : state.steeringFeedback?.[runId] ?? "";
+  return `
+    <section class="conversation-composer" data-steering-unsent="${escapeHtml(runId)}" aria-labelledby="job-steering-unsent-heading"${submitting ? ' aria-busy="true"' : ""}>
+      <h4 id="job-steering-unsent-heading" class="text-sm font-medium">Unsent message</h4>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">This run ended before your message was sent. Add it to the experiment conversation so the next run receives it.</p>
+      <p class="mt-2 whitespace-pre-wrap break-words rounded-lg border border-slate-200 p-3 text-sm text-slate-700 dark:border-white/10 dark:text-slate-200" data-steering-unsent-content>${escapeHtml(content)}</p>
+      <div class="mt-3 flex flex-wrap justify-end gap-2">
+        <button type="button" data-discard-unsent-steering class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${disabled}>Discard</button>
+        <button type="button" data-add-unsent-steering class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${disabled}>Add to experiment conversation</button>
+      </div>
+      <p data-steering-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite">${escapeHtml(feedback)}</p>
+    </section>`;
+}
+
+/** Render the messages sent to a run and, while a developer or judge run is live, a composer for more. */
+function renderJobSteeringContent(detail) {
+  const job = detail?.job;
+  if (!job) return "";
+  const recipient = steeringRecipientLabel(job.launch_metadata?.experiment_job_role);
+  const composer = Boolean(recipient) && LIVE_JOB_STATUSES.includes(job.status);
+  const unsent = recipient && !composer ? renderUnsentSteeringDraft(job) : "";
+  const deliveries = job.steering ?? [];
+  if (!composer && !unsent && !deliveries.length) return "";
+  const list = deliveries.length
+    ? `<ol id="job-steering-deliveries" class="mt-3 space-y-3" aria-label="Messages sent to this run" aria-live="polite">${deliveries.map(renderSteeringDelivery).join("")}</ol>`
+    : "";
+  return `
+    <h3 id="job-steering-heading" class="text-sm font-semibold">Live messages</h3>
+    ${list}
+    ${composer ? renderSteeringComposer(job, recipient, detail.steering_status) : unsent}`;
+}
+
+/** Return a selector for a focused steering control so a new rendering can focus its replacement. */
+function steeringFocusSelector(element) {
+  return ["[data-steer-run]", "[data-stop-and-send]"].find((selector) => element.matches?.(selector))
+    ?? "[data-steering-message]";
+}
+
+/** Capture the steering composer's focus, selection, and scroll position before it is rendered again. */
+function captureSteeringView() {
+  const form = jobContent.querySelector?.("[data-steering-form]");
+  const field = form?.querySelector("[data-steering-message]");
+  if (!field) return null;
+  const focused = globalThis.document?.activeElement;
+  return {
+    runId: form.dataset.steeringRunId,
+    focus: focused && form.contains(focused) ? steeringFocusSelector(focused) : null,
+    selectionStart: field.selectionStart,
+    selectionEnd: field.selectionEnd,
+    scrollTop: field.scrollTop,
+  };
+}
+
+/** Restore the composer's view; with `focusComposer`, focus the message field even if focus was lost. */
+function restoreSteeringView(view, { focusComposer = false } = {}) {
+  const form = jobContent.querySelector?.("[data-steering-form]");
+  const field = form?.querySelector("[data-steering-message]");
+  if (!field) {
+    // When the run ends while its composer has focus, focus moves to the kept message's action.
+    if (view?.focus) jobContent.querySelector?.("[data-steering-unsent] [data-add-unsent-steering]")?.focus({ preventScroll: true });
+    return;
+  }
+  const sameRun = view?.runId === form.dataset.steeringRunId;
+  if (sameRun) field.scrollTop = view.scrollTop;
+  let selector = null;
+  if (sameRun && view.focus) selector = view.focus;
+  else if (focusComposer) selector = "[data-steering-message]";
+  if (!selector) return;
+  const target = form.querySelector(selector) ?? field;
+  if (target.disabled) return;
+  target.focus({ preventScroll: true });
+  if (target === field && sameRun && view.selectionStart != null) {
+    field.setSelectionRange(view.selectionStart, view.selectionEnd);
+  }
+}
+
+/** Render the open run's live messages again without losing the composer's draft, focus, or selection. */
+function updateJobSteering(options) {
+  const section = jobContent.querySelector?.("#job-steering");
+  if (!section || !state.selectedJobDetail) return;
+  const view = captureSteeringView();
+  const content = renderJobSteeringContent(state.selectedJobDetail);
+  section.hidden = !content;
+  section.innerHTML = content;
+  restoreSteeringView(view, options);
+}
+
+/** Show updated delivery states and leave the composer, and any text being typed, untouched. */
+function updateJobSteeringDeliveries() {
+  const list = jobContent.querySelector?.("#job-steering-deliveries");
+  const deliveries = state.selectedJobDetail?.job?.steering ?? [];
+  if (list && deliveries.length) list.innerHTML = deliveries.map(renderSteeringDelivery).join("");
+  else updateJobSteering();
+}
+
+/** Save a delivery's newest state on the open run, and return whether the open run changed. */
+function recordSteeringDelivery(runId, delivery) {
+  const detail = state.selectedJobDetail;
+  if (!delivery?.message_id || !detail?.job || detail.job.run_id !== runId) return false;
+  const steering = mergeSteeringDeliveries(detail.job.steering ?? [], [delivery]);
+  state.selectedJobDetail = { ...detail, job: { ...detail.job, steering } };
+  return true;
+}
+
 async function showJobDetail(runId, { preserveScroll = false } = {}) {
   const refreshInPlace = preserveScroll && jobDialog.open && state.selectedJobId === runId;
   state.selectedJobId = runId;
@@ -1225,38 +1674,47 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     // Entries between those already received and this page were missed, for example while disconnected.
     const pageStart = latestPage.length ? Math.min(...latestPage.map((item) => item.sequence)) : 0;
     const missedBefore = highest && pageStart > highest + 1 ? pageStart : null;
+    // Live delivery states can be newer than a response computed before they arrived.
+    const previousSteering = refreshInPlace && previousDetail?.job?.run_id === runId
+      ? previousDetail.job.steering ?? [] : [];
     // Merge the latest page so loaded earlier pages and live updates survive refreshes.
     const normalizedDetail = {
-      ...detail, activity: mergeJobActivity(state.selectedJobActivity, latestPage),
+      ...detail,
+      job: detail.job && {
+        ...detail.job, steering: mergeSteeringDeliveries(previousSteering, detail.job.steering ?? []),
+      },
+      activity: mergeJobActivity(state.selectedJobActivity, latestPage),
     };
     if (refreshInPlace && !retentionChanged && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
     const scrollTop = refreshInPlace ? jobContent.scrollTop : 0;
     const activityView = refreshInPlace ? captureJobActivityView() : null;
-    const { job, judge, activity } = normalizedDetail;
+    const steeringView = refreshInPlace ? captureSteeringView() : null;
+    const { job, activity } = normalizedDetail;
     state.selectedJobDetail = normalizedDetail;
     state.selectedJobActivity = activity;
     activityHistory.pendingPermissions = detail.pending_permissions ?? [];
-    const judgeStatus = judgeState(judge);
+    const steering = renderJobSteeringContent(normalizedDetail);
     jobDialog.label = `${jobRoleLabel(job)} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
         <header>
           <div class="flex flex-wrap items-center gap-2">
             <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
-            <span class="status-pill ${judgeStatus.tone}">Judge: ${escapeHtml(judgeStatus.label)}</span>
           </div>
           <p class="mt-3 break-all font-mono text-xs text-slate-400">${escapeHtml(job.run_id)}</p>
         </header>
         <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div><dt class="text-xs text-slate-400">Stage</dt><dd class="mt-1">${job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : "Development"}</dd></div>
+          <div><dt class="text-xs text-slate-400">Stage</dt><dd class="mt-1">${jobStageLabel(job)}</dd></div>
           <div><dt class="text-xs text-slate-400">Backend</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
           <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(job.created_at))}</dd></div>
           <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
           <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
+          ${renderJudgeAction(job)}
         </dl>
         ${renderJobActivity(state.selectedJobActivity, job, activityHistory)}
+        <section id="job-steering" aria-labelledby="job-steering-heading"${steering ? "" : " hidden"}>${steering}</section>
         <section>
           <h3 class="text-sm font-semibold">Input</h3>
           ${job.prompt ? `<p class="mt-3 text-xs font-medium uppercase tracking-wide text-slate-400">${job.subagent === "evaluator" ? "Execution request" : "Prompt"}</p>${detailBlock(job.prompt)}` : ""}
@@ -1271,31 +1729,11 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
             <div><dt class="text-xs text-slate-400">Parent / resolution run</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.parent_run_id ?? "None")} / ${escapeHtml(job.resolution_run_id ?? "None")}</dd></div>
           </dl>
         </section>
-        <section>
-          <h3 class="text-sm font-semibold">Judge lifecycle</h3>
-          ${judge ? `
-            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
-              <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
-            </dl>
-            ${judge.block ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Blocked reason</p>
-              ${jsonDetailBlock(judge.block)}` : ""}
-            ${judge.output != null ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Judge output</p>
-              ${detailBlock(judge.output, "No output text returned")}` : ""}
-            ${judge.error != null ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Judge error</p>
-              ${detailBlock(judge.error)}` : ""}
-            <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
-              <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
-              ${jsonDetailBlock(judge.payload)}
-            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge evaluation has been queued for this job.</p>'}
-        </section>
       </article>`;
     if (refreshInPlace) jobContent.scrollTop = scrollTop;
     if (activityView) restoreJobActivityView(activityView);
     else scrollJobActivityToBottom();
+    if (steeringView) restoreSteeringView(steeringView);
     if (missedBefore && await fillJobActivityGap(activityHistory, highest, missedBefore)) updateJobActivityContent();
   } catch (requestError) {
     if (state.selectedJobActivityHistory !== activityHistory) return;
@@ -1330,12 +1768,12 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const canDelete = !experiment.is_running && !experiment.is_judging;
+    const canDelete = !experiment.is_running && !hasCurrentReview(experiment);
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experimentStateIndicator(experiment)}</div>
           <div class="text-right">
             <div class="flex flex-wrap justify-end gap-2">
               ${renderArtifactActions(activity)}
@@ -1345,10 +1783,11 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
           </div>
         </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
-        ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
+        ${renderSendBackCounts(experiment)}
+        ${renderExperimentBlock(experiment)}
         ${renderConversation(activity)}
-        ${renderConversationComposer(experiment)}
-        <div class="mt-6 grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
+        ${renderConversationComposer(experiment, activity)}
+        ${renderExperimentMetrics(experiment)}
       </article>`;
     updateConversationMessageLimits();
     const conversationLog = detailContent.querySelector("[data-conversation-log]");
@@ -1416,7 +1855,7 @@ async function sendConversationMessage(form, dispatchDeveloper = false) {
       currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
       const experiment = state.selectedActivity?.experiment;
       const sendButton = currentForm.querySelector("[data-send-developer]");
-      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running || experiment?.is_judging);
+      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running || hasCurrentReview(experiment));
     }
   }
 }
@@ -1457,9 +1896,9 @@ detailContent.addEventListener("click", (event) => {
     deleteExperiment(deleteTarget);
     return;
   }
-  const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
-  if (resumeTarget) {
-    resumeJudgeItem(resumeTarget);
+  const retryTarget = event.target.closest("[data-retry-experiment-id]");
+  if (retryTarget) {
+    retryExperimentStage(retryTarget);
     return;
   }
   const artifactTarget = event.target.closest("[data-artifact-kind]");
@@ -1474,6 +1913,29 @@ detailContent.addEventListener("click", (event) => {
 detailDrawer.addEventListener("wa-after-show", updateConversationMessageLimits);
 
 jobContent.addEventListener("click", (event) => {
+  // Explicit buttons also work in embeds that disable native form submission.
+  const steerTarget = event.target.closest("[data-steer-run]");
+  if (steerTarget) {
+    event.preventDefault();
+    sendSteeringMessage(steerTarget.closest("[data-steering-form]"));
+    return;
+  }
+  const stopTarget = event.target.closest("[data-stop-and-send]");
+  if (stopTarget) {
+    event.preventDefault();
+    stopAndSendSteeringMessage(stopTarget.closest("[data-steering-form]"));
+    return;
+  }
+  const addUnsentTarget = event.target.closest("[data-add-unsent-steering]");
+  if (addUnsentTarget) {
+    addUnsentSteeringDraft(addUnsentTarget.closest("[data-steering-unsent]")?.dataset.steeringUnsent);
+    return;
+  }
+  const discardUnsentTarget = event.target.closest("[data-discard-unsent-steering]");
+  if (discardUnsentTarget) {
+    discardUnsentSteeringDraft(discardUnsentTarget.closest("[data-steering-unsent]")?.dataset.steeringUnsent);
+    return;
+  }
   const permissionTarget = event.target.closest("[data-permission-option-id]");
   if (permissionTarget) {
     resolvePermission(permissionTarget);
@@ -1481,6 +1943,23 @@ jobContent.addEventListener("click", (event) => {
   }
   if (event.target.closest("[data-show-earlier-activity]")) showEarlierJobActivity();
   else if (event.target.closest("[data-load-earlier-activity]")) loadEarlierJobActivity();
+});
+
+jobContent.addEventListener("submit", (event) => {
+  const form = event.target.closest("[data-steering-form]");
+  if (!form) return;
+  event.preventDefault();
+  // Stop and send always asks for confirmation, so only live steering submits a form.
+  if (form.dataset.steeringMode === "steer") sendSteeringMessage(form);
+});
+
+jobContent.addEventListener("input", (event) => {
+  const field = event.target.closest("[data-steering-message]");
+  const runId = field?.closest("[data-steering-form]")?.dataset.steeringRunId;
+  if (!runId) return;
+  state.steeringDrafts ??= {};
+  // Edited text is a new message, so it receives a new message ID when sent.
+  state.steeringDrafts[runId] = { content: field.value };
 });
 
 jobDialog.addEventListener("wa-after-hide", (event) => {
@@ -1491,6 +1970,8 @@ jobDialog.addEventListener("wa-after-hide", (event) => {
   state.selectedJobDetail = null;
   state.selectedJobActivity = [];
   state.selectedJobActivityHistory = null;
+  // Drafts wait for the next opening; delivery outcomes stay listed with the run's messages.
+  state.steeringFeedback = {};
 });
 
 async function fetchJson(url, options = undefined) {
@@ -1500,26 +1981,84 @@ async function fetchJson(url, options = undefined) {
     const detail = body.detail;
     const message = typeof detail === "string" ? detail
       : detail?.error ?? (Array.isArray(detail) ? detail.map((item) => item.msg).join("; ") : null);
-    throw new Error(message ?? `Request failed: ${response.status}`);
+    const error = new Error(message ?? `Request failed: ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return response.json();
 }
 
-async function resumeJudgeItem(button) {
-  const eventId = button.dataset.resumeJudgeEventId;
-  const feedback = button.parentElement?.querySelector("[data-resume-judge-feedback]");
+const RETRY_BLOCK_CHANGED_MESSAGE = "The block changed. Review it before retrying.";
+
+/** Report on the experiment's current block that it changed since the user confirmed a retry. */
+function showRetryBlockChanged(experimentId) {
+  const latest = state.selectedActivity?.experiment;
+  if (latest?.id !== experimentId || !latest.block) return;
+  state.retryFeedback = { key: retryBlockKey(latest), message: RETRY_BLOCK_CHANGED_MESSAGE };
+  const feedback = detailContent.querySelector?.("[data-retry-feedback]");
+  if (feedback) feedback.textContent = RETRY_BLOCK_CHANGED_MESSAGE;
+}
+
+/** After confirmation, clear a stage block and dispatch the role that the blocked stage needs. */
+async function retryExperimentStage(button) {
+  const experimentId = button.dataset.retryExperimentId;
+  const experiment = state.selectedActivity?.experiment;
+  const retry = experiment?.id === experimentId ? RETRY_ACTIONS[experiment.block?.retry_role] : null;
+  if (!retry || state.retryingExperimentId) return;
+  const key = retryBlockKey(experiment);
+  const confirmed = await confirmAction(`${retry.label}?`, retry.message, retry.label);
+  if (!confirmed || state.retryingExperimentId) return;
+  // A refresh while the dialog was open may show a different block, which needs its own confirmation.
+  const latest = state.selectedActivity?.experiment;
+  if (latest?.id !== experimentId || retryBlockKey(latest) !== key) {
+    showRetryBlockChanged(experimentId);
+    return;
+  }
+  const hadFocus = button === globalThis.document?.activeElement;
+  state.retryingExperimentId = experimentId;
+  state.retryFeedback = null;
   button.disabled = true;
-  button.setAttribute("loading", "");
-  if (feedback) feedback.textContent = "Requeueing…";
+  button.setAttribute("aria-busy", "true");
+  button.textContent = "Retrying…";
+  let failure = "";
+  let blockChanged = false;
+  // Arena rejects the retry with 409 when the block it would clear is no longer the confirmed one.
+  const expected = experiment.block?.created_at;
+  const options = expected
+    ? {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ expected_block_created_at: expected }),
+    }
+    : { method: "POST" };
   try {
-    await fetchJson(appUrl(`api/judge-inbox/${encodeURIComponent(eventId)}/resume`), { method: "POST" });
-    if (feedback) feedback.textContent = "Requeued.";
-    await refresh();
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/retry`), options);
   } catch (requestError) {
-    button.disabled = false;
-    if (feedback) feedback.textContent = requestError.message;
+    failure = requestError.message;
+    blockChanged = requestError.status === 409;
+    state.retryFeedback = { key, message: failure };
   } finally {
-    button.removeAttribute("loading");
+    state.retryingExperimentId = null;
+  }
+  if (!failure || blockChanged) await refresh();
+  // A conflict whose refresh shows another block reports the change on that block instead of the old error.
+  const refreshed = state.selectedActivity?.experiment;
+  if (blockChanged && refreshed?.id === experimentId && refreshed.block && retryBlockKey(refreshed) !== key) {
+    state.retryFeedback = { key: retryBlockKey(refreshed), message: RETRY_BLOCK_CHANGED_MESSAGE };
+  }
+  // A refresh may have replaced the banner, or removed it once the block cleared.
+  const current = detailContent.querySelector?.("[data-retry-experiment-id]");
+  const shown = state.selectedActivity?.experiment;
+  if (current && shown?.id === experimentId && current.dataset.retryExperimentId === experimentId) {
+    current.disabled = false;
+    current.removeAttribute("aria-busy");
+    current.textContent = (RETRY_ACTIONS[shown.block?.retry_role] ?? retry).label;
+    const feedback = current.parentElement?.querySelector("[data-retry-feedback]");
+    if (feedback) feedback.textContent = state.retryFeedback?.key === retryBlockKey(shown) ? state.retryFeedback.message : "";
+    if (hadFocus) current.focus();
+  } else if (hadFocus) {
+    // The retried work appears in the conversation once the block clears.
+    detailContent.querySelector?.("[data-conversation-log]")?.focus();
   }
 }
 
@@ -1550,8 +2089,8 @@ async function moveExperiment(experimentId, targetStatus) {
       const confirmed = await confirmAction(
         restarting ? "Restart experiment?" : "Cancel experiment?",
         restarting
-          ? "Active jobs will stop, recorded metrics and evaluation will be cleared, and the experiment will move to Draft. Associated files will be kept."
-          : "All active development and evaluation jobs will be cancelled and the experiment will move to Failed.",
+          ? "Active jobs will stop, official and pending-review metrics, the evaluation, and send-back counts will be cleared, and the experiment will move to Draft. Associated files will be kept."
+          : "All active development, evaluation, and judge review jobs will be cancelled and the experiment will move to Failed.",
         restarting ? "Restart experiment" : "Cancel experiment",
       );
       if (!confirmed) {
@@ -1644,6 +2183,166 @@ async function resolvePermission(button) {
   }
 }
 
+// These outcomes leave the message undelivered; it is already in the experiment conversation for the next run.
+const UNDELIVERED_STEERING_OUTCOMES = new Set(["failed", "promptRequired"]);
+const UNDELIVERED_STEERING_NOTE = "Your message stays in the experiment conversation and will reach the next run.";
+
+const STOP_AND_SEND_MESSAGES = {
+  developer: "This stops the Developer's current turn and resumes its thread with your message. Work in progress in the current turn is interrupted.",
+  judge: "This stops the Judge's current turn and starts a new review with your message. Work in progress in the current turn is interrupted.",
+};
+
+/** Keep a steering error or result for the run so it survives the composer being rendered again. */
+function setSteeringFeedback(runId, message) {
+  state.steeringFeedback ??= {};
+  state.steeringFeedback[runId] = message;
+  const form = jobContent.querySelector?.("[data-steering-form]");
+  const feedback = form?.dataset.steeringRunId === runId ? form.querySelector("[data-steering-feedback]") : null;
+  if (feedback) feedback.textContent = message;
+}
+
+/** Return the composer's run, text, and focus, or null when nothing should be sent. */
+function steeringRequest(form) {
+  const runId = form?.dataset.steeringRunId;
+  if (!runId || state.submittingSteeringFor) return null;
+  const field = form.querySelector("[data-steering-message]");
+  const content = field?.value ?? "";
+  if (!content.trim()) {
+    setSteeringFeedback(runId, "Enter a message to send.");
+    field?.focus();
+    return null;
+  }
+  return { runId, content, focused: form.contains(globalThis.document?.activeElement) };
+}
+
+/**
+ * Return the draft for a request. An unchanged draft keeps its message ID across retries and a switch to
+ * Stop and send, so Arena records the message once.
+ */
+function steeringDraft(runId, content) {
+  state.steeringDrafts ??= {};
+  let draft = state.steeringDrafts[runId];
+  if (!draft || draft.content !== content) {
+    draft = { content };
+    state.steeringDrafts[runId] = draft;
+  }
+  draft.messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return draft;
+}
+
+/** Disable the composer while its request is pending; the submitting state also survives a new rendering. */
+function startSteeringRequest(runId) {
+  state.submittingSteeringFor = runId;
+  setSteeringFeedback(runId, "");
+  if (state.selectedJobId === runId) updateJobSteering();
+}
+
+function finishSteeringRequest(runId, message, focusComposer) {
+  state.submittingSteeringFor = null;
+  setSteeringFeedback(runId, message);
+  if (state.selectedJobId === runId) updateJobSteering({ focusComposer });
+}
+
+/** Send a message to the running agent's current turn without stopping it. */
+async function sendSteeringMessage(form) {
+  const request = steeringRequest(form);
+  if (!request) return;
+  const { runId, content, focused } = request;
+  const draft = steeringDraft(runId, content);
+  startSteeringRequest(runId);
+  let message = "";
+  try {
+    const delivery = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}/steer`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, message_id: draft.messageId }),
+    });
+    recordSteeringDelivery(runId, delivery);
+    // Arena recorded the message in the experiment conversation before delivery, so it is never sent again.
+    delete state.steeringDrafts[runId];
+    if (UNDELIVERED_STEERING_OUTCOMES.has(delivery?.outcome)) {
+      message = `${asSentence(steeringOutcomeLabel(delivery))} ${UNDELIVERED_STEERING_NOTE}`;
+    }
+  } catch (requestError) {
+    // The draft keeps its message ID, so retrying a request that did reach Arena does not send it twice.
+    message = requestError.message;
+  } finally {
+    finishSteeringRequest(runId, message, focused);
+  }
+}
+
+/** After confirmation, stop the run's current turn and send the message in a new run, then open that run. */
+async function stopAndSendSteeringMessage(form) {
+  const request = steeringRequest(form);
+  if (!request) return;
+  const { runId, content, focused } = request;
+  const role = state.selectedJobDetail?.job?.launch_metadata?.experiment_job_role;
+  const confirmed = await confirmAction(
+    "Stop and send?",
+    STOP_AND_SEND_MESSAGES[role] ?? STOP_AND_SEND_MESSAGES.developer,
+    "Stop and send",
+  );
+  if (!confirmed || state.submittingSteeringFor) return;
+  const draft = steeringDraft(runId, content);
+  startSteeringRequest(runId);
+  let message = "";
+  let replacementRunId = null;
+  try {
+    const response = await fetchJson(appUrl(`api/subagent-jobs/${encodeURIComponent(runId)}/stop-and-send`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, message_id: draft.messageId }),
+    });
+    replacementRunId = response?.job?.run_id ?? null;
+    delete state.steeringDrafts[runId];
+  } catch (requestError) {
+    message = requestError.message;
+  }
+  // Open the new run only while its predecessor is still the one on screen.
+  const showReplacement = replacementRunId && jobDialog.open && state.selectedJobId === runId;
+  state.submittingSteeringFor = null;
+  setSteeringFeedback(runId, message);
+  if (showReplacement) await showJobDetail(replacementRunId);
+  else if (state.selectedJobId === runId) updateJobSteering({ focusComposer: focused });
+  if (replacementRunId) await refresh();
+}
+
+/** Add a message kept from an ended run to the experiment conversation, where the next run receives it. */
+async function addUnsentSteeringDraft(runId) {
+  const job = state.selectedJobDetail?.job;
+  const experimentId = job?.launch_metadata?.experiment_id;
+  const content = state.steeringDrafts?.[runId]?.content ?? "";
+  if (!runId || job.run_id !== runId || !experimentId || !content.trim() || state.submittingSteeringFor) return;
+  // A draft whose earlier request may have reached Arena keeps its message ID, so Arena records it once.
+  const draft = steeringDraft(runId, content);
+  startSteeringRequest(runId);
+  let message = "";
+  let added = false;
+  try {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/messages`), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, message_id: draft.messageId }),
+    });
+    delete state.steeringDrafts[runId];
+    added = true;
+  } catch (requestError) {
+    message = requestError.message;
+  }
+  finishSteeringRequest(runId, message, false);
+  // The added message appears in the experiment conversation after the refresh.
+  if (added) await refresh();
+  else jobContent.querySelector?.("[data-steering-unsent] [data-add-unsent-steering]")?.focus({ preventScroll: true });
+}
+
+/** Drop a message kept from an ended run without recording it. */
+function discardUnsentSteeringDraft(runId) {
+  if (!runId || state.submittingSteeringFor === runId) return;
+  delete state.steeringDrafts?.[runId];
+  setSteeringFeedback(runId, "");
+  if (state.selectedJobId === runId) updateJobSteering();
+}
+
 /** Render up to one more batch of loaded rows above the earliest rendered row. */
 function showEarlierJobActivity() {
   const activityHistory = state.selectedJobActivityHistory;
@@ -1725,37 +2424,40 @@ function scheduleRefresh() {
   state.refreshTimer = window.setTimeout(refresh, 250);
 }
 
-function showJudgeBlockedToast(event) {
-  let experimentId = null;
-  let message = "Manual recovery is required.";
+/** Announce a blocked stage; the event carries the experiment with its block. */
+function showBlockedToast(event) {
+  let experiment = null;
   try {
-    const data = JSON.parse(event.data);
-    if (data?.payload?.experiment_id) experimentId = data.payload.experiment_id;
-    if (data?.payload?.message) message = data.payload.message;
+    experiment = JSON.parse(event.data)?.payload ?? null;
   } catch {
     // A malformed notification should still raise a useful generic toast.
   }
+  const experimentId = typeof experiment?.id === "string" && experiment.id ? experiment.id : null;
+  const block = experiment?.block;
+  const title = block?.stage ? `Blocked in ${statusLabel(block.stage)}` : "Experiment blocked";
+  // The drawer banner shows the full reason; an alert announces only a preview.
+  const message = previewReason(block?.reason) || "Retry the stage or take another action.";
+  const name = experiment?.name || experimentId || "Unknown experiment";
 
   const toast = document.createElement("div");
-  toast.className = "judge-blocked-toast";
+  toast.className = "blocked-toast";
   toast.setAttribute("role", "alert");
-  const displayExperimentId = experimentId ?? "Unknown experiment";
   toast.innerHTML = `
-    <button type="button" class="judge-blocked-toast__open" ${experimentId ? "" : "disabled"} aria-label="Open blocked experiment ${escapeHtml(displayExperimentId)}">
-      <span class="judge-blocked-toast__indicator" aria-hidden="true"></span>
+    <button type="button" class="blocked-toast__open" ${experimentId ? "" : "disabled"} aria-label="Open blocked experiment ${escapeHtml(name)}">
+      <span class="blocked-toast__indicator" aria-hidden="true"></span>
       <span>
-        <span class="judge-blocked-toast__title">Judge action blocked</span>
-        <span class="judge-blocked-toast__message"><strong>${escapeHtml(displayExperimentId)}</strong>: ${escapeHtml(message)}</span>
+        <span class="blocked-toast__title">${escapeHtml(title)}</span>
+        <span class="blocked-toast__message"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(message)}</span>
       </span>
     </button>
-    <button type="button" class="judge-blocked-toast__close" aria-label="Dismiss notification">×</button>`;
+    <button type="button" class="blocked-toast__close" aria-label="Dismiss notification">×</button>`;
   if (experimentId) {
-    toast.querySelector(".judge-blocked-toast__open").addEventListener("click", () => {
+    toast.querySelector(".blocked-toast__open").addEventListener("click", () => {
       toast.remove();
       showExperimentDetail(experimentId);
     });
   }
-  toast.querySelector(".judge-blocked-toast__close").addEventListener("click", () => toast.remove());
+  toast.querySelector(".blocked-toast__close").addEventListener("click", () => toast.remove());
   toastRegion.prepend(toast);
 
   // Keep bursts readable without letting notifications cover the Dashboard.
@@ -1795,6 +2497,18 @@ function showSubagentActivity(event) {
   }
 }
 
+/** Show a live delivery update for the open run; the job record keeps the durable state. */
+function showJobSteering(event) {
+  let payload;
+  try {
+    payload = JSON.parse(event.data)?.payload;
+  } catch {
+    return;
+  }
+  if (!payload || payload.run_id !== state.selectedJobId || !jobDialog.open) return;
+  if (recordSteeringDelivery(payload.run_id, payload.delivery)) updateJobSteeringDeliveries();
+}
+
 function connectEventStream() {
   const eventSource = new EventSource(appUrl("events"));
   let disconnected = false;
@@ -1813,8 +2527,9 @@ function connectEventStream() {
   for (const eventName of REFRESH_EVENTS) {
     eventSource.addEventListener(eventName, scheduleRefresh);
   }
-  eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast);
+  eventSource.addEventListener("experiments.blocked", showBlockedToast);
   eventSource.addEventListener("subagents.activity", showSubagentActivity);
+  eventSource.addEventListener("subagents.job-steering", showJobSteering);
 }
 
 function appUrl(path = "") {

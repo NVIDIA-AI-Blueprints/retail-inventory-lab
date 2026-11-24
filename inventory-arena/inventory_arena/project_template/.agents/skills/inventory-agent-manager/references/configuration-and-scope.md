@@ -19,15 +19,23 @@
 
 <project-root>/.arena/
 ├── experiments/
-├── judge_inbox/
 └── subagents/
+    └── activity/
 ```
 
 Only `config.yaml` is required before startup. `.env` supplies secrets named by
-configuration. Logs and project-state directories are created as needed.
+configuration; new files contain only comments, such as a commented
+`OPENAI_API_KEY=` example. Logs and project-state directories are created as
+needed.
 
 The developer subagent is required and supports `codex`, `claude-code`, or
-custom `acp` backends. Remove obsolete `subagents.researcher` and
+custom `acp` backends. The judge is optional under `subagents.judge`; without
+it, Arena uses a read-only Codex ACP judge pinned to
+`@agentclientprotocol/codex-acp@2.9.0` that receives `OPENAI_API_KEY`. Arena
+passes each ACP subagent only `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`,
+`AGENT_ROOT`, the variables named in its `env` list, and `INITIAL_AGENT_MODE`
+when a session mode is configured. Remove an obsolete
+root `judge:` section and obsolete `subagents.researcher` and
 `subagents.researcher_description` entries when upgrading an older config;
 strict validation rejects them. Refresh installed guidance with
 `inventory-arena project update`.
@@ -44,8 +52,9 @@ evaluation:
 This is the default. `project init` installs the root `evaluation/` directory;
 `project update` adds missing files and preserves existing customizations.
 Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
-to its adapter. No separate evaluator configuration file is required. Dispatch
-uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`; do not pass
+to its adapter. No separate evaluator configuration file is required. Arena
+dispatches evaluation when development completes; a manual dispatch uses
+`dispatch_experiment(experiment_id=..., subagent="evaluator")`; do not pass
 input paths or `thread_id`. An optional `message` adds to the shared experiment
 conversation. Every worker receives its history; evaluation ignores it and
 executes the configured script. The final candidate is always
@@ -74,7 +83,8 @@ Write progress and diagnostics to stderr. Print one JSON object to stdout as
 the final message, with `status: complete`, the supplied `request_id`, and finite
 numeric `metrics`. Optional fields include `schema_version: 1`, `result_path`,
 `input_hashes`, `artifacts`, and `metadata`. Arena saves stdout as the job's final
-response and checks its attempt and metrics when finalizing the experiment.
+response and checks its attempt and configured metrics before starting the
+judge review; an invalid result returns the experiment to development.
 
 Customize the launcher for another tool, SSH, file transfers, or Slurm. Map both
 paths to the remote project, preserve the attempt ID, and collect output before
@@ -87,7 +97,7 @@ Effective scenario, horizon, device, environment count,
 policy seed, protocol path, and protocol SHA-256 appear in `metadata.settings`
 and `settings.json`; receipt input hashes identify the policy and evaluation
 files. Repeated attempts retain previous results. A valid receipt and a matching
-successful job are both required for finalization.
+successful job are both required before its metrics can become official.
 
 Arena captures stderr at `<run-dir>/evaluation-<request-id>.log`, saves stdout
 at `<run-dir>/evaluation-<request-id>.response.txt`, and manages the local process
@@ -118,8 +128,7 @@ Global config/secrets editing, logs, help, and version remain available outside
 projects. Nested Arena projects within one Git repository are independent.
 
 - `.arena/experiments/`: experiment registry.
-- `.arena/judge_inbox/`: queued and blocked judge work.
-- `.arena/subagents/`: subagent registry.
+- `.arena/subagents/`: subagent registry; `activity/` holds ignored run logs.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
 - Repository `evaluation/run.sh`: customizable evaluation execution.
@@ -131,8 +140,9 @@ Artifact paths are project-relative. Absolute inputs inside the root are
 normalized; traversal and symlinks escaping it are rejected. Resolve relative
 paths from the project root even when the current directory is nested.
 Old prerelease registries are not imported automatically. Arena leaves them
-untouched and uses `.arena/` by default. Copied pending judge work can resume on startup;
-external worker sessions are not made portable by copying state.
+untouched and uses `.arena/` by default. An earlier `.arena/judge_inbox/` is no
+longer read. Starting a copied project continues experiments whose current run
+has ended; external worker sessions are not made portable by copying state.
 
 ## Path Overrides
 
@@ -143,7 +153,6 @@ external worker sessions are not made portable by copying state.
 | `AGENT_ENV_FILE` | Dotenv secrets file. |
 | `AGENT_LOGS` | Shared log directory. |
 | `AGENT_EXPERIMENT_STORE` | Experiment registry directory. |
-| `AGENT_JUDGE_INBOX_STORE` | Judge inbox registry directory. |
 | `AGENT_SUBAGENT_STORE` | Subagent registry directory. |
 
 Inside Inventory Agent, exported path variables identify the active paths.

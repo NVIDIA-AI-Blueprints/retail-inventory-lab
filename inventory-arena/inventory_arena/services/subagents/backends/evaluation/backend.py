@@ -36,12 +36,16 @@ from ..protocol import (
     SubagentActivityUpdate,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentSessionContext,
     SubagentStatus,
+    SubagentSteeringCapability,
+    SubagentSteeringResult,
     SubagentTurnResult,
 )
 from .contract import EvaluationRequest
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
+_NO_STEERING_REASON = "The process evaluator has no ACP session and cannot accept live steering."
 _THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _TaskResult = TypeVar("_TaskResult")
 
@@ -123,8 +127,12 @@ class EvaluationProcessBackend:
         self._validate_request(request)
         return request
 
-    async def new(self) -> str:
-        """Allocate an evaluation thread without launching external work."""
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
+        """Allocate an evaluation thread without launching external work.
+
+        The command always runs from the project root, so session context does not apply.
+        """
+        del context
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
         thread_id = f"evaluation-{uuid4()}"
@@ -134,6 +142,20 @@ class EvaluationProcessBackend:
     async def resume(self, thread_id: str) -> str:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
+
+    async def release(self, thread_id: str) -> None:
+        """Keep evaluation records; a process thread has no session to release."""
+        del thread_id
+
+    def steering_capability(self, thread_id: str) -> SubagentSteeringCapability:
+        """Report that evaluation commands cannot be steered."""
+        del thread_id
+        return SubagentSteeringCapability(supported=False, reason=_NO_STEERING_REASON)
+
+    async def steer(self, thread_id: str, text: str) -> SubagentSteeringResult:
+        """Reject steering because evaluation has no agent session."""
+        del text
+        raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be steered. {_NO_STEERING_REASON}")
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
         """Execute the saved process request; conversation history is unused."""

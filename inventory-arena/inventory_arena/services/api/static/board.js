@@ -1,12 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// Judge and Success follow automatic progression; a blocked review is retried from the experiment details.
 const MOVE_STATUSES = new Set(["DRAFT", "DEVELOP", "EVALUATE", "FAIL"]);
+
+/** Return whether a column accepts dropped experiments. */
+export function isDropStatus(status) {
+  return MOVE_STATUSES.has(status);
+}
 
 /** Return whether a column offers a lifecycle action for this experiment. */
 export function canMoveExperiment(experiment, status) {
   return Boolean(experiment)
-    && MOVE_STATUSES.has(status)
+    && isDropStatus(status)
     && experiment.status !== status
     && !(experiment.status === "DRAFT" && status === "EVALUATE");
 }

@@ -45,11 +45,11 @@ Explain what was tested and how to reproduce it:
   as regular files in real directories, with no symlinks in the handoff path
   or contents, and record reload evidence for that exported copy. Reference the
   actual shared `evaluation/run.sh` settings and protocol without choosing
-  per-experiment official settings. The
-  judge dispatches `dispatch_experiment(experiment_id=..., subagent="evaluator")`
-  after development, without selecting an input path. Label official metrics
-  pending until that process succeeds and publishes its receipt; the developer
-  does not run the reserved protocol or finalize the experiment.
+  per-experiment official settings. Arena
+  dispatches the evaluator after development, without selecting an input path.
+  Label official metrics pending until that process succeeds and publishes its
+  receipt; the developer does not run the reserved protocol or finalize the
+  experiment.
 
 Link configurations, checkpoints/bundles, logs, and raw results where they are
 used, with reproducible commands rather than only a narrative description.
@@ -89,8 +89,8 @@ receipt's `metrics` mapping with full numeric values and units. Link its
 `settings.json` when discussing effective settings;
 receipt `metadata.settings` records the scenario, horizon, device, environment
 count, policy seed, protocol path, and protocol hash. Use receipt input hashes
-to identify the policy and evaluation files. The judge reads
-the receipt as the authoritative source for final metrics. Do not promote
+to identify the policy and evaluation files. Arena takes final metrics from
+the receipt, and the judge reviews it independently. Do not promote
 development-only metrics or manually author a substitute receipt. If the
 candidate or protocol changes, the revised inputs require another evaluation
 before final results are valid.

@@ -19,6 +19,7 @@ from inventory_arena.services.subagents import (
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
+    SubagentSessionContext,
     SubagentTurnResult,
 )
 
@@ -39,7 +40,7 @@ class _YieldingStopBackend(ACPSubagentBackend):
         self.stopped_threads: list[str] = []
         self.cancelled_before_stop_return = False
 
-    async def new(self) -> str:
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
         """Return a local thread without launching an ACP process."""
         return "thread-1"
 

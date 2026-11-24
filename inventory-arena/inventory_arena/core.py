@@ -12,27 +12,44 @@ from dataclasses import dataclass, field
 from typing import Self
 
 from . import config
-from .agent import build_judge_graph
 from .services.api.service import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
-from .services.inbox import JudgeInboxService
 from .services.subagents import SubagentService
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
+_JUDGE_MCP_PATH = "/mcp-judge/"
 _LOGGER = logging.getLogger(__name__)
+
+
+def judge_endpoint_url(api: config.APIConfig) -> str:
+    """Return the judge endpoint URL that local judge sessions use to reach this Arena.
+
+    Wildcard binds are reached through the loopback address of their family:
+    an IPv6 wildcard listens on IPv6 only, so it is reached through ``::1``.
+    The trailing slash addresses the mounted transport directly, without a
+    redirect.
+    """
+    if api.host == "0.0.0.0":
+        host = "127.0.0.1"
+    elif api.host in {"::", "[::]"}:
+        host = "::1"
+    else:
+        host = api.host
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    return f"http://{host}:{api.port}{_JUDGE_MCP_PATH}"
 
 
 @dataclass(frozen=True)
 class Application:
-    """Own workflow services, judge automation, Dashboard, and MCP."""
+    """Own the workflow services, automatic experiment progression, Dashboard, and MCP endpoints."""
 
     event_bus: EventBus
     subagent_service: SubagentService
     experiment_service: ExperimentService
     api_service: APIService
-    judge_inbox_service: JudgeInboxService
-    mcp_server_url: str
+    judge_mcp_url: str
     _started: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
@@ -43,78 +60,69 @@ class Application:
         config.require_project_root()
         runtime_config = config.get_config()
         event_bus = EventBus()
+        url = judge_endpoint_url(runtime_config.api)
         subagent_service = SubagentService.from_config(
             runtime_config.subagents,
             evaluation_config=runtime_config.evaluation,
             event_bus=event_bus,
+            judge_mcp_url=url,
         )
         experiment_service = ExperimentService.from_config(
             experiment_config=runtime_config.experiments,
             subagents=subagent_service,
             event_bus=event_bus,
         )
-        judge_inbox_service = JudgeInboxService.from_config(
-            experiments=experiment_service,
-            event_bus=event_bus,
-            max_concurrent=runtime_config.judge.max_concurrent,
-        )
         api_service = APIService.from_config(
             runtime_config.api,
             experiments=experiment_service,
             subagents=subagent_service,
-            judge_inbox=judge_inbox_service,
             event_bus=event_bus,
         )
-        mcp_host = "127.0.0.1" if runtime_config.api.host in {"0.0.0.0", "::"} else runtime_config.api.host
-
         application = cls(
             event_bus=event_bus,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
-            judge_inbox_service=judge_inbox_service,
-            mcp_server_url=f"http://{mcp_host}:{runtime_config.api.port}/mcp-judge/",
+            judge_mcp_url=url,
         )
         _LOGGER.info("Application bootstrapped.")
         return application
 
     async def start(self) -> None:
-        """Start application services in the current event loop."""
+        """Start services in dependency order, then let completed runs advance their experiments.
+
+        Subagent reconciliation runs first, and its completions are recorded
+        while progression is still off. Progression starts only after the API
+        serves ``/mcp`` and ``/mcp-judge``, so a judge session started by it can
+        reach its tools. The startup scan schedules experiments whose current
+        run already ended and is not awaited: readiness never waits for agent
+        processes.
+        """
         if self._started:
             return
-
-        # Start the core application services
         _LOGGER.info("Starting services.")
-        await asyncio.gather(
-            self.subagent_service.start(),
-            self.experiment_service.start(),
-        )
+        await self.subagent_service.start()
+        await self.experiment_service.start()
         await self.api_service.start()
-
-        # Build the judge against Arena's live MCP endpoint.
-        judge_graph = await build_judge_graph(
-            self.mcp_server_url,
-            cwd=config.REPO_ROOT,
-        )
-        self.judge_inbox_service.set_graph(judge_graph)
-        await self.judge_inbox_service.start()
+        self.experiment_service.start_progression()
+        self.experiment_service.scan()
         object.__setattr__(self, "_started", True)
-        _LOGGER.info("Services started.")
+        _LOGGER.info("Services started; experiments advance automatically.")
 
     async def close(self) -> None:
-        """Publish shutdown and wait for every service to stop."""
+        """Stop progression, then publish shutdown and wait for every service to stop."""
         if self._closed:
             return
         object.__setattr__(self, "_closed", True)
         _LOGGER.info("Stopping services.")
-
+        # Completions during shutdown must not start new work; the next startup scan continues them.
+        self.experiment_service.stop_progression()
         stopped = [
             self.event_bus.wait_for(f"{service.service_name}.stop")
             for service in (
                 self.subagent_service,
                 self.experiment_service,
                 self.api_service,
-                self.judge_inbox_service,
             )
         ]
         try:

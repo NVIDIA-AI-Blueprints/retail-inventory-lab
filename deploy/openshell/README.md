@@ -10,7 +10,7 @@ flowchart LR
     subgraph Sandbox[OpenShell sandbox]
         Manager[Codex or Claude manager] -->|MCP| Arena[Arena API and Dashboard]
         Arena --> Developer[ACP developer]
-        Arena --> Judge[Judge]
+        Arena --> Judge[ACP judge]
     end
     Work[(arena-work volume)] --- Arena
     Work --- Manager
@@ -18,7 +18,7 @@ flowchart LR
     Auth[(agent auth volume)] --- Manager
 ```
 
-Arena launches its ACP developer in the same sandbox as the judge, so they
+Arena launches its ACP developer and judge agents in the same sandbox, so they
 share one filesystem and network policy boundary. Separate worker sandboxes
 would require an Arena worker backend that creates and supervises them.
 
@@ -88,73 +88,33 @@ and artifacts. The agent state volume mounts at `/sandbox/codex-home` or
 available in exec sessions. The named volumes are writable by the
 image's UID 1500. Do not mount the host home directory or Docker socket.
 
-## Configure the judge provider and policy
+## Create the sandbox policy
 
-The Arena judge needs an internal OpenAI-compatible endpoint. From the
-repository root, enter its full HTTPS base URL and bearer token. Leave the
-token empty if the endpoint needs no authentication:
-
-```bash
-read -rp 'Judge base URL (https://host[:port]/v1): ' JUDGE_BASE_URL
-read -rsp 'Judge bearer token: ' JUDGE_API_KEY; echo
-export JUDGE_BASE_URL JUDGE_API_KEY
-```
-
-Then paste this block in the same Bash shell. It extracts the host and port
-from the URL, creates a local policy from [policy.yaml](policy.yaml), and, when
-a token was supplied, lints, imports, and creates the matching
-[judge provider](provider-judge.example.yaml). The token stays out of both YAML
-files. The subshell stops if any command fails:
+From the repository root, copy [policy.yaml](policy.yaml) to the local policy
+file that the sandbox commands below use:
 
 ```bash
-(
-  set -e
-  if [[ $JUDGE_BASE_URL =~ ^https://([^/:?#]+)(:([0-9]+))?(/[^?#]*)?$ ]]; then
-    JUDGE_HOST=${BASH_REMATCH[1]}
-    JUDGE_PORT=${BASH_REMATCH[3]:-443}
-  else
-    printf 'Expected an HTTPS base URL such as https://judge.example.internal/v1\n' >&2
-    exit 1
-  fi
-
-  mkdir -p ~/.config/openshell
-  cp deploy/openshell/policy.yaml ~/.config/openshell/arena-policy.yaml
-  cat >> ~/.config/openshell/arena-policy.yaml <<EOF
-
-  internal_judge:
-    endpoints:
-      - host: ${JUDGE_HOST}
-        port: ${JUDGE_PORT}
-        protocol: rest
-        access: read-write
-        enforcement: enforce
-    binaries:
-      - path: /usr/local/bin/python3.13
-EOF
-
-  if [[ -n $JUDGE_API_KEY ]]; then
-    awk -v host="$JUDGE_HOST" -v port="$JUDGE_PORT" '
-      $0 == "  - host: judge.example.internal" { print "  - host: " host; next }
-      $0 == "    port: 443" { print "    port: " port; next }
-      { print }
-    ' deploy/openshell/provider-judge.example.yaml > ~/.config/openshell/arena-judge.yaml
-    openshell profile lint -f ~/.config/openshell/arena-judge.yaml
-    openshell profile import -f ~/.config/openshell/arena-judge.yaml
-    openshell provider create --name arena-judge --type arena-judge --from-existing
-    openshell provider list
-  else
-    printf 'No judge token: omit --provider arena-judge when creating the sandbox.\n'
-  fi
-)
+mkdir -p ~/.config/openshell
+cp deploy/openshell/policy.yaml ~/.config/openshell/arena-policy.yaml
 ```
 
-If you left the token empty, omit `--provider arena-judge` below. Arena's
-OpenAI-compatible client still sends a dummy bearer value in this case, so the
-endpoint must tolerate it. For other authentication schemes, adapt the profile
-to the endpoint's credential type. Codex uses its own login in the mounted
-volume; it does not need an `OPENAI_API_KEY` provider. See the
-[OpenShell profiles](https://docs.nvidia.com/openshell/latest/how-it-works/providers/profiles)
-for other credential types.
+The Codex manager uses its own login in the mounted volume; it does not need an
+`OPENAI_API_KEY` provider.
+
+Arena's judge is an ACP agent that runs in the sandbox like the developer; it
+has no separate model endpoint or provider. By default Arena runs
+`npx -y @agentclientprotocol/codex-acp@2.9.0` as the judge adapter, with a new
+session for each review. The adapter
+needs the npm registry to install, network access to the model provider that
+its Codex configuration selects, and `OPENAI_API_KEY` or other Codex
+credentials it can read. Arena passes ACP agents only `PATH`, `HOME`, `SHELL`,
+`USER`, `TMPDIR`, `AGENT_ROOT`, the variables named in their `env` setting,
+and `INITIAL_AGENT_MODE` when a session mode is configured, so they do not
+receive `CODEX_HOME`. Supply the judge's credential
+with an [OpenShell provider](https://docs.nvidia.com/openshell/latest/how-it-works/providers/profiles)
+or Arena's secrets file, and extend the policy if the sandbox blocks the
+adapter. See the [judge reference](../../docs/arena/reference.md#judge-subagent)
+to configure another ACP judge.
 
 ## Create and run the sandbox
 
@@ -166,7 +126,7 @@ SQLite migrations use a writable temporary directory:
 ```bash
 openshell sandbox create --name arena-eval \
   --from inventory-arena:codex --cpu 2 --memory 8Gi \
-  --provider arena-judge --policy ~/.config/openshell/arena-policy.yaml \
+  --policy ~/.config/openshell/arena-policy.yaml \
   --env AGENT_ROOT=/sandbox/work/.inventory-agent \
   --env AGENT_CONFIG=/sandbox/work/.inventory-agent/config.yaml \
   --env CODEX_HOME=/sandbox/codex-home --env TMPDIR=/tmp \
@@ -178,7 +138,7 @@ To give the Codex sandbox two GPUs, add `--gpu 2` at creation:
 ```bash
 openshell sandbox create --name arena-eval \
   --from inventory-arena:codex --cpu 2 --memory 8Gi --gpu 2 \
-  --provider arena-judge --policy ~/.config/openshell/arena-policy.yaml \
+  --policy ~/.config/openshell/arena-policy.yaml \
   --env AGENT_ROOT=/sandbox/work/.inventory-agent \
   --env AGENT_CONFIG=/sandbox/work/.inventory-agent/config.yaml \
   --env CODEX_HOME=/sandbox/codex-home --env TMPDIR=/tmp \
@@ -199,12 +159,12 @@ openshell profile import -f deploy/openshell/provider-claude.yaml
 openshell provider create --name arena-claude --type arena-claude --from-existing
 ```
 
-Use the Claude image and provider alongside your judge provider:
+Use the Claude image and provider:
 
 ```bash
 openshell sandbox create --name arena-eval \
   --from inventory-arena:claude --cpu 2 --memory 8Gi \
-  --provider arena-judge --provider arena-claude \
+  --provider arena-claude \
   --policy ~/.config/openshell/arena-policy.yaml \
   --env AGENT_ROOT=/sandbox/work/.inventory-agent \
   --env AGENT_CONFIG=/sandbox/work/.inventory-agent/config.yaml \
@@ -246,9 +206,8 @@ cd /sandbox/work/project
 inventory-arena run
 ```
 
-- Set `judge.model.url` to the exact `JUDGE_BASE_URL` you entered above, including its path and any non-default port. The OpenShell policy and provider use only that URL's hostname and port to authorize the connection.
-- Set `judge.model.name` to the endpoint's model ID.
-- Set `judge.model.api_key_var` to `JUDGE_API_KEY` for the bearer token example. Omit `api_key_var` if your endpoint has no token.
+The editor creates the default configuration. The default judge needs no entry;
+configure `subagents.judge` only to change it.
 
 To leave `run` active, press Ctrl-P, then Ctrl-Q to detach from the OpenShell
 session. Reconnect with `openshell sandbox connect arena-eval`; Ctrl-C stops

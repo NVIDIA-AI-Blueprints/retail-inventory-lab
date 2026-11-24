@@ -10,6 +10,7 @@ import json
 import logging
 from collections.abc import AsyncIterator, Generator
 from contextlib import asynccontextmanager, contextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import ClassVar
 
@@ -22,30 +23,43 @@ from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..experiments import Experiment, ExperimentNotFoundError, ExperimentService, ExperimentStatusDetail
+from ..experiments import (
+    Experiment,
+    ExperimentActionRejectedError,
+    ExperimentNotFoundError,
+    ExperimentService,
+    ExperimentStatusDetail,
+)
 from ..experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
-from ..experiments.operations import ExperimentOperations
+from ..experiments.operations import ExperimentOperations, experiment_activity_flags
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
-from ..inbox import JudgeInboxItem, JudgeInboxService
 from ..subagents import (
+    SteeringDelivery,
     SubagentActivity,
-    SubagentJobStatus,
+    SubagentJob,
     SubagentNotConnectedError,
     SubagentPermissionError,
     SubagentService,
+    SubagentServiceClosingError,
+    SubagentSteeringError,
     SubagentThreadBusyError,
 )
-from .mcp import build_judge_mcp_server, build_mcp_server
+from ..subagents.models import EXPERIMENT_JOB_ROLE_METADATA_KEY
+from .mcp import build_judge_http_app, build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
     ExperimentDispatch,
     ExperimentDispatchReceipt,
     ExperimentMessageCreate,
+    ExperimentRetry,
     ExperimentSummary,
     ServiceStatus,
     SubagentJobDetail,
+    SubagentMessage,
     SubagentPermissionDecision,
     SubagentPermissionResolution,
+    SubagentSteeringStatus,
+    SubagentStopAndSendReceipt,
 )
 
 _SSE_HEARTBEAT_SECONDS = 15.0
@@ -53,6 +67,8 @@ _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
 _JUDGE_MCP_PATH = "/mcp-judge"
+_EXPERIMENT_NOT_FOUND = "Experiment not found."
+_JOB_NOT_FOUND = "Subagent job not found."
 
 
 class _EmbeddedUvicornServer(uvicorn.Server):
@@ -65,7 +81,11 @@ class _EmbeddedUvicornServer(uvicorn.Server):
 
 
 class APIService(ApplicationService):
-    """Serve the dashboard, experiment queries, and event stream."""
+    """Serve the dashboard, experiment queries, event stream, and both MCP endpoints.
+
+    ``/mcp`` serves the manager tools. ``/mcp-judge/`` serves the judge tools
+    only to requests carrying a live judge run's credential.
+    """
 
     service_name: ClassVar[str] = "api"
     event_sub_topic_glob: ClassVar[str | None] = "*"
@@ -76,19 +96,17 @@ class APIService(ApplicationService):
         config: APIConfig,
         experiments: ExperimentService,
         subagents: SubagentService,
-        judge_inbox: JudgeInboxService,
         event_bus: EventBus,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._config: APIConfig = config
         self._experiments: ExperimentService = experiments
         self._subagents: SubagentService = subagents
-        self._judge_inbox: JudgeInboxService = judge_inbox
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
-        self._mcp_server: FastMCP = build_mcp_server(experiments, subagents, judge_inbox)
-        self._judge_mcp_server: FastMCP = build_judge_mcp_server(self._mcp_server, judge_inbox)
+        self._mcp_server: FastMCP = build_mcp_server(experiments, subagents)
+        self._judge_mcp_server: FastMCP = build_judge_mcp_server(experiments, subagents)
         self.app: FastAPI = self._build_app()
 
     @classmethod
@@ -99,7 +117,6 @@ class APIService(ApplicationService):
         *,
         experiments: ExperimentService,
         subagents: SubagentService,
-        judge_inbox: JudgeInboxService,
         event_bus: EventBus,
     ) -> APIService:
         """Build the API service from validated configuration."""
@@ -107,7 +124,6 @@ class APIService(ApplicationService):
             config=config,
             experiments=experiments,
             subagents=subagents,
-            judge_inbox=judge_inbox,
             event_bus=event_bus,
         )
 
@@ -134,7 +150,7 @@ class APIService(ApplicationService):
             self._server_task = None
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
-        _LOGGER.info("FastMCP serving at %s.", _MCP_PATH)
+        _LOGGER.info("FastMCP serving manager tools at %s and judge tools at %s/.", _MCP_PATH, _JUDGE_MCP_PATH)
 
     async def _serve(self) -> None:
         """Run Uvicorn while translating its process-level startup failure."""
@@ -173,9 +189,17 @@ class APIService(ApplicationService):
         for queue in tuple(self._event_queues):
             queue.put_nowait(event)
 
+    def _summary(
+        self, experiment: Experiment, jobs: list[SubagentJob], pending_permission_run_ids: set[str],
+    ) -> ExperimentSummary:
+        """Combine an experiment record with its linked work, review, and block state."""
+        return ExperimentSummary.model_validate(experiment, from_attributes=True).model_copy(
+            update=experiment_activity_flags(experiment, jobs, pending_permission_run_ids),
+        )
+
     def _build_app(self) -> FastAPI:
         mcp_app = self._mcp_server.http_app(path="/")
-        judge_mcp_app = self._judge_mcp_server.http_app(path="/")
+        judge_mcp_app = build_judge_http_app(self._judge_mcp_server, self._subagents)
 
         @asynccontextmanager
         async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -187,11 +211,19 @@ class APIService(ApplicationService):
             title="Inventory Agent API",
             lifespan=lifespan,
         )
-        experiment_operations = ExperimentOperations(self._experiments, self._subagents, self._judge_inbox)
+        experiment_operations = ExperimentOperations(self._experiments, self._subagents)
 
         @app.exception_handler(SubagentNotConnectedError)
         async def subagent_not_connected(_request: Request, exc: SubagentNotConnectedError) -> JSONResponse:
             """Expose actionable backend diagnostics to API callers."""
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={"detail": str(exc)},
+            )
+
+        @app.exception_handler(SubagentServiceClosingError)
+        async def subagent_service_closing(_request: Request, exc: SubagentServiceClosingError) -> JSONResponse:
+            """Report that Arena is shutting down and accepts no new work."""
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": str(exc)},
@@ -207,30 +239,15 @@ class APIService(ApplicationService):
 
         @app.get("/api/experiments", response_model=list[ExperimentSummary])
         async def list_experiments() -> list[ExperimentSummary]:
-            active_jobs = self._subagents.list_jobs(alive_only=True)
-            active_experiment_ids = {
-                experiment_id
-                for job in active_jobs
-                if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
-            }
+            jobs_by_experiment: dict[str, list[SubagentJob]] = {}
+            for job in self._subagents.list_jobs(alive_only=True):
+                if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str):
+                    jobs_by_experiment.setdefault(experiment_id, []).append(job)
             pending_permission_run_ids = {
                 permission.run_id for permission in self._subagents.list_pending_permissions()
             }
-            awaiting_approval_experiment_ids = {
-                experiment_id
-                for job in active_jobs
-                if job.run_id in pending_permission_run_ids
-                if isinstance(experiment_id := job.launch_metadata.get(EXPERIMENT_ID_METADATA_KEY), str)
-            }
             return [
-                ExperimentSummary.model_validate(experiment, from_attributes=True).model_copy(
-                    update={
-                        "is_running": experiment.id in active_experiment_ids,
-                        "is_judging": self._judge_inbox.is_judging(experiment.id),
-                        "is_blocked": self._judge_inbox.is_blocked(experiment.id),
-                        "is_awaiting_approval": experiment.id in awaiting_approval_experiment_ids,
-                    }
-                )
+                self._summary(experiment, jobs_by_experiment.get(experiment.id, []), pending_permission_run_ids)
                 for experiment in self._experiments.list_all()
             ]
 
@@ -240,28 +257,21 @@ class APIService(ApplicationService):
                 messages = self._experiments.get_messages(experiment_id)
                 experiment = self._experiments.get(experiment_id)
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
-            job_run_ids = {job.run_id for job in jobs}
-            summary = ExperimentSummary.model_validate(experiment, from_attributes=True).model_copy(
-                update={
-                    "is_running": any(
-                        job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
-                        for job in jobs
-                    ),
-                    "is_judging": self._judge_inbox.is_judging(experiment_id),
-                    "is_blocked": self._judge_inbox.is_blocked(experiment_id),
-                    "is_awaiting_approval": any(
-                        permission.run_id in job_run_ids for permission in self._subagents.list_pending_permissions()
-                    ),
-                }
-            )
+            pending_permission_run_ids = {
+                permission.run_id for permission in self._subagents.list_pending_permissions()
+            }
+
+            def jobs_with_role(role: str) -> list[SubagentJob]:
+                return [job for job in jobs if job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) == role]
+
             return ExperimentActivity(
-                experiment=summary,
+                experiment=self._summary(experiment, jobs, pending_permission_run_ids),
                 messages=messages,
-                developer_jobs=[job for job in jobs if job.experiment_role == "developer"],
-                evaluator_jobs=[job for job in jobs if job.experiment_role == "evaluator"],
-                blocked_judge_items=self._judge_inbox.list_blocked(experiment_id),
+                developer_jobs=jobs_with_role("developer"),
+                evaluator_jobs=jobs_with_role("evaluator"),
+                judge_jobs=jobs_with_role("judge"),
                 plan_markdown=self._experiments.read_artifact(experiment.plan_md_path),
                 report_markdown=self._experiments.read_artifact(experiment.report_md_path),
             )
@@ -279,7 +289,7 @@ class APIService(ApplicationService):
                     message_id=arguments.message_id,
                 )
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
 
@@ -291,7 +301,7 @@ class APIService(ApplicationService):
             try:
                 result = await experiment_operations.get_experiment_messages(experiment_id, offset, limit)
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
             return Response(content=result, media_type="application/json")
@@ -317,40 +327,61 @@ class APIService(ApplicationService):
                 raise HTTPException(status_code=status_code, detail=str(exc)) from exc
             return ExperimentDispatchReceipt.model_validate_json(receipt)
 
+        @app.post("/api/experiments/{experiment_id}/retry", response_model=SubagentJob)
+        async def retry_experiment(
+            experiment_id: str,
+            arguments: ExperimentRetry | None = None,
+            expected_block_created_at: datetime | None = None,
+        ) -> SubagentJob:
+            """Clear an experiment's block and dispatch the role that its stage needs.
+
+            An optional ``expected_block_created_at``, in the body or the query,
+            rejects the retry with 409 when the experiment's block has changed.
+            """
+            if arguments is not None and arguments.expected_block_created_at is not None:
+                expected_block_created_at = arguments.expected_block_created_at
+            try:
+                return await self._experiments.retry(
+                    experiment_id, expected_block_created_at=expected_block_created_at,
+                )
+            except ExperimentNotFoundError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
+            except (SubagentNotConnectedError, SubagentServiceClosingError):
+                raise
+            except (ValueError, SubagentThreadBusyError) as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            except (RuntimeError, OSError) as exc:
+                raise _start_failed(exc) from exc
+
         @app.post("/api/experiments/{experiment_id}/cancel", response_model=Experiment)
         async def cancel_experiment(experiment_id: str) -> Experiment:
             """Stop active linked subagents and finalize an experiment as failed."""
             try:
-                experiment = await self._experiments.cancel(experiment_id)
+                return await self._experiments.cancel(experiment_id)
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-            return experiment
 
         @app.post("/api/experiments/{experiment_id}/restart", response_model=Experiment)
         async def restart_experiment(experiment_id: str) -> Experiment:
             """Stop linked work and reset the experiment to a clean draft."""
             try:
-                experiment = await self._experiments.restart(experiment_id)
+                return await self._experiments.restart(experiment_id)
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
-            return experiment
 
         @app.delete("/api/experiments/{experiment_id}")
         async def delete_experiment(experiment_id: str) -> dict[str, object]:
             """Remove an idle experiment record while preserving its artifacts."""
             try:
-                experiment = self._experiments.delete(experiment_id)
+                experiment = await self._experiments.delete(experiment_id)
             except ExperimentNotFoundError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Experiment not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
-            self._judge_inbox.clear_blocked_for_experiment(experiment_id)
             return {
                 "deleted": True,
                 "experiment_id": experiment.id,
@@ -362,12 +393,17 @@ class APIService(ApplicationService):
             try:
                 job = self._subagents.get_job(run_id)
             except KeyError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_JOB_NOT_FOUND) from None
+            capability = self._subagents.steering_status(run_id)
             return SubagentJobDetail(
                 job=job,
-                judge=self._judge_inbox.get(run_id),
                 activity=self._subagents.list_job_activity(run_id),
                 pending_permissions=self._subagents.list_pending_permissions(run_id),
+                steering_status=SubagentSteeringStatus(
+                    supported=capability.supported,
+                    connection_generation=capability.connection_generation,
+                    reason=capability.reason,
+                ),
             )
 
         @app.get("/api/subagent-jobs/{run_id}/activity", response_model=list[SubagentActivity])
@@ -378,22 +414,43 @@ class APIService(ApplicationService):
             try:
                 return self._subagents.list_job_activity(run_id, before=before, limit=limit)
             except KeyError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_JOB_NOT_FOUND) from None
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from None
 
-        @app.post("/api/judge-inbox/{event_id}/resume", response_model=JudgeInboxItem)
-        async def resume_judge_item(event_id: str) -> JudgeInboxItem:
-            """Clear a durable judge block and requeue its experiment."""
+        @app.post("/api/subagent-jobs/{run_id}/steer", response_model=SteeringDelivery)
+        async def steer_subagent_job(run_id: str, arguments: SubagentMessage) -> SteeringDelivery:
+            """Record a user message and send it to the run's active turn; return its delivery record."""
             try:
-                return self._judge_inbox.resume(event_id)
+                return await self._experiments.steer(
+                    run_id, content=arguments.content, message_id=arguments.message_id,
+                )
             except KeyError:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Judge inbox item not found.",
-                ) from None
-            except ValueError as exc:
+                # An unknown run or experiment; ExperimentNotFoundError is a KeyError.
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_JOB_NOT_FOUND) from None
+            except (SubagentSteeringError, ExperimentActionRejectedError) as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+
+        @app.post("/api/subagent-jobs/{run_id}/stop-and-send", response_model=SubagentStopAndSendReceipt)
+        async def stop_and_send_subagent_job(run_id: str, arguments: SubagentMessage) -> SubagentStopAndSendReceipt:
+            """Stop a running developer or judge and send the message to a new run of its role."""
+            try:
+                job = await self._experiments.stop_and_send(
+                    run_id, content=arguments.content, message_id=arguments.message_id,
+                )
+            except KeyError:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_JOB_NOT_FOUND) from None
+            except (SubagentNotConnectedError, SubagentServiceClosingError):
+                raise
+            except (ExperimentActionRejectedError, SubagentThreadBusyError) as exc:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from None
+            except (RuntimeError, OSError) as exc:
+                raise _start_failed(exc) from exc
+            return SubagentStopAndSendReceipt(job=job)
 
         @app.post(
             "/api/subagent-jobs/{run_id}/permissions/{permission_id}",
@@ -407,7 +464,7 @@ class APIService(ApplicationService):
             try:
                 await self._subagents.resolve_permission(run_id, permission_id, decision.option_id)
             except KeyError:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subagent job not found.") from None
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_JOB_NOT_FOUND) from None
             except SubagentPermissionError as exc:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from None
             return SubagentPermissionResolution(permission_id=permission_id, option_id=decision.option_id)
@@ -418,15 +475,22 @@ class APIService(ApplicationService):
 
         @app.get("/ready", response_model=ServiceStatus)
         async def readiness(response: Response) -> ServiceStatus:
+            # Ready once both MCP endpoints serve and completed runs advance their
+            # experiments; agent processes start on demand and are not awaited.
             ready = (
                 self._started
                 and self._server is not None
                 and self._server.started
-                and self._judge_inbox.is_ready
+                and self._experiments.progression_enabled
             )
             if not ready:
                 response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return ServiceStatus(status="ready" if ready else "not-ready")
+
+        @app.api_route("/.well-known/{path:path}", methods=["GET", "HEAD", "POST"], include_in_schema=False)
+        async def well_known(path: str) -> None:
+            """Answer metadata discovery, such as MCP clients' OAuth probes, with 404 instead of the Dashboard."""
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
 
         @app.get("/events", response_class=StreamingResponse)
         async def events(request: Request) -> StreamingResponse:
@@ -487,3 +551,12 @@ class APIService(ApplicationService):
                 yield f"event: {event.topic}\ndata: {data}\n\n"
         finally:
             self._event_queues.discard(queue)
+
+
+def _start_failed(error: Exception) -> HTTPException:
+    """Report a new run that could not start; the experiment's block carries the same reason."""
+    _LOGGER.warning("A new subagent run could not start: %s", error)
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f"The new run could not start: {error}" if str(error) else "The new run could not start.",
+    )

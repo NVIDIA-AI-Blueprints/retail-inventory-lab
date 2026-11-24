@@ -54,7 +54,6 @@ _READ_ONLY_ARENA_TOOLS = (
     "get_subagent_job",
     "list_subagent_jobs",
     "list_pending_subagent_permissions",
-    "list_blocked_judge_items",
 )
 _MUTATING_ARENA_TOOLS = (
     "create_experiment",
@@ -65,12 +64,14 @@ _MUTATING_ARENA_TOOLS = (
     "cancel_experiment",
     "finish_experiment",
     "block_experiment",
+    "retry_experiment",
     "dispatch_experiment",
     "add_experiment_message",
     "continue_experiment_job",
+    "steer_subagent",
+    "stop_and_send_subagent",
     "resolve_subagent_permission",
     "stop_subagent",
-    "resume_judge_item",
 )
 
 

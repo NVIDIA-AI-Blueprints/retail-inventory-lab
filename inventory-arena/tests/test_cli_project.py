@@ -388,7 +388,7 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     assert "dispatch_experiment" in arena_lifecycle
     assert "restart_experiment" in arena_lifecycle
     assert "delete_experiment" in arena_lifecycle
-    assert "resume_judge_item" in arena_lifecycle
+    assert "finish_experiment" in arena_lifecycle
     assert os.access(
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,

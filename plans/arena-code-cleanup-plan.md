@@ -1,6 +1,9 @@
 # Plan: Arena code cleanup
 
-Status: proposed; no runtime changes implemented by this plan.
+Status: proposed; no runtime changes implemented by this plan. The managed
+judge migration has since removed the embedded DeepAgents judge and the judge
+inbox, which settles the judge-dependent items below, and persisted run
+activity retired the duplicate ACP activity capture.
 
 ## Goal and scope
 
@@ -17,9 +20,9 @@ silent conversion paths forward. Prefer the current supported contract and
 clear validation errors. Do not build replacement migration infrastructure.
 Do not delete or rewrite existing experiment artifacts as part of cleanup.
 
-This cleanup does not implement the managed judge migration. Prepare useful
-boundaries for [that work](judge-subagent-plan.md) without implementing its new
-stages, verdict contract, intent allowance, or automatic progression here.
+This cleanup does not implement the managed judge migration, which landed
+separately as [that work](judge-subagent-plan.md) with its stages, lifecycle
+tools, and automatic progression.
 Keep simulator semantics and project-owned evaluation inputs outside Arena.
 
 ## Codebase inspection and cleanup candidates
@@ -39,18 +42,10 @@ implementation baseline and preserve that work.
 
 ### A. Remove obsolete compatibility paths
 
-1. **Discarded structured judge-decision fields.** In
-   `inventory_arena/services/inbox/models.py`, `JudgeBlock.action_index` and
-   `action`, plus `JudgeInboxItem.decision`, `applied_action_count`,
-   `correction_attempts`, and `correction`, are accepted and excluded from
-   serialization. `_migrate_legacy_kind()` translates `decision_rejected` and
-   `apply_error`. Remove these fields and translation; retain strict validation
-   for the current model. Replace
-   `test_judge_inbox_ignores_legacy_structured_decision_fields` with rejection
-   coverage if the inbox still exists when this work lands. **Keep
-   `decision_revision` for now:** current retries, message IDs, and judge thread
-   IDs use it. If the managed judge migration lands first, delete the inbox
-   together there instead of polishing code scheduled for removal.
+1. **Discarded structured judge-decision fields.** Done by removal. The
+   managed judge migration deleted `services/inbox/`, including `JudgeBlock`,
+   `JudgeInboxItem`, `_migrate_legacy_kind()`, `decision_revision`, and their
+   tests, together with the DeepAgents judge. Nothing remains to clean up here.
 2. **Startup path migration.** `services/experiments/service.py::__init__`
    reads and potentially rewrites the entire experiment registry to normalize
    legacy absolute paths. Remove constructor-time rewrites and redundant read
@@ -140,7 +135,7 @@ implementation baseline and preserve that work.
 
 - `services/experiments/operations.py` and `services/api/service.py` independently
   assemble experiment running state, role-filtered job lists, artifact reads,
-  and some lifecycle/inbox cleanup. Share a small typed read/operation result
+  and some lifecycle cleanup. Share a small typed read/operation result
   where the semantics actually match. Preserve deliberately different payloads:
   MCP uses bounded conversation text and lean job summaries; REST serves the
   dashboard's structured messages and activity views.
@@ -168,18 +163,14 @@ implementation baseline and preserve that work.
 
 ### D. Coordinate large removals with the judge migration
 
-The embedded `agent/` graph, its prompts/middleware, `services/inbox/`,
-`JudgeConfig`/model settings, `/mcp-judge/`, inbox recovery tools/routes/UI, and
-startup wiring are live today. They are deletion opportunities only after the
-managed judge replacement is functional. Track implementation in
-`judge-subagent-plan.md` and avoid extracting those modules immediately before
-deleting them.
-
-After replacement, search imports before removing DeepAgents, LangGraph,
-LangChain and provider dependencies, graph-specific HTTP error normalization,
-and judge-only helpers. `helpers.nested_get()` currently serves inbox event
-lookup; remove it and its recursion/types/tests if its last production caller
-disappears. Do not remove FastMCP or ACP dependencies used by the replacement.
+Done. The managed judge migration ([plan](judge-subagent-plan.md)) removed the
+embedded DeepAgents `agent/` graph with its prompts and middleware,
+`services/inbox/`, the root `JudgeConfig` and model settings, the inbox
+recovery tools, routes, and UI, and their startup wiring. It also dropped the
+DeepAgents, LangGraph, LangChain, and provider dependencies and
+`helpers.nested_get()`. `/mcp-judge/` remains as the authenticated endpoint of
+the managed ACP judge, which runs under `subagents.judge`; FastMCP and ACP
+dependencies stay.
 
 Project-local MCP and generated permission setup in `cli/project_setup.py` is
 also active behavior today. Remove it in the migration that introduces runtime
@@ -220,21 +211,24 @@ one-time rollout tooling with the judge migration plan explicitly.
 1. Recheck callers, current tests, docs, package exports, and ongoing work for
    each candidate. Keep a dedicated branch per coherent change. Do not add a
    compatibility shim in response to a test that exists only for retired input.
-2. Remove independent obsolete paths from section A, skipping inbox changes if
-   its wholesale removal will land first. Add focused current-contract or
-   rejection tests where behavior changes. Record unsupported historical state
-   in release/workflow documentation without rewriting users' artifacts.
+2. Remove independent obsolete paths from section A; the inbox items were
+   settled by its removal with the DeepAgents judge. Add focused
+   current-contract or rejection tests where behavior changes. Record
+   unsupported historical state in release/workflow documentation without
+   rewriting users' artifacts.
 3. Remove the unsupported remote-job abstraction and simplify its callers from
    section B. Preserve real process recovery and explicit worker continuation.
    Then consolidate evaluation process state into job records as a separate
    change, verifying crash boundaries before removing sidecar persistence.
-4. Perform the service extractions below on the reduced code. Retire duplicate
-   activity capture after reviewing the status API change. Decide the optional
+4. Perform the service extractions below on the reduced code. Retiring the
+   duplicate ACP activity capture is done: `get_subagent_status` now reads
+   saved run activity instead of a client-side capture. Decide the optional
    response-cache retirement from actual consumers.
 5. Consolidate shared transport results and extract API/dashboard responsibilities
    only where doing so reduces duplication or coupling.
-6. Complete judge-dependent deletions with the judge migration, then remove
-   newly orphaned dependencies, helpers, fixtures, and docs.
+6. Judge-dependent deletions are done: the judge migration removed the
+   DeepAgents judge, the inbox, and their orphaned dependencies, helpers,
+   fixtures, and docs.
 
 For every deletion, remove tests devoted solely to accepting obsolete inputs;
 retain or replace tests protecting current behavior and failure boundaries.
@@ -368,7 +362,7 @@ Run from the repository root while iterating:
 uv run --directory inventory-arena python -m pytest tests/test_subagent_service.py tests/test_experiment_service.py tests/test_api_service.py
 ```
 
-For cleanup changes also run the affected config, CLI, inbox, backend,
+For cleanup changes also run the affected config, CLI, backend,
 registry, MCP, and conversation tests. Dashboard changes must include
 `tests/test_dashboard_metrics.py`, which runs the Node dashboard test files;
 ensure Node is available so those checks actually execute.

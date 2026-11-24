@@ -19,8 +19,16 @@
   const primaryDefinition = (definitions) => rankedDefinitions(definitions)
     .find((definition) => definition.leaderboard_priority === 1) ?? null;
 
+  // Ranking, eligibility, and plots read only the official metrics.
   const hasValue = (experiment, key) => typeof experiment.metrics?.[key] === "number"
     && Number.isFinite(experiment.metrics[key]);
+
+  const hasMetricValues = (experiment, definitions) => definitions
+    .some((definition) => hasValue(experiment, definition.key));
+
+  // Provisional metrics come from the latest valid evaluation and wait for review.
+  const hasProvisionalMetrics = (experiment, definitions) => definitions
+    .some((definition) => Number.isFinite(experiment.provisional_metrics?.[definition.key]));
 
   function formatMetric(value, definition, locale) {
     if (typeof value !== "number" || !Number.isFinite(value)) return "—";
@@ -51,11 +59,13 @@
   const eligible = (experiment, definitions) => rankedDefinitions(definitions)
     .some((definition) => hasValue(experiment, definition.key));
 
-  function metricMarkup(experiment, definitions) {
+  /** Render official metrics, or with `provisional` the metrics that are pending review. */
+  function metricMarkup(experiment, definitions, { provisional = false } = {}) {
+    const values = (provisional ? experiment.provisional_metrics : experiment.metrics) ?? {};
     return orderedDefinitions(definitions).map((definition) => `
-      <span class="metric" title="${escapeHtml(definition.description ?? definition.label)}" data-metric-key="${escapeHtml(definition.key)}">
+      <span class="metric${provisional ? " metric--provisional" : ""}" title="${escapeHtml(definition.description ?? definition.label)}" data-metric-key="${escapeHtml(definition.key)}"${provisional ? " data-metric-provisional" : ""}>
         <span class="block text-xs text-slate-400">${escapeHtml(definition.label)}</span>
-        <strong class="mt-1 block">${escapeHtml(formatMetric(experiment.metrics?.[definition.key], definition))}</strong>
+        <strong class="mt-1 block">${escapeHtml(formatMetric(values[definition.key], definition))}</strong>
       </span>`).join("");
   }
 
@@ -100,6 +110,8 @@
     rankedDefinitions,
     primaryDefinition,
     hasValue,
+    hasMetricValues,
+    hasProvisionalMetrics,
     formatMetric,
     compareIds,
     compareMetric,

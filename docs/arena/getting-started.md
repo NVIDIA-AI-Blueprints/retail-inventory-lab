@@ -2,7 +2,8 @@
 
 Arena coordinates AI agents that design, implement, and evaluate inventory
 policies. An external manager works with you on a plan; Arena runs developer
-workers and an automated judge, and records results in the Dashboard.
+workers, official evaluation, and a read-only judge that reviews each evaluated
+candidate, and records results in the Dashboard.
 
 For a hosted development environment with Slurm compute, start with
 [Deploy on Nebius](../../deploy/nebius/README.md).
@@ -13,7 +14,9 @@ For a hosted development environment with Slurm compute, start with
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
 - Node.js/npm with `npx` for Inventory Lab initialization and developer integrations.
-- A supported external manager and its credentials, plus credentials for the judge endpoint.
+- A supported external manager and its credentials, plus credentials for the
+  developer and judge agents. The default judge runs the Codex ACP adapter with
+  `OPENAI_API_KEY`.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -72,11 +75,14 @@ content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
 secret editor. Default paths are `~/.inventory-agent/config.yaml` and
 `~/.inventory-agent/.env`.
 
-Choose the judge model endpoint and developer backend in the configuration.
-`judge.model` configures the internal judge; external managers and coding
-agents use their own model settings. See the [Arena reference](reference.md)
-for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
-For optional judge tracing, see [LangSmith tracing](operations.md#langsmith-tracing).
+Choose the developer backend under `subagents.developer`. The judge is also an
+ACP agent: without a `subagents.judge` block, Arena launches a read-only Codex
+judge. Enter the credentials your agents need, such as `OPENAI_API_KEY` for the
+default judge, in the secret editor; Arena passes each agent only the variables
+named in its configuration. External managers use their own model settings. See
+the [Arena reference](reference.md) for configuration fields and the
+[judge subagent](reference.md#judge-subagent). Configurations from earlier
+releases with a root `judge:` section fail validation until you remove it.
 
 ## Initialize a Project
 
@@ -128,7 +134,7 @@ codex
 Launch your chosen manager normally if you selected another client. Arena
 serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
 `http://127.0.0.1:57341/mcp` by default. `start` waits up to 45 seconds for API
-health and judge readiness. If startup fails or times out, follow the
+health and readiness. If startup fails or times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
 
 Continue with [run experiments](experiments.md) to draft and dispatch your first

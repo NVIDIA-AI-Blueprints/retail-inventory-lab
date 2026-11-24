@@ -10,7 +10,9 @@ curl --fail http://127.0.0.1:57341/health
 curl --fail http://127.0.0.1:57341/ready
 ```
 
-Arena must remain running. For wildcard bind hosts, use `localhost` in the
+`/ready` succeeds once the API serves the manager and judge MCP endpoints and
+automatic progression is enabled; it does not check agent processes. Arena must
+remain running. For wildcard bind hosts, use `localhost` in the
 browser URL. In remote editors, privately forward the configured port when the
 localhost link does not resolve. The API is not an Internet-facing
 authentication boundary.

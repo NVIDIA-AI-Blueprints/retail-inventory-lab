@@ -1,30 +1,34 @@
 # Plan: Experiment conversation and live agent steering
 
-Status: remaining work only. Shared conversations, worker history snapshots,
-the Dashboard chat view, formatted evaluation replies, bounded history for
-fresh and resumed sessions, and durable run activity are implemented. Run
-activity is saved per run under `.arena/subagents/activity/`, excludes raw
-agent thoughts, and is paged in the existing job Activity panel with honest
-retention labels. Messages added during a run currently reach the next
-invocation; live delivery is still pending. The existing judge still chooses
-transitions through its inbox service.
+Status: implemented on `feat/managed-judge-and-steering`; this document is the
+design record. Shared conversations, worker history snapshots, the Dashboard
+chat view, formatted evaluation replies, bounded history for fresh and resumed
+sessions, and durable run activity were implemented first. Run activity is
+saved per run under `.arena/subagents/activity/`, excludes raw agent thoughts,
+and is paged in the existing job Activity panel with honest retention labels.
+The managed judge and capability-gated live steering with Stop and send
+completed the plan. Messages added while a run cannot be steered reach the
+next invocation.
 
-## Remaining work and order
+## Order of work
 
-1. Finish the [managed judge migration](judge-subagent-plan.md). Preserve shared public
-   history while keeping unrelated manager conversations and private run
-   activity separate. The judge will review evaluated policies for reward
-   hacking before promoting successful results.
-2. Add capability-gated live steering after the judge migration. Retain the
-   target run, delivery outcome, and original user text without changing the
-   dispatch snapshot or creating an unowned turn.
+1. The [managed judge migration](judge-subagent-plan.md) came first. It
+   preserves shared public history while keeping unrelated manager
+   conversations and private run activity separate. The judge reviews
+   evaluated policies for reward hacking before their results become official.
+2. Capability-gated live steering followed. It retains the target run,
+   delivery outcome, and original user text without changing the dispatch
+   snapshot or creating an unowned turn.
 
-## Live steering through ACP (planned)
+## Live steering through ACP
 
-Add a sidebar composer for the currently running ACP agent. Identify the
-recipient explicitly, for example, Send to Developer. Steering stays attached
-to that run; it does not dispatch another job or move the experiment column.
-The initial version supports text steering, with no attachment delivery implied.
+Add a composer for the currently running ACP agent in the job detail view.
+Identify the recipient explicitly: Send to Developer or Send to Judge. The
+conversation message records that `recipient`, so agents see it in history as
+`user (to judge):` and the Dashboard labels it User → Judge or User →
+Developer. Steering stays attached to that run; it does not dispatch another
+job or move the experiment column. The initial version supports text steering,
+with no attachment delivery implied. The evaluator process cannot be steered.
 
 Support the pre-standard `_session/steering` extension only when the active
 adapter's initialization response advertises top-level
@@ -32,10 +36,13 @@ adapter's initialization response advertises top-level
 ACP process/connection generation. Do not infer support from an adapter name
 or assume a previous process's capabilities still apply.
 
-Also require a compatible, contract-tested adapter build that honors the idle
-behavior below; the capability flag alone does not certify that optional
-behavior. Earlier builds can start an unowned turn instead. Disable live
-steering for unverified builds while retaining the user's draft.
+The capability flag is the only gate. Builds that advertise it but ignore the
+idle behavior below (codex-acp before 2.4.0, claude-agent-acp before 0.64.0)
+can start an unowned turn; record that response as `startedNewTurn`, show the
+mismatch, block the run's stage (Develop for a developer run, Judge for a judge
+run), and keep the thread busy until `stop_subagent` stops it. The Arena
+presets launch `@latest`, and the default judge pins codex-acp 2.9.0; both
+support it.
 
 Send the extension while `session/prompt` remains active, using the existing
 connection and this documented request shape:
@@ -84,7 +91,7 @@ for multiple messages sent to one active session.
 | `promptRequired` | The turn ended; show Not delivered to this run. Require an explicit follow-up dispatch. |
 | `failed` or a definitive unsupported-method response | Show Not delivered with an actionable reason; preserve the draft/message. |
 | Timeout, connection loss, or crash after sending | Delivery unconfirmed. Do not resend automatically. |
-| Unexpected `startedNewTurn` | Surface the protocol mismatch, retain session ownership until the unexpected turn is reconciled, and block automatic progression. |
+| Unexpected `startedNewTurn` | Surface the protocol mismatch, block the run's stage (Develop for a developer run, Judge for a judge run), and keep the thread busy, refusing new runs on it, until `stop_subagent` stops it. Progression also waits while a delivery is still `pending`. |
 
 Validate the active run again at send time, and coordinate completion,
 cancellation, and lifecycle changes through existing owning-service locks.
@@ -94,9 +101,12 @@ stage, never redirect it to the new role or attach its acknowledgment to the
 new run. Retain the actual target and outcome.
 
 Do not silently fall back to `session/cancel` plus another prompt, or queue a
-future turn without the user's choice. Unsupported adapters expose their
-limitation clearly. The process evaluator has no ACP session and cannot
-accept live steering; its composer is disabled with that explanation.
+future turn without the user's choice. When the running agent does not
+advertise steering, offer an explicit Stop and send action instead: it stops
+the run as superseded (not a user cancel, so no block follows) and dispatches
+the same role with the message. A developer resumes its thread; a judge starts
+a new run with a fresh allowance, and only if the stopped judge has not acted.
+The process evaluator has no ACP session and cannot accept live steering.
 
 Steering must not change the role's permissions or success contract. A request
 to modify an evaluated policy or evaluator requires development, a fresh
@@ -106,9 +116,13 @@ or bypass the judge's integrity checks through conversation.
 ## API and Dashboard follow-ups
 
 Keep message and worker operations in their existing services, with thin REST
-and MCP adapters. A future steering operation records the user message through
-`ExperimentService` and asks `SubagentService` to deliver it to the specific
-active run. Neither service accesses the other's registry.
+and manager MCP adapters for steering and Stop and send. A steering operation
+records the user message through `ExperimentService` and asks
+`SubagentService` to deliver it to the specific active run. `SubagentService`
+stores the delivery records on the job and excludes injected messages from the
+next replay. Neither service accesses the other's registry. Developers inherit
+the manager MCP connection, so they could also call these tools; this is
+accepted.
 
 Use existing SSE updates to refresh durable conversation and job state. SSE is
 a notification mechanism, not historical storage; conversation and run activity

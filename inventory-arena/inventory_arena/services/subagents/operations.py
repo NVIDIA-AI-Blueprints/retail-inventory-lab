@@ -5,24 +5,30 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ...helpers import tool_response_json
+from .backends import SubagentSteeringCapability
 from .models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 from .service import SubagentService
 
-if TYPE_CHECKING:
-    from ..inbox import JudgeInboxService
-
 _STATUS_ACTIVITY_LIMIT = 20
+# Evaluations are processes and every judge review starts a fresh session.
+_NON_RESUMABLE_ROLES = frozenset({"evaluator", "judge"})
+
+
+def steering_status_payload(capability: SubagentSteeringCapability) -> dict[str, object]:
+    """Return a run's live steering capability as JSON-compatible data."""
+    return {
+        "supported": capability.supported,
+        "connection_generation": capability.connection_generation,
+        "reason": capability.reason,
+    }
 
 
 class SubagentOperations:
     """Expose subagent service behavior without binding it to one transport."""
 
-    def __init__(self, service: SubagentService, judge_inbox: JudgeInboxService) -> None:
+    def __init__(self, service: SubagentService) -> None:
         self._service: SubagentService = service
-        self._judge_inbox = judge_inbox
 
     async def list_subagents(self) -> str:
         """List configured subagents by name and backend type."""
@@ -62,8 +68,12 @@ class SubagentOperations:
         )
 
     async def get_subagent_job(self, run_id: str) -> str:
-        """Return a persisted subagent job by run ID."""
-        return tool_response_json(self._service.get_job(run_id).model_dump(mode="json"))
+        """Return a persisted subagent job by run ID and whether it accepts live steering now."""
+        job = self._service.get_job(run_id)
+        return tool_response_json({
+            **job.model_dump(mode="json"),
+            "steering_status": steering_status_payload(self._service.steering_status(run_id)),
+        })
 
     async def list_subagent_jobs(self, alive_only: bool = False) -> str:
         """List job state without repeating saved context or final responses."""
@@ -73,7 +83,7 @@ class SubagentOperations:
             payload = dict[str, object](job.model_dump(mode="json", exclude={"messages", "response"}))
             payload["resumable"] = (
                 resumable.get(job.subagent, False)
-                and job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != "evaluator"
+                and job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) not in _NON_RESUMABLE_ROLES
             )
             jobs.append(payload)
         return tool_response_json(jobs)
@@ -95,5 +105,4 @@ class SubagentOperations:
     ) -> str:
         """Stop a running subagent thread."""
         await self._service.stop_thread(subagent_name, thread_id)
-        self._judge_inbox.clear_blocked_for_thread(thread_id)
         return "success"

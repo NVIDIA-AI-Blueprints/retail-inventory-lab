@@ -3,6 +3,8 @@
 
 let pending = false;
 
+const EVALUATION_REVIEW_NOTE = "A valid evaluation is followed by a judge review.";
+
 /** Add an optional conversation message before dispatching a worker. */
 export function requestDispatch(experiment, subagent, submit) {
   if (pending) return Promise.resolve(false);
@@ -22,9 +24,11 @@ export function requestDispatch(experiment, subagent, submit) {
   dialog.querySelector("h2").textContent = development ? "Dispatch to developer" : "Run official evaluation";
   dialog.querySelector("[data-dispatch-experiment]").textContent = experiment.name;
   policySection.hidden = development;
-  policySection.textContent = development ? "" : experiment.run_dir_path
-    ? `Evaluate ${experiment.run_dir_path}/policy-bundle`
+  const target = experiment.run_dir_path
+    ? `Evaluate ${experiment.run_dir_path}/policy-bundle.`
     : "Evaluate this experiment’s final policy bundle.";
+  // A valid evaluation moves the experiment to Judge, where Arena starts a judge review.
+  policySection.textContent = development ? "" : `${target} ${EVALUATION_REVIEW_NOTE}`;
   message.value = "";
   let messageId;
   message.addEventListener("input", () => { messageId = undefined; }, options);

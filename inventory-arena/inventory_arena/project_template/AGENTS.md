@@ -43,9 +43,10 @@ evaluation, follow the manager skill's delegation boundary for that work.
 - Developers must run native development evaluation before handoff: smoke checks
   and a matched parent or heuristic-baseline comparison at an appropriate budget.
   Use development seeds separate from the reserved official protocol and label
-  bounded checks. Hand off a frozen bundle and report; the judge then dispatches
-  official evaluation as managed code outside the developer job. Only the
-  official receipt supplies final Arena metrics.
+  bounded checks. Hand off a frozen bundle and report; Arena then runs official
+  evaluation as managed code outside the developer job, and the judge reviews a
+  valid result. Only the official receipt supplies final Arena metrics, which
+  become official when the experiment is finished.
 - For Arena experiments, publish the final candidate at
   `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
   Include `policy.py` defining `load_policy(bundle_dir)` and all inference assets;
@@ -58,12 +59,12 @@ evaluation, follow the manager skill's delegation boundary for that work.
 - The project's root `evaluation/` directory owns shared settings and protocol.
   Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL`
   as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
-  Read the actual script and protocol for project settings. The judge uses
-  `dispatch_experiment(experiment_id=..., subagent="evaluator")` after development
-  finishes. An optional `message` adds to the shared experiment conversation.
-  Workers and the judge receive that history; evaluation ignores its prose.
-  Do not select input paths or pass `thread_id`, scenario, protocol, or runtime
-  settings for evaluation.
+  Read the actual script and protocol for project settings. Arena dispatches
+  evaluation when development finishes; a manual re-evaluation uses
+  `dispatch_experiment(experiment_id=..., subagent="evaluator")`. An optional
+  `message` adds to the shared experiment conversation. Workers and the judge
+  receive that history; evaluation ignores its prose. Do not select input paths
+  or pass `thread_id`, scenario, protocol, or runtime settings for evaluation.
 - The runner receives absolute run and source directories as its two arguments,
   also exposed as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. The supplied
   `ARENA_EVALUATION_REQUEST_ID` identifies the attempt. The script owns candidate

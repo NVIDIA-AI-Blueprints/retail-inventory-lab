@@ -109,13 +109,14 @@ final candidate in `runs/<slug>/policy-bundle/`, with settings shared across the
 project. See [evaluation runners](docs/arena/evaluation-runners.md) to customize
 the tool or run locally, through SSH, or on Slurm.
 Arena manages experiment state, worker execution,
-permissions, and artifacts. An automated judge reviews completed jobs and
-requests follow-up work, records success or failure, or pauses for human
-intervention.
+permissions, and artifacts, and moves each experiment from development to
+evaluation to review automatically. A read-only judge agent reviews each valid
+evaluation for integrity, then finishes the experiment, sends it back for more
+development, fails it, or pauses it for human intervention.
 
 Hosted models support agent reasoning, while simulation and training jobs can
 run locally, remotely, or on a Slurm cluster. Model labels in the diagram are
-illustrative; configure the judge and external agents for your chosen endpoints.
+illustrative; configure the developer, judge, and manager agents for your chosen models.
 See [architecture](docs/development/architecture.md) for service boundaries.
 
 ## Arena Dashboard
@@ -129,15 +130,16 @@ algorithmic discovery in inventory optimization. Track parallel experiments,
 monitor subagent activity, compare outcomes, and identify work that needs human
 intervention.
 
-The **Board** organizes experiments across **Draft**, **Develop**, **Evaluation**,
-**Success**, and **Fail** states. Each card shows activity and evaluation metrics,
+The **Board** organizes experiments across **Draft**, **Develop**, **Evaluate**,
+**Judge**, **Success**, and **Fail** states. Each card shows activity and evaluation metrics,
 including mean total cost, fill rate, service level, cost variability, and conditional
 value at risk (CVaR). Use the **Leaderboard** to compare results and the
 **Lineage** and **Metrics** views to explore experiment history and performance.
 Open an experiment to inspect its plan, linked jobs, and reports.
 
 Move cards between columns to dispatch or restart work, run evaluation, or
-cancel an experiment. **Success** follows successful evaluation and review.
+cancel an experiment. **Success** follows a valid evaluation and its review;
+metrics pending review stay off the Leaderboard until then.
 
 Each experiment retains policy code, evaluation reports, reproduction scripts,
 and trained weights when applicable. Follow the [experiment guide](docs/arena/experiments.md)
