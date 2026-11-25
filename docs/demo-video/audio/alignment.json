@@ -1,0 +1,197 @@
+{
+ "1": {
+  "path": "section-1.mp3",
+  "duration": 20.88,
+  "speech_start": 0.0,
+  "speech_end": 20.88,
+  "sentences": [
+   {
+    "text": "Every day, a supply chain has to decide how much to order, and where to send it.",
+    "start": 0.0,
+    "end": 4.494
+   },
+   {
+    "text": "Order too little, and shelves go empty.",
+    "start": 4.927,
+    "end": 7.058
+   },
+   {
+    "text": "Order too much, and cash sits in a warehouse.",
+    "start": 7.491,
+    "end": 10.022
+   },
+   {
+    "text": "Demand and lead times are uncertain, and standard reordering rules break down when conditions shift.",
+    "start": 10.282,
+    "end": 15.53
+   },
+   {
+    "text": "Supply chains need policies that stay robust when the future doesn't match the forecast.",
+    "start": 15.974,
+    "end": 20.88
+   }
+  ]
+ },
+ "2": {
+  "path": "section-2.mp3",
+  "duration": 42.816,
+  "speech_start": 0.0,
+  "speech_end": 42.816,
+  "sentences": [
+   {
+    "text": "The Inventory Simulation and Optimization blueprint includes a simulator built for exactly this problem.",
+    "start": 0.0,
+    "end": 5.967
+   },
+   {
+    "text": "It models a multi-echelon, multi-SKU supply chain: factories, distribution centers, and stores.",
+    "start": 6.455,
+    "end": 12.473
+   },
+   {
+    "text": "You describe your network, products, demand, lead times, and costs.",
+    "start": 12.946,
+    "end": 16.868
+   },
+   {
+    "text": "A decision-making policy places orders every simulated day, and the simulator responds.",
+    "start": 17.239,
+    "end": 22.046
+   },
+   {
+    "text": "Forecasts will be wrong, so we don't rely on them.",
+    "start": 22.537,
+    "end": 25.084
+   },
+   {
+    "text": "Instead, we randomly simulate many potential futures: demand spikes, late shipments, quiet seasons, and more.",
+    "start": 25.472,
+    "end": 31.975
+   },
+   {
+    "text": "Every policy is judged across all of them.",
+    "start": 32.391,
+    "end": 34.724
+   },
+   {
+    "text": "That makes the simulator a safe place to test and train new ideas, and to validate them with evidence before anything touches a real warehouse.",
+    "start": 35.14,
+    "end": 42.816
+   }
+  ]
+ },
+ "3": {
+  "path": "section-3.mp3",
+  "duration": 30.0,
+  "speech_start": 0.0,
+  "speech_end": 29.811429,
+  "sentences": [
+   {
+    "text": "Now add agents.",
+    "start": 0.0,
+    "end": 1.496
+   },
+   {
+    "text": "A manager agent takes your goal and dispatches developer agents, and each one builds a candidate policy.",
+    "start": 1.844,
+    "end": 7.836
+   },
+   {
+    "text": "But how do you know a policy is any good?",
+    "start": 8.339,
+    "end": 10.375
+   },
+   {
+    "text": "You need a deterministic verifier.",
+    "start": 10.833,
+    "end": 12.791
+   },
+   {
+    "text": "In the simulator, the verifier scores every candidate the same way, every time.",
+    "start": 13.248,
+    "end": 17.82
+   },
+   {
+    "text": "Because the check is repeatable, agents can iterate quickly with minimal human guidance, and you know when the goal has been met.",
+    "start": 18.18,
+    "end": 24.577
+   },
+   {
+    "text": "This is agentic algorithm discovery and can be applied well beyond inventory management.",
+    "start": 25.048,
+    "end": 29.811
+   }
+  ]
+ },
+ "4": {
+  "path": "section-4.mp3",
+  "duration": 39.04,
+  "speech_start": 0.0,
+  "speech_end": 39.04,
+  "sentences": [
+   {
+    "text": "The blueprint comes with an example supply chain and a few example solutions, each one building on the last.",
+    "start": 0.0,
+    "end": 5.797
+   },
+   {
+    "text": "The first is a safety stock policy that reorders whenever inventory falls below a set level.",
+    "start": 6.271,
+    "end": 11.322
+   },
+   {
+    "text": "It costs about 25 million a year in simulation.",
+    "start": 11.701,
+    "end": 14.416
+   },
+   {
+    "text": "An agent tuned those reorder levels for each echelon and product class, cutting cost 12%.",
+    "start": 14.745,
+    "end": 20.024
+   },
+   {
+    "text": "The next used NVIDIA cuOpt to solve a daily linear program that coordinates shipments and shared capacity across the network.",
+    "start": 20.493,
+    "end": 27.067
+   },
+   {
+    "text": "Cost fell to about 19 million, and fill rate rose from 85% to 96%.",
+    "start": 27.431,
+    "end": 32.214
+   },
+   {
+    "text": "A reinforcement learning policy refined that further, to about 18.6 million, 24% below the start.",
+    "start": 32.623,
+    "end": 39.04
+   }
+  ]
+ },
+ "5": {
+  "path": "section-5.mp3",
+  "duration": 16.08,
+  "speech_start": 0.0,
+  "speech_end": 15.893265,
+  "sentences": [
+   {
+    "text": "Agents can also branch out from the best result so far, and the manager runs and supervises many experiments at once.",
+    "start": 0.0,
+    "end": 6.832
+   },
+   {
+    "text": "These results come from a benchmark scenario, and your own network will give different results.",
+    "start": 7.16,
+    "end": 11.791
+   },
+   {
+    "text": "You can run the blueprint on your own supply chain.",
+    "start": 12.28,
+    "end": 14.471
+   },
+   {
+    "text": "It's available on GitHub.",
+    "start": 14.744,
+    "end": 15.893
+   }
+  ]
+ }
+}

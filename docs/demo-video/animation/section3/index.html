@@ -1,0 +1,47 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Section 3: agents and verifiers</title>
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  .full { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  /* Inside of the white box on the slide 2 format (4K x 1124-3741, y 348-1824). */
+  #box { position: absolute; left: 562px; top: 174px; width: 1308.5px; height: 738px; overflow: hidden; background: #fff; }
+  /* Workflow diagram (3540x2430) fitted to the box height with a 24px margin. */
+  #diagram { position: absolute; left: 151.65px; top: 24px; width: 1005.2px; height: 690px; transform-origin: 0 0; }
+  #diagram img, #diagram svg { position: absolute; left: 0; top: 0; width: 1005.2px; height: 690px; overflow: visible; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- Slide layers: the background image plus text drawn by slides/build_text.mjs. -->
+  <img class="full" src="../../slides/layers/section2-base.png" alt="">
+  <img class="full" src="../../slides/layers/section3-heading.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section3-bullet-1.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section3-bullet-2.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section3-bullet-3.png" alt="">
+  <div id="box">
+    <div id="diagram">
+      <img src="../../visuals/workflow-video.png" alt="">
+      <!-- One white veil per beat, each with holes over the parts being described (image pixel coordinates). -->
+      <svg class="veil" viewBox="0 0 3540 2430" preserveAspectRatio="none">
+        <path fill="#fff" fill-rule="evenodd" d="M-1200 -1200 H4740 V3630 H-1200 Z M66 353 H648 V741 H66 Z"/>
+      </svg>
+      <svg class="veil" viewBox="0 0 3540 2430" preserveAspectRatio="none">
+        <path fill="#fff" fill-rule="evenodd" d="M-1200 -1200 H4740 V3630 H-1200 Z M756 538 H1600 V1942 H756 Z"/>
+      </svg>
+      <svg class="veil" viewBox="0 0 3540 2430" preserveAspectRatio="none">
+        <path fill="#fff" fill-rule="evenodd" d="M-1200 -1200 H4740 V3630 H-1200 Z M1261 371 H1483 V669 H1261 Z"/>
+      </svg>
+    </div>
+  </div>
+</div>
+<script src="scene.js"></script>
+</body>
+</html>

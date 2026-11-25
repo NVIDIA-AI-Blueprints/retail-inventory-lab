@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parents[2]
-_COMMENT_PREFIXES = {".py": "#", ".sh": "#", ".js": "//", ".cjs": "//", ".html": ""}
+_COMMENT_PREFIXES = {".py": "#", ".sh": "#", ".js": "//", ".cjs": "//", ".mjs": "//", ".html": ""}
 _PRESERVED_ASSET_DIRS = (Path("examples/.agents"), Path("examples/runs"))
 _LICENSE_PATTERN = (
     r"SPDX-FileCopyrightText: Copyright \(c\) (?P<start>[1-9][0-9]{3})(?:-(?P<end>[1-9][0-9]{3}))?, "

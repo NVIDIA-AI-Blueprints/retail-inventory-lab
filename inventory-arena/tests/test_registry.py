@@ -14,7 +14,7 @@ import pytest
 from pydantic import BaseModel, Field, ValidationError
 
 from inventory_arena.services.experiments import Experiment
-from inventory_arena.services.registry import AppendLog, Registry
+from inventory_arena.services.registry import AppendLog, Registry, _contained_path
 from inventory_arena.services.subagents import SubagentActivity, SubagentActivityKind, SubagentJob
 
 
@@ -184,6 +184,30 @@ def test_append_log_encodes_keys_as_single_filenames(tmp_path: Path) -> None:
     log.append("../run:one", [_activity(1)])
     assert (tmp_path / "..%2Frun%3Aone.jsonl").exists()
     assert log.read("../run:one") == [_activity(1)]
+    assert log.read("..") == []
+    assert not log.delete("../../outside")
+
+
+def test_storage_paths_refuse_filenames_outside_the_directory(tmp_path: Path) -> None:
+    """The containment check rejects any filename that would resolve outside the directory."""
+    root = tmp_path / "store"
+    root.mkdir()
+    (tmp_path / "outside.jsonl").write_text("secret\n", encoding="utf-8")
+    (root / "linked.jsonl").symlink_to(tmp_path / "outside.jsonl")
+    assert _contained_path(root, "run-1.jsonl").parent == root.resolve()
+    for filename in ("../outside.jsonl", "nested/run.jsonl", "linked.jsonl", ".."):
+        with pytest.raises(ValueError, match="escapes"):
+            _contained_path(root, filename)
+
+
+def test_registry_reopens_through_a_symlinked_directory(tmp_path: Path) -> None:
+    """Resolving storage paths keeps filenames matching record IDs behind a symlink."""
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    registry = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
+    registry.save(Experiment(id="experiment-1", name="A"))
+    reopened = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
+    assert [experiment.id for experiment in reopened.list_all()] == ["experiment-1"]
 
 
 def test_append_log_ignores_then_replaces_an_interrupted_final_line(tmp_path: Path) -> None:

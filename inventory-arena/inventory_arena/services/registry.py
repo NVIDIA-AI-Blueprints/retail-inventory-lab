@@ -42,7 +42,7 @@ class Registry(Generic[RecordT]):
         for record_path in sorted(self._path.glob("*.json")):
             record = self._record_type.model_validate_json(record_path.read_text(encoding="utf-8"))
             record_id = self._key(record)
-            if record_path != self._record_path(record_id):
+            if record_path.name != self._record_path(record_id).name:
                 raise ValueError(f"Registry filename does not match record ID: {record_path}")
             self._records[record_id] = record
 
@@ -53,7 +53,7 @@ class Registry(Generic[RecordT]):
 
     def _record_path(self, record_id: str) -> Path:
         """Encode IDs as single filenames, including IDs containing path separators."""
-        return self._path / f"{quote(record_id, safe='')}.json"
+        return _contained_path(self._path, f"{quote(record_id, safe='')}.json")
 
     def get(self, record_id: str) -> RecordT | None:
         """Return a validated record by ID."""
@@ -109,7 +109,7 @@ class AppendLog(Generic[RecordT]):
 
     def _log_path(self, key: str) -> Path:
         """Encode keys as single filenames, including keys containing path separators."""
-        return self._path / f"{quote(key, safe='')}.jsonl"
+        return _contained_path(self._path, f"{quote(key, safe='')}.jsonl")
 
     def append(self, key: str, records: Iterable[RecordT]) -> None:
         """Persist records in order after the complete lines already logged."""
@@ -159,6 +159,20 @@ class AppendLog(Generic[RecordT]):
             except FileNotFoundError:
                 return False
             return True
+
+
+def _contained_path(directory: Path, filename: str) -> Path:
+    """Join an encoded filename to a storage directory, refusing any path outside it.
+
+    Keys arrive from API requests. Percent-encoding already turns every key into a single
+    filename; this check makes the containment explicit, so a future change to the encoding
+    cannot reach files outside the directory.
+    """
+    root = os.path.realpath(directory)
+    path = os.path.realpath(os.path.join(root, filename))
+    if os.path.dirname(path) != root or not path.startswith(root + os.sep):
+        raise ValueError(f"Storage filename escapes {directory}: {filename!r}")
+    return Path(path)
 
 
 def _drop_incomplete_line(path: Path) -> None:

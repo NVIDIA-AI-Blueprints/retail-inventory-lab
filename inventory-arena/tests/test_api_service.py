@@ -129,7 +129,7 @@ def test_api_serves_the_dashboard_and_both_mcp_endpoints(tmp_path: Path, monkeyp
         judge = client.post("/mcp-judge", headers=_MCP_HEADERS, json=_INITIALIZE)
         discovery = client.get("/.well-known/oauth-authorization-server")
 
-        assert dashboard.status_code == 200 and "Inventory Lab Experiments" in dashboard.text
+        assert dashboard.status_code == 200 and "Arena Experiments" in dashboard.text
         assert all(page.status_code == 200 for page in pages)
         assert script.status_code == 200 and client.get("/metrics.js").status_code == 200
         assert 'new EventSource(appUrl("events"))' in script.text

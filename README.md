@@ -77,7 +77,7 @@ See [Arena getting started](docs/arena/getting-started.md) for configuration det
 
 ## Inventory Lab Software Stack
 
-![Heuristic and learned policies interact with the same supply chain simulator through Gymnasium environments; TorchRL supplies the learning framework.](docs/assets/simulator-software-stack.png)
+![A decision-making policy sends daily orders and shipments to a multi-echelon, multi-SKU stochastic simulator configured from a scenario, observes stock, demand, and cost across many potential simulated futures, and is scored on cumulative policy performance.](docs/assets/simulator-software-stack.png)
 
 Inventory Lab represents multi-echelon, multi-SKU supply chains with a network
 model and scenario-defined demand, lead times, costs, and initial conditions.
@@ -122,9 +122,9 @@ See [architecture](docs/development/architecture.md) for service boundaries.
 
 ## Arena Dashboard
 
-![Arena Dashboard showing illustrative inventory-policy experiments across Draft, Develop, Success, and Fail, with activity indicators and evaluation metrics.](docs/assets/arena-dashboard.png)
+![Arena Dashboard board with inventory-policy experiments in Develop and Evaluate, live activity indicators, and finished example policies in Success with their mean total cost, fill rate, service level, cost variability, and CVaR.](docs/assets/arena-dashboard.png)
 
-*Example Dashboard with illustrative experiments and metrics.*
+*Example Dashboard: the finished experiments are the blueprint's example solutions with their recorded metrics; the experiments in progress are illustrative.*
 
 Use the Arena Dashboard to manage swarms of specialist subagents at scale for
 algorithmic discovery in inventory optimization. Track parallel experiments,
