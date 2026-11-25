@@ -1,0 +1,44 @@
+<!--
+SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Section 2: the simulator</title>
+<style>
+  html, body { margin: 0; background: #000; overflow: hidden; }
+  #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #000; }
+  .full { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
+  /* Inside of the white box on the slide, measured from the 4K render (x 1124-3741, y 348-1824). */
+  #box { position: absolute; left: 562px; top: 174px; width: 1308.5px; height: 738px; overflow: hidden; background: #fff; }
+  #diagram { position: absolute; left: 35.5px; top: 69px; width: 1237px; height: 600px; transform-origin: 0 0; }
+  #diagram img { position: absolute; left: 0; top: 0; width: 1237px; height: 600px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <!-- Slide layers: the background image plus text drawn by slides/build_text.mjs. -->
+  <img class="full bg" src="../../slides/layers/section2-base.png" alt="">
+  <img class="full bg" src="../../slides/layers/section2-heading.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section2-bullet-1.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section2-bullet-2.png" alt="">
+  <img class="full bullet" src="../../slides/layers/section2-bullet-3.png" alt="">
+  <div id="box">
+    <div id="diagram">
+      <img class="stage" src="../../visuals/sim-stage-1.png" alt="">
+      <img class="stage" src="../../visuals/sim-stage-2.png" alt="">
+      <img class="stage" src="../../visuals/sim-stage-3.png" alt="">
+      <img class="stage" src="../../visuals/sim-stage-4.png" alt="">
+      <img class="stage" src="../../visuals/sim-stage-5.png" alt="">
+      <!-- White veil with a hole over the futures panel; dims everything else while the futures are described. -->
+      <svg id="veil" width="1237" height="600" viewBox="0 0 1237 600" style="position:absolute;left:0;top:0;opacity:0;overflow:visible">
+        <path fill="#fff" fill-rule="evenodd" d="M-300 -300 H1537 V900 H-300 Z M664.6 168.7 H984.8 V596.8 H664.6 Z"/>
+      </svg>
+    </div>
+  </div>
+</div>
+<script src="scene.js"></script>
+</body>
+</html>
