@@ -35,13 +35,7 @@ from ..experiments import ExperimentServiceUnavailableError, ExperimentStatus
 from ..experiments.conversation import MAX_CONVERSATION_CHARS
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY, ExperimentService
-from ..subagents import (
-    ARENA_TOKEN_HEADER,
-    SubagentNotConnectedError,
-    SubagentPermissionError,
-    SubagentService,
-    SubagentThreadBusyError,
-)
+from ..subagents import ARENA_TOKEN_HEADER, SubagentPermissionError, SubagentService
 from ..subagents.operations import SubagentOperations
 
 ExperimentId = Annotated[str, Field(description="Experiment id.")]
@@ -84,8 +78,7 @@ def _tool_errors(function: Callable[_P, Awaitable[_R]]) -> Callable[_P, Awaitabl
         try:
             return await function(*args, **kwargs)
         except (
-            KeyError, ValueError, FileExistsError, ExperimentServiceUnavailableError,
-            SubagentNotConnectedError, SubagentPermissionError, SubagentThreadBusyError,
+            KeyError, ValueError, FileExistsError, ExperimentServiceUnavailableError, SubagentPermissionError,
         ) as error:
             raise ToolError(str(error)) from error
 
@@ -119,7 +112,7 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
     @_tool_errors
     async def get_experiment_activity(experiment_id: ExperimentId) -> str:
-        """Return the shared conversation, artifacts, and each stage's linked jobs."""
+        """Return the shared conversation, artifacts, and linked jobs, oldest first."""
         return await experiment_operations.get_experiment_activity(experiment_id)
 
     @server.tool(tags={"query"}, annotations=_QUERY_ANNOTATIONS)
@@ -186,7 +179,8 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
             Field(description="Optional message added to the conversation before the column's subagent starts."),
         ] = None,
         message_id: Annotated[
-            str | None, Field(description="Optional stable ID; repeating it returns the current state without moving."),
+            str | None,
+            Field(description="Optional message ID; repeating the message with it returns the current state."),
         ] = None,
     ) -> str:
         """Stop the experiment's work and move it to a column; Arena then advances it automatically."""
@@ -266,13 +260,10 @@ _BOUND_RUN: ContextVar[_BoundRun | None] = ContextVar("arena_bound_run", default
 
 def _authenticate(subagents: SubagentService, token: str | None) -> _BoundRun | None:
     """Return the live, experiment-linked run that a credential belongs to."""
-    run_id = None if not token else subagents.resolve_session_token(token)
+    run_id = subagents.resolve_session_token(token)
     if run_id is None:
         return None
-    try:
-        experiment_id = subagents.get_job(run_id).launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
-    except KeyError:
-        return None
+    experiment_id = subagents.get_job(run_id).launch_metadata.get(EXPERIMENT_ID_METADATA_KEY)
     return _BoundRun(run_id, experiment_id) if isinstance(experiment_id, str) and experiment_id else None
 
 

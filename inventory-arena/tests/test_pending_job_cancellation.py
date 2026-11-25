@@ -24,6 +24,13 @@ from inventory_arena.services.subagents import (
 )
 
 
+async def _dispatch(service: SubagentService) -> SubagentJob:
+    """Dispatch the developer with one experiment's inputs."""
+    return await service.dispatch(
+        "developer", messages=[], experiment_id="experiment-1", run_dir=Path("runs/a"), src_dir=Path("src/a"),
+    )
+
+
 class _YieldingStopBackend(ACPSubagentBackend):
     """Keep work active while a simulated asynchronous stop request completes."""
 
@@ -75,7 +82,7 @@ def test_stop_cancels_unsubmitted_work_before_awaiting_backend(tmp_path: Path) -
             workspace_root=tmp_path,
         )
         try:
-            job = await service.dispatch("developer", "Train a policy.")
+            job = await _dispatch(service)
             await service.stop_thread("developer", "thread-1")
             await wait_for_callbacks(event_bus)
 
@@ -109,7 +116,7 @@ def test_stop_waits_for_backend_before_cancelling_submitted_work(tmp_path: Path,
             workspace_root=tmp_path,
         )
         try:
-            job = await service.dispatch("developer", "Train a policy.")
+            job = await _dispatch(service)
             await asyncio.wait_for(backend.invoked.wait(), timeout=1)
             submitted = service.get_job(job.run_id)
             assert submitted.submission_started

@@ -18,9 +18,9 @@ Each experiment status is a Board column and a pipeline stage:
 
 Develop, Evaluate, and Judge can carry a `block` with its `stage`, `reason`,
 and `created_at`. A block holds the experiment in that stage until it is moved.
-Listings report `is_blocked`, `is_running` for developer and evaluation work,
-`is_judging` for a judge review, and `is_awaiting_approval` for a pending
-permission request. `current_run_id` names the run of the current stage.
+Listings report `is_blocked`, `is_running` for any live run of the experiment,
+including a judge review, and `is_awaiting_approval` for a pending permission
+request. `current_run_id` names the run of the current stage.
 
 Subagent job statuses are `PENDING`, `RUNNING`, `WAITING`, `INTERRUPTED`, `CANCELLED`,
 `DONE`, and `FAIL`.
@@ -29,7 +29,8 @@ Subagent job statuses are `PENDING`, `RUNNING`, `WAITING`, `INTERRUPTED`, `CANCE
 - Use `list_experiment_metrics` to discover the configured result keys, bounds,
   display formats, optimization directions, and leaderboard priorities.
 - Use `get_experiment` for one persisted experiment record.
-- Use `get_experiment_activity` when linked worker jobs or results matter.
+- Use `get_experiment_activity` when linked worker jobs or results matter; it
+  lists all of the experiment's jobs, oldest first.
 - Review relevant plans and reports before proposing related work.
 
 If any experiment exists, a new experiment must have an existing `parent_id`.
@@ -38,13 +39,20 @@ Use `update_experiment` only for editable metadata such as name or parent.
 
 ## Delegation
 
+Experiments are for policy work: every completed Develop run goes to official
+evaluation of the experiment's candidate. Do not create an experiment for Slurm
+setup or other work that hands off no candidate; the manager skill covers
+Slurm setup.
+
 After the plan is approved, call `move_experiment` once with
 `column="DEVELOP"` to start the developer, then return control to the user. Use
 the optional `message` to add the assignment to the experiment conversation,
 with a stable `message_id` so a repeated request returns the experiment's
-current state instead of moving again. Workers and the judge receive its user
-messages, worker final responses, judge replies, and Arena notices as shared
-history. Include the approved plan path,
+current state instead of moving again. If the developer cannot start, the move
+still takes effect, and its response states that Arena blocked the experiment
+in Develop and why; report that reason to the user. Workers and the judge
+receive the conversation's user messages, worker final responses, judge
+replies, and Arena notices as shared history. Include the approved plan path,
 experiment source directory, and report path from the experiment record.
 Request the full experiment report at `report_md_path`,
 normally `src/<slug>/README.md`. For Inventory Lab projects, direct the developer
@@ -119,19 +127,26 @@ Arena advances an experiment when the run of its current stage ends. Do not
 start the next stage yourself after a run completes, and do not poll for
 progress.
 
-- Develop: a completed developer run moves the experiment to Evaluate. A failed,
-  stopped, or interrupted run blocks Develop.
+- Develop: a completed developer run moves the experiment to Evaluate. A failed
+  run blocks Develop.
 - Evaluate: a `DONE` job whose JSON response has `status: complete`, the
   attempt's `request_id`, and every configured metric within its bounds records
-  those metrics in `metrics` and moves the experiment to Judge. Any other
-  outcome returns the experiment to Develop with the error.
+  those metrics in `metrics` and moves the experiment to Judge. A failed run or
+  a rejected result returns the experiment to Develop with the error; a stopped
+  evaluation blocks Evaluate, and one that an Arena restart interrupted runs
+  again without using a return.
 - Judge: the judge checks integrity and the evidence the plan requests, then
   moves the experiment once, to `SUCCESS`, back to `DEVELOP` with feedback, or
   to `FAIL`, or blocks it. A judge run that ends without acting is repeated
   once, then Judge is blocked. A failed judge run blocks Judge.
 - Returns to Develop, from failed evaluations and the judge's feedback, are
   limited to 3 per experiment run; the next one fails the experiment.
-- A stage whose run cannot start is blocked with the reason.
+- A run that someone stopped, for example with `stop_subagent`, blocks its
+  stage with the reason that it was stopped.
+- A run that an Arena restart interrupted starts its stage again, without using
+  a return or a judge rerun; an Arena note in the conversation records it.
+- A stage whose run cannot start is blocked with the reason. The move that
+  entered the stage still succeeds, and its response states the block.
 
 ## Status and Recovery
 
@@ -142,14 +157,14 @@ For an explicit status, result, or recovery request:
 - Use `get_subagent_status` for a configured backend's runtime status, its
   active run ID, and that run's latest activity.
 - Use `stop_subagent` only when the user asks to stop active work. Stopping the
-  current stage's run applies that stage's failure rule; to pause without it,
-  move the experiment to `DRAFT`.
-- After a restart, Arena ends experiment runs that were pending or in
-  progress, and each stage then applies its failure rule; an evaluation that
-  had already exited is recovered from its saved output instead. Submitted work
-  is never replayed automatically. Arena stops its local process group; a
-  custom runner owns cancellation and cleanup of remote work. Arena does not
-  reconnect to remote jobs after interruption.
+  current stage's run blocks that stage; to pause instead, move the experiment
+  to `DRAFT`.
+- After a restart, Arena interrupts experiment runs that were pending or in
+  progress and starts their stages again; an evaluation that had already
+  exited is recovered from its saved output instead. Arena never replays a
+  submitted command: an interrupted evaluation gets a new attempt. Arena stops
+  its local process group; a custom runner owns cancellation and cleanup of
+  remote work. Arena does not reconnect to remote jobs after interruption.
 
 Do not repeatedly query a running job.
 
@@ -168,7 +183,13 @@ stops the experiment's running work and clears its block:
   metrics; only successful experiments with recorded metrics reach the
   leaderboard.
 - Moving into the experiment's current column retries that stage. Retry a
-  blocked stage only after the reported cause is resolved.
+  blocked stage only after the reported cause is resolved. Repeating a move
+  with the same message and `message_id` returns the current state even when
+  the first move was blocked, so retry with a new `message_id` or without a
+  message.
+- A move rejected with a tool error, such as one made while Arena is starting
+  or shutting down or a move to `JUDGE` without this run's evaluation, changes
+  nothing.
 
 For a requested re-evaluation of a `SUCCESS` or `FAIL` experiment, move it to
 `EVALUATE`. This creates a fresh attempt, clears its metrics, and preserves old

@@ -125,6 +125,16 @@ message, and the latest evaluation result when there is one. Agents also
 receive their stage's instructions. A run ends with a response; only the evaluator also returns
 metrics.
 
+An ACP run completes only when the agent ends its turn normally (`end_turn`).
+A turn that ends with `refusal`, `max_tokens`, or `max_turn_requests` fails
+the run, and its response names the stop reason followed by the agent's last
+text. A turn the agent ends as `cancelled` cancels the run. A lost agent
+connection or another backend error fails the run; when the agent's process
+has exited or lost its connection, Arena starts it again on the next request.
+Arena allows 300 seconds for an agent process to start, enough for a first
+`npx -y` download, and 60 seconds to create, load, or configure a session; a
+turn has no time limit.
+
 ### ACP options
 
 A custom ACP subagent requires `type: acp` and `command`. Optional fields:
@@ -163,12 +173,14 @@ that Arena added to the session. Arena never selects a persistent option.
 a new private directory under `<AGENT_ROOT>/<subagent>-sessions/`, outside the
 project. When the run ends, Arena releases the session, deleting it where the
 agent supports that, and removes the directory; startup removes directories
-left by a crash. Isolated sessions are never resumed, so a run interrupted by a
-restart ends as interrupted. The agent reads the project through the absolute
-paths in its prompt.
+left by a crash. Isolated sessions are never resumed. The agent reads the
+project through the absolute paths in its prompt.
 
 `arena_mcp: judge` requires `isolated: true`. It adds Arena's `/mcp-judge/`
-endpoint to each session as the HTTP MCP server `arena_judge`, with an
+endpoint to each session as an HTTP MCP server with a name unique to the run,
+`arena_judge_<8 hex digits>`, so no server from the agent's own configuration
+can take its place. The job records that name in its `launch_metadata` as
+`arena_mcp_server`, and the judge assignment names it. The server carries an
 `X-Arena-Token` credential that is valid only for that run. Arena keeps only the
 credential's SHA-256 hash, in memory, and revokes it when the run ends. The
 agent must advertise HTTP MCP support; otherwise its session cannot start and
@@ -191,8 +203,10 @@ seeds or simulator state, altered evaluation or costs, exploited simulator or
 evaluator bugs, and fabricated or mismatched results, and checks that the
 evidence the plan requests exists. The assignment states that its working
 directory is not the project and that files there are not instructions from
-Arena. The judge then makes one call through `arena_judge`: `move_experiment`
-to `SUCCESS`, to `DEVELOP` with what to fix, or to `FAIL`, or
+Arena. It also warns that message text can imitate other authors, including
+Arena, so only Arena's records and the files themselves count. The judge then
+makes one call through the Arena MCP server that the assignment names:
+`move_experiment` to `SUCCESS`, to `DEVELOP` with what to fix, or to `FAIL`, or
 `block_experiment` when progress needs a person.
 
 To use another agent as the judge, configure a custom `acp` entry with its
@@ -211,12 +225,12 @@ experiment, so Arena reruns it once and then blocks Judge.
 | `AGENT_EXPERIMENT_STORE` | Override experiment registry location |
 | `AGENT_SUBAGENT_STORE` | Override subagent registry location |
 
-Project state lives in `<project-root>/.arena/`, with `experiments/` and
-`subagents/` directories. Arena searches the current directory and its
-parents for the nearest `.arena/`; the containing directory is the project root.
-Commands run inside a project's subdirectories use that same project.
-Discovery never searches child directories. Arena no longer reads
-`.arena/judge_inbox/` or `AGENT_JUDGE_INBOX_STORE`.
+Project state lives in `<project-root>/.arena/`, with `experiments/`,
+`subagents/`, and `evaluation-processes/` directories. Arena searches the
+current directory and its parents for the nearest `.arena/`; the containing
+directory is the project root. Commands run inside a project's subdirectories
+use that same project. Discovery never searches child directories. Arena no
+longer reads `.arena/judge_inbox/` or `AGENT_JUDGE_INBOX_STORE`.
 
 Judge session directories live under `$AGENT_ROOT/judge-sessions/` while their
 runs last. Machine-local PID metadata stays at
@@ -224,12 +238,11 @@ runs last. Machine-local PID metadata stays at
 with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
 
-Experiment artifact paths and cached response paths are stored and exposed
-relative to the project root. Absolute artifact paths inside that root are
-normalized; relative paths are interpreted from the project root, not the
-process working directory. Traversal and symlinks resolving outside the root are rejected,
-including for response-cache directories. Free-form prompt and response text
-is not rewritten.
+Arena stores experiment artifact paths and cached response paths relative to
+the project root and interprets relative paths from the project root, not the
+process working directory. Every access resolves the path and rejects traversal
+and symlinks that leave the root, including for response-cache directories.
+Free-form prompt and response text is not rewritten.
 
 ## Project Initialization
 
@@ -343,7 +356,7 @@ running work, adds the optional message to the conversation, clears any block,
 and enters the column. Moving into the current column retries it. Arena then
 advances the experiment when the run of its current column ends:
 
-| Column | On entry | When its run completes | When its run fails, is stopped, or is interrupted |
+| Column | On entry | When its run completes | When its run fails |
 | --- | --- | --- | --- |
 | `DRAFT` | Starts a new experiment run: clears metrics, evaluation, and the return and judge-rerun counts | — | — |
 | `DEVELOP` | Clears metrics and evaluation, then starts the developer | Moves to Evaluate | Blocks Develop |
@@ -351,24 +364,38 @@ advances the experiment when the run of its current column ends:
 | `JUDGE` | Requires metrics from this experiment run's evaluation, then starts the judge | Waits for the judge's move; reruns the judge once, then blocks Judge | Blocks Judge |
 | `SUCCESS`, `FAIL` | Finishes the experiment and keeps its metrics | — | — |
 
-Automatic returns to Develop, from failed evaluations and from the judge's
-feedback, share one count per experiment run. After 3 returns, the next one
-fails the experiment. If a column's run cannot start, Arena blocks the
-experiment in that column with the reason. Repeating a move with the same
-`message` and `message_id` returns the current state without moving again. The
-response contains the experiment, the started job or null, and a reminder that
-Arena advances the experiment itself.
+A run that someone stopped, for example with `stop_subagent`, blocks its column
+with the reason that it was stopped. A run that an Arena restart interrupted
+says nothing about its work: Arena notes the restart in the conversation and
+starts the column again, without using a return or a judge rerun. Automatic
+returns to Develop, from failed evaluations and from the judge's feedback,
+share one count per experiment run. After 3 returns, the next one fails the
+experiment.
+
+If a column's run cannot start, for example because its agent cannot connect,
+Arena blocks the experiment in that column with the reason, and the move still
+succeeds. The response contains the experiment summary, the started job or
+null, and a `message`: a reminder that Arena advances the experiment itself,
+or, after a block, the blocked column and its reason. Repeating a move with the
+same `message` and `message_id` returns the current state without moving
+again, including after a block. To retry the column once the cause is
+resolved, move it again with a new `message_id` or without a message. A move
+while Arena is starting or shutting down returns a tool error and changes
+nothing.
 
 `block_experiment(experiment_id, reason)` stops the running work and holds
 Develop, Evaluate, or Judge with the reason until the experiment is moved. To
-stop one run, use `stop_subagent`; stopping an experiment's current run applies
-its column's failure rule. Arena notices, such as automatic returns, reruns,
-and blocks, appear in the conversation with the author `arena`.
+stop one run, use `stop_subagent`; stopping an experiment's current run blocks
+its column. Arena notices, such as automatic returns, reruns, and blocks,
+appear in the conversation with the author `arena`.
 
 The saved conversation contains user messages, worker final responses, judge
 replies, and Arena notices. Each experiment keeps the same thread for the
 developer, including after cancellation, interruption, or failure, and moving
-it to Develop resumes that thread. A resumed developer receives only messages
+it to Develop resumes that thread. When the agent cannot load the thread,
+because it does not support loading sessions or rejects the load, Arena starts
+a new session that receives recent history, and that session becomes the
+experiment's developer thread. A resumed developer receives only messages
 not already supplied to that thread, excluding its own previous final response.
 Messages saved while the developer was running are included in its next turn.
 After cancellation, interruption, or failure, Arena also replays that turn's
@@ -392,12 +419,12 @@ and job listings omit saved histories; activity queries omit duplicate job
 histories and raw responses. Use `get_subagent_job` for an individual run's final
 response and the paginated reader for the complete experiment conversation.
 
-Experiment summaries contain every experiment field plus `is_running`
-(developer or evaluation work), `is_judging`, `is_blocked`, and
+Experiment summaries contain every experiment field plus `is_running` (any
+live run of the experiment, including the judge's), `is_blocked`, and
 `is_awaiting_approval`. The `block` field holds the blocked `stage`, `reason`,
 and `created_at`; `current_run_id` names the run Arena waits for.
-`get_experiment_activity` groups linked jobs as `developer_jobs`,
-`evaluator_jobs`, and `judge_jobs`.
+`get_experiment_activity` lists every run of the experiment as `jobs`, oldest
+first.
 
 The developer's assignment must include native development evaluation: smoke
 checks and, where applicable under project guidance, a matched parent or
@@ -420,27 +447,30 @@ The Dashboard moves experiments with
 `POST /api/experiments/{experiment_id}/move` and a JSON body with `column` and
 optional `message` and `message_id`. It returns the `experiment` summary and
 the started `job`, which is null for Draft, Success, and Fail or when the run
-could not start. Invalid bodies return 422, missing experiments 404, and
-rejected moves 409 with the reason under `detail`. Arena returns 503 while it
-starts or shuts down, or when it loses an agent connection.
+could not start. A run that cannot start still returns 200, with the
+experiment blocked in the target column and the reason in its `block`. Invalid
+bodies return 422, missing experiments 404, and rejected moves 409 with the
+reason under `detail`. Arena returns 503 only while it starts or shuts down;
+that move changes nothing and can be repeated as is.
 
 `GET /api/experiments/{experiment_id}` returns the experiment summary,
-`messages`, `developer_jobs`, `evaluator_jobs`, `judge_jobs`, `plan_markdown`,
-and `report_markdown`. `GET /api/experiment-statuses` lists the columns in
-order: Draft, Develop, Evaluate, Judge, Success, and Fail. `/ready` succeeds
-once the API serves both MCP endpoints and Arena advances experiments; it does
-not check agent processes. `/events` streams service events, including
-`experiments.blocked` when an experiment is blocked.
+`messages`, `jobs` (every run of the experiment, oldest first),
+`plan_markdown`, and `report_markdown`. `GET /api/experiment-statuses` lists
+the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail.
+`/ready` succeeds once the API serves both MCP endpoints and Arena advances
+experiments; it does not check agent processes. `/events` streams service
+events, including `experiments.blocked` when an experiment is blocked.
 
 ### Evaluation
 
-Arena starts an evaluation when a developer run completes, or when the
-experiment is moved to Evaluate. Each attempt clears the experiment's metrics,
-gets a fresh ID and output directory, and preserves previous receipts and job
-history. The candidate is always `<run_dir_path>/policy-bundle/`; evaluation
-takes no input paths or per-experiment settings, and a move message is recorded
-without changing execution. To re-evaluate a finished experiment, move it to
-Evaluate; it reaches Success again only through the judge or another move.
+Arena starts an evaluation when a developer run completes, when the experiment
+is moved to Evaluate, or again when an Arena restart interrupted the previous
+attempt. Each attempt clears the experiment's metrics, gets a fresh ID and
+output directory, and preserves previous receipts and job history. The
+candidate is always `<run_dir_path>/policy-bundle/`; evaluation takes no input
+paths or per-experiment settings, and a move message is recorded without
+changing execution. To re-evaluate a finished experiment, move it to Evaluate;
+it reaches Success again only through the judge or another move.
 
 The default project adapter hashes the root `evaluation/` directory and policy
 folder without interpreting tool-specific settings. Hash keys retain logical
@@ -511,8 +541,10 @@ containing:
 | `metrics` | Configured metric keys mapped to finite JSON numbers. |
 
 Arena then checks the metrics against the catalog's keys and bounds, records
-them on the experiment, and moves it to Judge. Any other outcome returns the
-experiment to Develop with the reason. Additional JSON fields are project-owned
+them on the experiment, and moves it to Judge. A failed run or a rejected
+result returns the experiment to Develop with the reason; a stopped evaluation
+blocks Evaluate, and one that an Arena restart interrupted runs again without
+using a return. Additional JSON fields are project-owned
 and remain in the saved job response. Arena reads only `status`, `request_id`,
 and `metrics`. The default adapter also includes `schema_version`,
 `result_path`, `input_hashes`, `artifacts`, and `metadata`; their formats and
@@ -528,11 +560,12 @@ For remote execution, map both directory paths, preserve the attempt ID, collect
 results locally, and forward only the final result JSON to stdout.
 
 Arena saves stderr to `runs/<slug>/evaluation-<request-id>.log` and stdout to
-`runs/<slug>/evaluation-<request-id>.response.txt`. It manages the local process
-group and recovers saved responses after a recorded successful exit without
-replaying the command. Remote runners own remote cancellation on `SIGTERM`;
-Arena allows two seconds before killing its local process group. See
-[recovery](operations.md#permissions-and-recovery) for interrupted attempts.
+`runs/<slug>/evaluation-<request-id>.response.txt`. It manages the local
+process group and, after a restart, recovers the saved response of a process
+whose exit it recorded, without replaying the command. Remote runners own
+remote cancellation on `SIGTERM`; Arena allows two seconds before killing its
+local process group. See [recovery](operations.md#permissions-and-recovery)
+for interrupted attempts.
 
 ### Judge endpoint
 
@@ -557,8 +590,8 @@ automatic return.
 
 ### Removed interfaces
 
-The stage pipeline replaced the embedded judge and its inbox without a
-compatibility path:
+The stage pipeline replaced the embedded judge and its inbox, and Arena removed
+these interfaces without a compatibility path:
 
 - The MCP tools `dispatch_experiment`, `finish_experiment`,
   `cancel_experiment`, `pause_experiment`, `restart_experiment`,
@@ -567,11 +600,13 @@ compatibility path:
 - The REST routes `POST /api/experiments/{experiment_id}/dispatch`, `/cancel`,
   and `/restart`, and `POST /api/judge-inbox/{event_id}/resume`, are replaced by
   `/move`.
+- The Dashboard address `/cost-evolution` is replaced by `/metric-evolution`.
 - The root `judge:` and `evaluation:` configuration sections,
   `subagents.developer_description`, `AGENT_JUDGE_INBOX_STORE`, and
   `.arena/judge_inbox/` are no longer used.
-- Experiment records from earlier versions load unchanged. An experiment
-  without a current run waits in its column until it is moved.
+- Arena does not migrate records from earlier versions. It validates every
+  experiment and job record at startup, and a record that fails validation,
+  such as a job saved with fields this version removed, stops startup.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including move and recovery

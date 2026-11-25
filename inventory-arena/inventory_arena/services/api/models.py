@@ -17,22 +17,19 @@ class ServiceStatus(BaseModel):
 
 
 class ExperimentSummary(Experiment):
-    """Experiment record with its live work, review, block, and approval state."""
+    """Experiment record with its live work, block, and approval state."""
 
     is_running: bool = False
-    is_judging: bool = False
     is_blocked: bool = False
     is_awaiting_approval: bool = False
 
 
 class ExperimentActivity(BaseModel):
-    """Experiment conversation, artifacts, and the runs of each agent stage."""
+    """Experiment conversation, artifacts, and all of its runs, oldest first."""
 
     experiment: ExperimentSummary
     messages: list[ConversationMessage] = Field(default_factory=list)
-    developer_jobs: list[SubagentJob] = Field(default_factory=list)
-    evaluator_jobs: list[SubagentJob] = Field(default_factory=list)
-    judge_jobs: list[SubagentJob] = Field(default_factory=list)
+    jobs: list[SubagentJob] = Field(default_factory=list)
     plan_markdown: str | None = None
     report_markdown: str | None = None
 

@@ -26,10 +26,16 @@ reports readiness on stderr. Arena launches each ACP agent when its first run
 starts, so the first developer or judge run provides the end-to-end check of
 that agent's command, credentials, and model. A run that cannot start blocks
 its stage with the agent's error; the default judge also requires HTTP MCP
-support and network access for `npx` to download its adapter.
+support and network access for `npx` to download its adapter. If an agent
+process exits or loses its connection, the runs it was serving fail, and Arena
+starts the process again for the next run.
 
-On startup, Arena reconciles runs left by the previous process, then continues
-experiments whose current run ended while it was stopped.
+On startup, Arena validates its records and reconciles runs left by the
+previous process. It then applies the stage rule of each experiment whose
+current run ended while Arena was stopped, and starts each agent stage left
+without a run, such as one whose start a shutdown interrupted. Arena does not
+migrate records from earlier versions; a record that fails validation stops
+startup.
 
 ```bash
 inventory-arena restart
@@ -95,11 +101,14 @@ and declines every other request that needs approval. See
 
 When a stage's run fails, Arena applies that stage's rule: Develop and Judge
 are blocked, and a failed evaluation returns the experiment to Develop with the
-error, within the limit of three returns per experiment run. A blocked card
-shows the stage and reason. Resolve the underlying cause, then retry the stage
-by dragging the card onto its own column or choosing **Retry** in the
-experiment drawer; your manager can do the same with `move_experiment`. Moving
-the experiment to any other column also clears the block.
+error, within the limit of three returns per experiment run. Stopping a stage's
+current run blocks that stage. A run that cannot start, for example because its
+agent fails to connect, also blocks its stage; the move that started it still
+completes and reports the block. A blocked card shows the stage and reason.
+Resolve the underlying cause, then retry the stage by dragging the card onto
+its own column or choosing **Retry** in the experiment drawer; your manager can
+do the same with `move_experiment`. Moving the experiment to any other column
+also clears the block.
 
 To end active work, move the card to **Fail**, or to **Success** when the goal
 was met. Move it to **Draft** to pause: Arena stops active work, clears the
@@ -111,12 +120,15 @@ and job history. To move a card with the keyboard, focus it and press
 idle experiments; it removes the record and preserves project artifacts and job
 history.
 
-After a restart, Arena ends the runs that were pending or in progress, and each
-stage then applies its failure rule. An evaluation that had already exited is
-recovered from its saved output instead. Arena never
-replays submitted work automatically, never resumes an isolated judge session,
-and never reconnects to remote jobs. If it cannot verify ownership of a
-surviving process, it reports the need for manual cleanup.
+After a restart, Arena marks the runs that were pending or in progress as
+interrupted, notes this in each experiment's conversation, and starts their
+stages again without using a return or a judge rerun. The developer continues
+its experiment's thread and receives the interrupted turn's input again, an
+evaluation starts a new attempt, and the judge starts a fresh review. An
+evaluation that had already exited is recovered from its saved output instead.
+Arena never replays a submitted command, never resumes an isolated judge
+session, and never reconnects to remote jobs. If it cannot verify ownership of
+a surviving process, it reports the need for manual cleanup.
 
 Evaluation executes the configured runner as code and has no agent permission
 prompts. The runner must handle any remote authentication noninteractively.
@@ -150,10 +162,10 @@ external state maintenance and restart it to load external changes. See
 `.arena/` is Git-trackable and contains prompts, responses, and experiment
 state. Run activity logs in `.arena/subagents/activity/` are the exception: that
 folder's own `.gitignore` keeps them out of Git. Each worktree has its own copy.
-Stop Arena before switching tracked state; starting a copied checkout continues
-experiments whose current run ended, while external worker sessions remain
-backend-specific. The Slurm sync script excludes `.arena/`. Earlier
-`.arena/judge_inbox/` state is no longer read and can be deleted.
+Stop Arena before switching tracked state; starting a copied checkout
+reconciles its runs and continues its experiments, while external worker
+sessions remain backend-specific. The Slurm sync script excludes `.arena/`.
+Earlier `.arena/judge_inbox/` state is no longer read and can be deleted.
 Earlier prerelease registries outside the project are not imported automatically;
 Arena leaves them untouched. Legacy DiskCache databases are not read or migrated.
 

@@ -30,12 +30,11 @@ from ..experiments import (
     ExperimentStatusDetail,
 )
 from ..experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
-from ..experiments.operations import ExperimentOperations, experiment_flags, stage_jobs
+from ..experiments.operations import ExperimentOperations, experiment_flags
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
 from ..subagents import (
     SubagentActivity,
     SubagentJob,
-    SubagentNotConnectedError,
     SubagentPermissionError,
     SubagentService,
 )
@@ -180,7 +179,7 @@ class APIService(ApplicationService):
             queue.put_nowait(event)
 
     def _summary(self, experiment: Experiment, jobs: list[SubagentJob]) -> ExperimentSummary:
-        """Combine an experiment record with its live work, review, block, and approval state."""
+        """Combine an experiment record with its live work, block, and approval state."""
         pending = {permission.run_id for permission in self._subagents.list_pending_permissions()}
         return ExperimentSummary.model_validate(experiment, from_attributes=True).model_copy(
             update=experiment_flags(experiment, jobs, pending),
@@ -202,10 +201,9 @@ class APIService(ApplicationService):
         )
         experiment_operations = ExperimentOperations(self._experiments, self._subagents)
 
-        @app.exception_handler(SubagentNotConnectedError)
         @app.exception_handler(ExperimentServiceUnavailableError)
         async def unavailable(_request: Request, exc: Exception) -> JSONResponse:
-            """Report a lost agent connection or an Arena that is starting or shutting down."""
+            """Report an Arena that is starting or shutting down."""
             return JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": str(exc)},
@@ -241,7 +239,7 @@ class APIService(ApplicationService):
             return ExperimentActivity.model_validate({
                 "experiment": self._summary(experiment, jobs),
                 "messages": messages,
-                **stage_jobs(jobs),
+                "jobs": sorted(jobs, key=lambda job: job.created_at),
                 "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
                 "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
             })
@@ -362,11 +360,6 @@ class APIService(ApplicationService):
                 response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return ServiceStatus(status="ready" if ready else "not-ready")
 
-        @app.api_route("/.well-known/{path:path}", methods=["GET", "HEAD", "POST"], include_in_schema=False)
-        async def well_known(path: str) -> None:
-            """Answer metadata discovery, such as MCP clients' OAuth probes, instead of serving the Dashboard."""
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
-
         @app.get("/events", response_class=StreamingResponse)
         async def events(request: Request) -> StreamingResponse:
             return StreamingResponse(
@@ -381,7 +374,6 @@ class APIService(ApplicationService):
         @app.get("/leaderboard", include_in_schema=False)
         @app.get("/lineage", include_in_schema=False)
         @app.get("/metric-evolution", include_in_schema=False)
-        @app.get("/cost-evolution", include_in_schema=False)
         async def dashboard_page() -> FileResponse:
             return FileResponse(_STATIC_DIR / "index.html")
 

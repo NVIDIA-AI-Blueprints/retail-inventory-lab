@@ -16,17 +16,15 @@ if TYPE_CHECKING:
     )
     from .models import (
         Experiment,
-        ExperimentBlock,
         ExperimentStatus,
         ExperimentStatusDetail,
     )
-    from .service import STAGES, ExperimentService, Stage
+    from .service import STAGES, ExperimentService
 
 _EXPORT_MODULES = {
     "ConversationMessage": ".conversation",
     "Experiment": ".models",
     "ExperimentActionRejectedError": ".errors",
-    "ExperimentBlock": ".models",
     "ExperimentNotFoundError": ".errors",
     "ExperimentParentRequiredError": ".errors",
     "ExperimentService": ".service",
@@ -34,7 +32,6 @@ _EXPORT_MODULES = {
     "ExperimentStatus": ".models",
     "ExperimentStatusDetail": ".models",
     "STAGES": ".service",
-    "Stage": ".service",
 }
 
 __all__ = [
@@ -42,14 +39,12 @@ __all__ = [
     "ConversationMessage",
     "Experiment",
     "ExperimentActionRejectedError",
-    "ExperimentBlock",
     "ExperimentNotFoundError",
     "ExperimentParentRequiredError",
     "ExperimentService",
     "ExperimentServiceUnavailableError",
     "ExperimentStatus",
     "ExperimentStatusDetail",
-    "Stage",
 ]
 
 

@@ -111,8 +111,8 @@ def test_experiment_queries_do_not_reload_unbounded_conversations(tmp_path: Path
         assert len(detail["conversation"]) <= MAX_CONVERSATION_CHARS
         assert len(activity["conversation"]) <= MAX_CONVERSATION_CHARS
         assert "messages" not in activity["experiment"]
-        assert "messages" not in activity["developer_jobs"][0]
-        assert "response" not in activity["developer_jobs"][0]
+        assert "messages" not in activity["jobs"][0]
+        assert "response" not in activity["jobs"][0]
         assert service.get_messages(experiment.id)[-1].content == job.response
 
     asyncio.run(scenario())
@@ -259,31 +259,6 @@ def test_evaluation_chat_formats_output_without_rewriting_job_response(
     asyncio.run(scenario())
 
 
-def test_recorded_cached_final_is_independent_of_the_original_artifact(tmp_path: Path) -> None:
-    """Editing or deleting a legacy response cache cannot rewrite conversation history."""
-
-    async def scenario() -> None:
-        subagents = FakeSubagents(tmp_path)
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Cached final", slug="cached-final")
-        _experiment, job = await service.move(experiment.id, ExperimentStatus.DEVELOP, message="Train it.")
-        assert job is not None
-        cache = tmp_path / "cached-response.md"
-        cache.write_text("The selected model is exported.\n", encoding="utf-8")
-        job.status = SubagentJobStatus.DONE
-        job.response_path = cache.name
-        job.response = f"Subagent result saved to {cache.name}."
-
-        original = service.get_messages(experiment.id)
-        assert original[-1].content == "The selected model is exported.\n"
-        cache.write_text("Changed artifact", encoding="utf-8")
-        assert service.get_messages(experiment.id) == original
-        cache.unlink()
-        assert _service(tmp_path, subagents=subagents).get_messages(experiment.id) == original
-
-    asyncio.run(scenario())
-
-
 def test_judge_sees_the_conversation_and_adds_its_final_reply(tmp_path: Path) -> None:
     """The judge receives public history, and its decision and final reply are attributed to it."""
 
@@ -305,6 +280,6 @@ def test_judge_sees_the_conversation_and_adds_its_final_reply(tmp_path: Path) ->
         assert [(message.author, message.content) for message in messages][-2:] == [
             ("judge", "Checks pass."), ("judge", "I finished the experiment."),
         ]
-        assert messages[-1].run_id == judge.run_id
+        assert messages[-2].run_id == messages[-1].run_id == judge.run_id
 
     asyncio.run(scenario())

@@ -44,9 +44,3 @@ class JobStop(AssistantEvent):
     """A subagent job was asked to stop."""
 
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-stop"
-
-
-class Stop(AssistantEvent):
-    """The subagent service has stopped."""
-
-    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.stop"

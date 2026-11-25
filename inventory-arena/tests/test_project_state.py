@@ -90,20 +90,9 @@ def test_experiment_creation_rejects_symlink_before_writing(tmp_path: Path) -> N
 def test_existing_registry_rejects_external_report_before_use(tmp_path: Path) -> None:
     """Loading local state cannot silently authorize reading an external file."""
     registry = Registry(tmp_path / ".arena/experiments", record_type=Experiment, key=lambda record: record.id)
-    registry.save(Experiment(name="External", report_md_path=tmp_path.parent / "external.md"))
-
-    with pytest.raises(ValueError, match="outside the project root"):
-        ExperimentService(registry=registry, repo_root=tmp_path)
-
-
-def test_existing_absolute_artifact_input_is_persisted_relative(tmp_path: Path) -> None:
-    """Absolute paths inside the project are normalized when a service loads them."""
-    registry = Registry(tmp_path / ".arena/experiments", record_type=Experiment, key=lambda record: record.id)
-    experiment = Experiment(name="Absolute input", report_md_path=tmp_path / "src/report.md")
-    registry.save(experiment)
-
+    record = Experiment(name="External", report_md_path=tmp_path.parent / "external.md")
+    registry.save(record)
     service = ExperimentService(registry=registry, repo_root=tmp_path)
 
-    assert service.get(experiment.id).report_md_path == Path("src/report.md")
-    record = next((tmp_path / ".arena/experiments").glob("*.json"))
-    assert json.loads(record.read_text())["report_md_path"] == "src/report.md"
+    with pytest.raises(ValueError, match="outside the project root"):
+        service.read_artifact(record.report_md_path)

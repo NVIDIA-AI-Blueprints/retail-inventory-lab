@@ -59,12 +59,9 @@ TERMINAL_SUBAGENT_JOB_STATUSES = {
 
 
 class SubagentJob(BaseModel):
-    """Persisted subagent job state.
+    """Persisted subagent job state."""
 
-    Unknown fields are ignored so records saved by earlier versions still load.
-    """
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", validate_assignment=True)
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
 
     subagent: str = Field(min_length=1)
     thread_id: str | None = Field(default=None, min_length=1)

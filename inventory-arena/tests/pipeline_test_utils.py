@@ -34,7 +34,6 @@ class FakeSubagents:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.jobs: dict[str, SubagentJob] = {}
-        self.dispatches: list[dict[str, object]] = []
         self.stopped: list[str] = []
         self.start_errors: dict[str, Exception] = {}
         self.tokens: dict[str, str] = {}
@@ -43,30 +42,25 @@ class FakeSubagents:
     async def dispatch(
         self,
         subagent_name: str,
-        task: str | None = None,
         *,
-        messages: Sequence[ConversationMessage] | None = None,
-        experiment_id: str | None = None,
-        run_dir: Path | None = None,
-        src_dir: Path | None = None,
+        messages: Sequence[ConversationMessage],
+        experiment_id: str,
+        run_dir: Path,
+        src_dir: Path,
         report_path: Path | None = None,
         plan_path: Path | None = None,
-        thread_id: str | None = None,
         launch_metadata: dict[str, object] | None = None,
     ) -> SubagentJob:
-        """Save a pending run; the evaluator saves a prepared process request as its task."""
+        """Save a pending run; the evaluator saves a prepared process request as its prompt."""
         if subagent_name in self.start_errors:
             raise self.start_errors[subagent_name]
-        metadata = dict(launch_metadata or {})
-        if experiment_id is not None:
-            metadata["experiment_id"] = experiment_id
+        metadata = {**(launch_metadata or {}), "experiment_id": experiment_id}
         for key, path in (("run_dir", run_dir), ("src_dir", src_dir), ("report_path", report_path),
                           ("plan_path", plan_path)):
             if path is not None:
                 metadata[key] = Path(path).as_posix()
-        prompt = task or ""
+        prompt = ""
         if subagent_name == "evaluator":
-            assert run_dir is not None and src_dir is not None
             request_id = str(uuid4())
             run = Path(run_dir).relative_to(self.root)
             request = EvaluationRequest(
@@ -77,13 +71,12 @@ class FakeSubagents:
             metadata["evaluation_request_id"] = request_id
         job = SubagentJob(
             subagent=subagent_name,
-            thread_id=thread_id or f"{subagent_name}-thread-{len(self.jobs)}",
+            thread_id=f"{subagent_name}-thread-{len(self.jobs)}",
             prompt=prompt,
-            messages=[message.model_copy(deep=True) for message in messages or ()],
+            messages=[message.model_copy(deep=True) for message in messages],
             launch_metadata=metadata,
         )
         self.jobs[job.run_id] = job
-        self.dispatches.append({"subagent": subagent_name, "task": task, "launch_metadata": metadata})
         return job
 
     def get_job(self, run_id: str) -> SubagentJob:
@@ -112,9 +105,9 @@ class FakeSubagents:
         """Return unanswered permission requests."""
         return [item for item in self.pending_permissions if run_id is None or item.run_id == run_id]
 
-    def resolve_session_token(self, token: str) -> str | None:
+    def resolve_session_token(self, token: str | None) -> str | None:
         """Return the live run that owns a session credential."""
-        run_id = self.tokens.get(token)
+        run_id = None if token is None else self.tokens.get(token)
         return run_id if run_id is not None and self.jobs[run_id].status in ALIVE else None
 
     def latest(self, subagent: str) -> SubagentJob:

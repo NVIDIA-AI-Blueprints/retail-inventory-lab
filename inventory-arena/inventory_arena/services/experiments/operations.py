@@ -12,35 +12,27 @@ from ..subagents import SubagentJob, SubagentService
 from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES
 from .conversation import MAX_CONVERSATION_CHARS, format_conversation
 from .models import Experiment, ExperimentStatus
-from .service import EXPERIMENT_ID_METADATA_KEY, STAGES, ExperimentService
+from .service import EXPERIMENT_ID_METADATA_KEY, ExperimentService
 
 _MOVE_RECEIPT = (
     "Arena advances the experiment through its stages automatically. Return control to the user "
     "without waiting or polling."
+)
+_BLOCKED_RECEIPT = (
+    "Arena blocked the experiment in {stage}. Report the reason to the user; once its cause is resolved, "
+    "moving the experiment into that column again retries it. Reason: {reason}"
 )
 
 
 def experiment_flags(
     experiment: Experiment, jobs: Iterable[SubagentJob], pending_permission_run_ids: set[str],
 ) -> dict[str, bool]:
-    """Summarize an experiment's live work, review, block, and pending approvals."""
-    judge = STAGES[ExperimentStatus.JUDGE].subagent
-    alive = [job for job in jobs if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES]
+    """Summarize an experiment's live work, block, and pending approvals."""
+    alive = [job.run_id for job in jobs if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES]
     return {
-        "is_running": any(job.subagent != judge for job in alive),
-        "is_judging": any(job.subagent == judge for job in alive),
+        "is_running": bool(alive),
         "is_blocked": experiment.block is not None,
-        "is_awaiting_approval": any(job.run_id in pending_permission_run_ids for job in alive),
-    }
-
-
-def stage_jobs(jobs: Iterable[SubagentJob]) -> dict[str, list[SubagentJob]]:
-    """Group an experiment's jobs by the stage subagent that ran them."""
-    jobs = list(jobs)
-    return {
-        f"{stage.subagent}_jobs": [job for job in jobs if job.subagent == stage.subagent]
-        for stage in STAGES.values()
-        if stage.subagent is not None
+        "is_awaiting_approval": any(run_id in pending_permission_run_ids for run_id in alive),
     }
 
 
@@ -84,7 +76,7 @@ class ExperimentOperations:
         return tool_response_json({**self._summary(experiment, jobs), "conversation": format_conversation(messages)})
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
-        """Return bounded conversation context and linked worker summaries."""
+        """Return bounded conversation context and linked worker summaries, oldest first."""
         messages = self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
@@ -93,10 +85,10 @@ class ExperimentOperations:
             "conversation": format_conversation(messages),
             # Job snapshots and raw finals would repeat the full conversation.
             # Individual results remain available through get_subagent_job.
-            **{
-                key: [job.model_dump(mode="json", exclude={"messages", "response"}) for job in grouped]
-                for key, grouped in stage_jobs(jobs).items()
-            },
+            "jobs": [
+                job.model_dump(mode="json", exclude={"messages", "response"})
+                for job in sorted(jobs, key=lambda job: job.created_at)
+            ],
             "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
             "report_markdown": self._experiments.read_artifact(experiment.report_md_path),
         })
@@ -175,14 +167,17 @@ class ExperimentOperations:
         *,
         actor_run_id: str | None = None,
     ) -> str:
-        """Move an experiment to a column and report its state and new run."""
+        """Move an experiment to a column and report its state, new run, and any block."""
         experiment, job = await self._experiments.move(
             experiment_id, column, message=message, message_id=message_id, actor_run_id=actor_run_id,
         )
+        block = experiment.block
         return tool_response_json({
             "experiment": self._summary(experiment, [] if job is None else [job]),
             "job": None if job is None else job.model_dump(mode="json", exclude={"messages"}),
-            "message": _MOVE_RECEIPT,
+            "message": _MOVE_RECEIPT if block is None else _BLOCKED_RECEIPT.format(
+                stage=block.stage.value.title(), reason=block.reason,
+            ),
         })
 
     async def block_experiment(self, experiment_id: str, reason: str, *, actor_run_id: str | None = None) -> str:

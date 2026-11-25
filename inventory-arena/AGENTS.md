@@ -26,11 +26,15 @@ transition code, branch on subagent names, or check backend classes outside the
 backend factory; agent-specific behavior belongs in configuration such as
 `isolated`, `arena_mcp`, `permission_policy`, and `session_mode`.
 
-Every backend implements the same protocol. `prepare_prompt` saves a new job's
-prompt from the shared inputs, and `invoke(job)` returns a turn result with its
-state, response, and metrics. Only the evaluation process backend returns
-metrics; configuration requires `subagents.evaluator` to use the `process` type
-and forbids it for every other entry.
+Every backend implements the same protocol. `prepare_prompt(launch_metadata)`
+returns the prompt saved on a new job: agent backends save an empty prompt and
+build their instructions from the saved job, and the evaluation backend saves
+its request. `invoke(job)` returns a turn result with its state, response, and
+metrics. Only the evaluation process backend returns metrics; configuration
+requires `subagents.evaluator` to use the `process` type and forbids it for
+every other entry. An ACP turn completes only on `end_turn`; `refusal`,
+`max_tokens`, and `max_turn_requests` fail it with the stop reason and the
+agent's last text, and `cancelled` cancels it.
 
 External managers connect to Arena through `/mcp`. The repository-installed
 `inventory-agent-manager` skill owns the manager contract. Developer and judge
@@ -60,25 +64,30 @@ provenance to the project runner.
 Each experiment owns a public conversation containing user messages, worker
 final responses, judge replies, and Arena notices (author `arena`). Keep one
 thread per experiment and resumable worker, including after cancelled, failed,
-and interrupted turns. Replay the last turn's input when delivery was not
-confirmed by successful completion. Fresh agent threads, including every judge
-run, receive recent history within a 40,000-character budget, retaining the
-latest user instruction where possible. Full history remains available through
-paginated conversation reads. Evaluation accepts history and ignores it; the
-configured process request alone controls execution.
+and interrupted turns; when the agent cannot load that thread, a new session
+that receives the bounded history replaces it. Replay the last turn's input
+when delivery was not confirmed by successful completion. Fresh agent threads,
+including every judge run, receive recent history within a 40,000-character
+budget, retaining the latest user instruction where possible. Full history
+remains available through paginated conversation reads. Evaluation accepts
+history and ignores it; the configured process request alone controls
+execution.
 
 The judge is an ACP agent configured under `subagents.judge` with
 `isolated: true` and `arena_mcp: judge`. Each run gets a fresh session in a
 private directory under `<AGENT_ROOT>/judge-sessions`, released and deleted
-when the run ends and never resumed. It reaches `/mcp-judge/` with a per-run
-credential that Arena keeps only as a SHA-256 hash in memory and revokes at the
-end of the run. The endpoint's HTTP gate rejects requests without a live
-credential, FastMCP middleware binds the run and its experiment, and the
-experiment service accepts a move or block only from the experiment's current
-run. Under every policy, approve calls to MCP servers that Arena injected once,
-never with a persistent option. Under `deny`, decline other requests and
-re-prompt at most twice when a decline ends the turn. Keep the judge isolated
-from manager conversations and the project's agent configuration.
+when the run ends and never resumed. It reaches `/mcp-judge/` through an
+injected MCP server with a per-run name, `arena_<endpoint>_<8 hex digits>`,
+which the job records as `arena_mcp_server` in its launch metadata and the
+judge assignment names. Its per-run credential is kept only as a SHA-256 hash
+in memory and revoked at the end of the run. The endpoint's HTTP gate rejects
+requests without a live credential, FastMCP middleware binds the run and its
+experiment, and the experiment service accepts a move or block only from the
+experiment's current run. Under every policy, approve calls to MCP servers that
+Arena injected once, never with a persistent option. Under `deny`, decline
+other requests and re-prompt at most twice when a decline ends the turn. Keep
+the judge isolated from manager conversations and the project's agent
+configuration.
 
 Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work
@@ -89,12 +98,26 @@ directory, conversation history, and the stage in launch metadata. Supply
 report and plan paths when available. Persist paths in the job metadata and a
 history snapshot on the job; each backend's `invoke(job)` builds the stage's
 instructions or executes its saved request. The experiment service owns
-conversation, lifecycle changes, and evidence persistence. Dispatch must
-return without an await after scheduling so the experiment service can save
-the run as the experiment's current run before the backend starts. Stop the
-run if that save fails. After a restart, interrupt unsubmitted experiment jobs,
-whose saved jobs may predate the experiment update. Once the API serves, the
-startup scan applies each stage's rule to experiments whose current run ended.
+conversation, lifecycle changes, and evidence persistence. It starts and stops
+runs by calling `SubagentService.dispatch` and `stop_run` under the
+experiment's lock; events only report changes, and `JobEnd` and `JobCancelled`
+drive its completion handler. Dispatch must return without an await after
+scheduling so the experiment service can save the run as the experiment's
+current run before the backend starts. Stop the run if that save fails.
+
+The completion handler applies the stage's success rule to `DONE`, unless the
+result is rejected, and its failure rule to `FAIL` or a missing job. It blocks
+the stage on `CANCELLED` and reruns the stage without counter changes on
+`INTERRUPTED`.
+Only restart reconciliation produces `INTERRUPTED`: it interrupts every job
+alive at restart, including unsubmitted jobs whose saved record may predate
+the experiment update, unless the evaluation backend recovers an exited
+process's result. Backend errors, including a lost adapter connection, fail
+the run. A run that cannot start blocks its stage, and the move returns
+normally; when dispatch fails because Arena is shutting down, save the target
+stage without a run or block. Once the API serves, the startup scan applies
+each stage's rule to experiments whose current run ended and starts agent
+stages that have neither a current run nor a block.
 
 ## Local Development
 

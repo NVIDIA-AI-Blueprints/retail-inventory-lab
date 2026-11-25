@@ -88,22 +88,18 @@ class SubagentSessionContext:
 
 
 class SubagentReconciliationAction(StrEnum):
-    """Service action selected by a backend during restart recovery."""
+    """How a backend ends a job that was alive when Arena stopped."""
 
     COMPLETE = "COMPLETE"
-    REDISPATCH = "REDISPATCH"
     INTERRUPT = "INTERRUPT"
-    CANCEL = "CANCEL"
-    FAIL = "FAIL"
 
 
 @dataclass(frozen=True, slots=True)
 class SubagentReconciliation:
-    """Typed backend decision for one persisted nonterminal job."""
+    """Typed backend decision for one persisted nonterminal job; ``COMPLETE`` carries the recovered result."""
 
     action: SubagentReconciliationAction
     reason: str
-    thread_id: str | None = None
     result: SubagentTurnResult | None = None
 
 
@@ -145,7 +141,7 @@ class SubagentBackend(Protocol):
         """Return the configured response cache directory."""
         ...
 
-    def prepare_prompt(self, task: str, launch_metadata: dict[str, object]) -> str:
+    def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         """Return the prompt saved on a new job, adding any launch metadata the backend records."""
         ...
 

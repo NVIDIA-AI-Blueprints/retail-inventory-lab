@@ -525,34 +525,19 @@ def test_evaluation_backend_recovers_a_failed_exit_as_its_failed_result(
     asyncio.run(run())
 
 
-def test_evaluation_backend_reconcile_redispatches_only_unsubmitted_job(tmp_path: Path) -> None:
-    """A durably unsubmitted command can be dispatched for the first time after restart."""
-    backend = _backend(tmp_path)
-    job = SubagentJob(
-        subagent="evaluator",
-        status=SubagentJobStatus.PENDING,
-        submission_started=False,
-        prompt=_request(tmp_path).model_dump_json(),
-    )
-
-    decision = asyncio.run(backend.reconcile(job))
-
-    assert decision.action is SubagentReconciliationAction.REDISPATCH
-
-
 def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp_path: Path) -> None:
-    """Durable launch evidence overrides inconsistent unsubmitted registry state."""
+    """A launch that saved its intent but no process is interrupted and left for manual cleanup."""
     backend = _backend(tmp_path)
 
     async def run() -> None:
-        """Recover conservatively when a sidecar already records an attempted launch."""
+        """Recover conservatively when a sidecar records an attempted launch without its process."""
         thread_id = await backend.new()
         request = _request(tmp_path)
         backend._write_record(thread_id, evaluation_module._ProcessRecord(request=request))
         decision = await backend.reconcile(
             SubagentJob(
-                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.PENDING,
-                submission_started=False, prompt=request.model_dump_json(),
+                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+                submission_started=True, prompt=request.model_dump_json(),
             )
         )
         assert decision.action is SubagentReconciliationAction.INTERRUPT
@@ -689,9 +674,31 @@ def test_evaluation_backend_reconcile_never_signals_reused_process_id(
         finally:
             # Restore actual identity so the owning backend can clean up the
             # deliberately mismatched recovery fixture safely.
-            record.identity = evaluation_module._process_identity(process.pid)
+            record.identity = evaluation_module.process_identity(process.pid)
             backend._write_record(thread_id, record)
             await backend.stop(thread_id)
             await task
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")
+def test_ended_evaluations_keep_no_thread_bookkeeping(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cancelled and finished threads drop their locks and flags, and stopping an idle thread records nothing."""
+    _install_worker(monkeypatch)
+    backend = _backend(tmp_path)
+
+    async def run() -> None:
+        cancelled = await backend.new()
+        task = asyncio.create_task(backend.prompt(cancelled, _request(tmp_path, "wait").model_dump_json()))
+        await _wait_for(lambda: _running_request_ready(tmp_path))
+        await backend.stop(cancelled)
+        assert (await task).state == "cancelled"
+        finished = await backend.new()
+        request = _request(tmp_path).model_copy(update={"log_path": Path("evaluation-2.log")})
+        assert (await backend.prompt(finished, request.model_dump_json())).state == "completed"
+        await backend.stop(finished)
+
+        assert (backend._locks, backend._cancelled_threads, backend._active_threads) == ({}, set(), set())
 
     asyncio.run(run())

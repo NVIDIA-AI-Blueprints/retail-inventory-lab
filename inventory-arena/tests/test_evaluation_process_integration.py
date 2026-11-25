@@ -121,7 +121,6 @@ async def _dispatch(subagents: SubagentService, *, run_dir: Path = _RUN_DIR) -> 
     """Dispatch the evaluator with the same inputs as every other experiment stage."""
     return await subagents.dispatch(
         "evaluator",
-        "Evaluate the exported candidate.",
         messages=[ConversationMessage(author="user", content="Evaluate the exported candidate.")],
         experiment_id="experiment-1",
         run_dir=run_dir,

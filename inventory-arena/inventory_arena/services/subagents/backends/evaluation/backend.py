@@ -26,12 +26,13 @@ from tempfile import NamedTemporaryFile
 from typing import Literal, TypeVar
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
 from ...errors import SubagentOperationNotSupported
-from ...models import SubagentActivityKind, SubagentJob, SubagentJobStatus
+from ...models import SubagentActivityKind, SubagentJob
+from ..process_identity import ProcessIdentity, process_identity
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -48,16 +49,6 @@ _THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _TaskResult = TypeVar("_TaskResult")
 
 
-class _ProcessIdentity(BaseModel):
-    """Identify one Linux process independently of PID reuse and reboot."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    pid: int = Field(gt=0)
-    boot_id: str
-    start_ticks: int = Field(ge=0)
-
-
 class _ProcessRecord(BaseModel):
     """Persist launch ownership before recording a process or its exit code."""
 
@@ -65,7 +56,7 @@ class _ProcessRecord(BaseModel):
 
     request: EvaluationRequest
     phase: Literal["launching", "running", "exited", "cancelled", "failed"] = "launching"
-    identity: _ProcessIdentity | None = None
+    identity: ProcessIdentity | None = None
     return_code: int | None = None
 
 
@@ -130,13 +121,9 @@ class EvaluationProcessBackend:
         self._validate_request(request)
         return request
 
-    def prepare_prompt(self, task: str, launch_metadata: dict[str, object]) -> str:
-        """Save a new request for the job's run and source directories; the task and history are unused."""
-        del task
-        run_dir, src_dir = launch_metadata.get("run_dir"), launch_metadata.get("src_dir")
-        if not isinstance(run_dir, str) or not isinstance(src_dir, str):
-            raise ValueError("Evaluation dispatch requires experiment run and source directories.")
-        request = self.prepare_request(Path(run_dir), Path(src_dir))
+    def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
+        """Save a new request for the job's run and source directories; the conversation is unused."""
+        request = self.prepare_request(Path(str(launch_metadata["run_dir"])), Path(str(launch_metadata["src_dir"])))
         launch_metadata.update(
             evaluation_request_id=request.request_id, evaluation_log_path=request.log_path.as_posix(),
         )
@@ -226,23 +213,15 @@ class EvaluationProcessBackend:
                         await _await_cleanup(cleanup)
                         raise
             finally:
+                # An evaluation thread runs once, so its bookkeeping ends with the turn.
                 self._processes.pop(thread_id, None)
                 self._active_threads.discard(thread_id)
+                self._cancelled_threads.discard(thread_id)
+                self._locks.pop(thread_id, None)
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Clean up proven orphan processes and never replay submitted work."""
-        try:
-            has_record = job.thread_id is not None and self._state_path(job.thread_id).exists()
-        except ValueError:
-            has_record = True
-        # Only work with no evidence of submission is safe to launch again.
-        if job.status is SubagentJobStatus.PENDING and not job.submission_started and not has_record:
-            return SubagentReconciliation(
-                action=SubagentReconciliationAction.REDISPATCH,
-                reason="Evaluation command submission had not started; dispatch is safe.",
-                thread_id=job.thread_id,
-            )
-        reason = "Evaluation command was interrupted after submission and will not be replayed automatically."
+        reason = "Evaluation command was interrupted after submission."
         if job.thread_id is not None:
             try:
                 # Match the durable sidecar to this job before trusting its PID
@@ -270,7 +249,6 @@ class EvaluationProcessBackend:
                             "Evaluation process exited; its captured response was recovered."
                             + (f" {cleanup_detail}" if cleanup_detail is not None else "")
                         ),
-                        thread_id=job.thread_id,
                         result=self._completed_result(job.thread_id, record),
                     )
                 if record.phase == "launching" or (record.phase == "running" and record.identity is None):
@@ -278,15 +256,14 @@ class EvaluationProcessBackend:
                 # Preserve an interrupted attempt for review and a fresh dispatch.
                 record.phase = "cancelled"
                 self._write_record(job.thread_id, record)
-        return SubagentReconciliation(
-            action=SubagentReconciliationAction.INTERRUPT,
-            reason=reason,
-            thread_id=job.thread_id,
-        )
+        return SubagentReconciliation(action=SubagentReconciliationAction.INTERRUPT, reason=reason)
 
     async def stop(self, thread_id: str) -> None:
-        """Cancel a thread, including one whose subprocess launch is pending."""
+        """Cancel a running thread, including one whose subprocess launch is pending."""
         self._state_path(thread_id)
+        if thread_id not in self._active_threads:
+            # Nothing runs; the service cancels runs that were never submitted itself.
+            return
         self._cancelled_threads.add(thread_id)
         async with self._lock(thread_id):
             process = self._processes.get(thread_id)
@@ -371,10 +348,10 @@ class EvaluationProcessBackend:
                 self._cancelled_result(thread_id, record)
                 process = await _await_cleanup(launch)
                 self._processes[thread_id] = process
-                record.identity = _process_identity(process.pid)
+                record.identity = process_identity(process.pid)
                 raise
         self._processes[thread_id] = process
-        record.identity = _process_identity(process.pid)
+        record.identity = process_identity(process.pid)
         record.phase = "running"
         self._write_record(thread_id, record)
 
@@ -473,20 +450,6 @@ class EvaluationProcessBackend:
             self._activity_sink(thread_id, SubagentActivityUpdate(kind=SubagentActivityKind.PROGRESS, message=message))
 
 
-def _process_identity(pid: int) -> _ProcessIdentity | None:
-    """Read Linux process birth information when restart-safe identity exists."""
-    if sys.platform != "linux":
-        return None
-    try:
-        fields = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", maxsplit=1)[1].split()
-        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
-        if int(fields[2]) != pid:
-            return None
-        return _ProcessIdentity(pid=pid, boot_id=boot_id, start_ticks=int(fields[19]))
-    except (OSError, ValueError, IndexError):
-        return None
-
-
 def _group_exists(process_group: int) -> bool:
     """Check whether a process group still has members."""
     try:
@@ -523,10 +486,10 @@ async def _terminate_group(process_group: int) -> None:
             os.killpg(process_group, signal.SIGKILL)
 
 
-async def _stop_process_group(process: asyncio.subprocess.Process, identity: _ProcessIdentity | None) -> None:
+async def _stop_process_group(process: asyncio.subprocess.Process, identity: ProcessIdentity | None) -> None:
     """Stop an owned group, including children left after its leader exits."""
     if os.name == "posix":
-        current = _process_identity(process.pid)
+        current = process_identity(process.pid)
         if current is None or identity is None or current == identity:
             await _terminate_group(process.pid)
     elif process.returncode is None:
@@ -539,9 +502,9 @@ async def _stop_process_group(process: asyncio.subprocess.Process, identity: _Pr
             await process.wait()
 
 
-async def _stop_orphan_group(identity: _ProcessIdentity) -> str | None:
+async def _stop_orphan_group(identity: ProcessIdentity) -> str | None:
     """Signal a saved process only when boot, start time, and group still match."""
-    if sys.platform == "linux" and _process_identity(identity.pid) == identity:
+    if sys.platform == "linux" and process_identity(identity.pid) == identity:
         try:
             await _terminate_group(identity.pid)
         except PermissionError:

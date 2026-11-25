@@ -41,20 +41,22 @@ flowchart LR
     ManagerAgent -->|MCP /mcp| APIService
 
     APIService --> ExperimentService & SubAgentService
-    ExperimentService --> SubAgentService
+    ExperimentService -->|dispatch and stop_run| SubAgentService
 
     ExperimentService & SubAgentService -. publish .-> EventBus
-    EventBus -. ended runs .-> ExperimentService
-    EventBus -. activity updates .-> APIService
+    EventBus -. JobEnd and JobCancelled .-> ExperimentService
+    EventBus -. all events for SSE .-> APIService
 
     Developers <-->|ACP| SubAgentService
     Judge <-->|ACP| SubAgentService
-    Judge -->|MCP /mcp-judge/| APIService
+    Judge -->|MCP /mcp-judge/ with run credential| APIService
     SubAgentService -->|launches| Evaluation
 ```
 
-The diagram shows service and registry ownership, the stage pipeline that
-reacts to ended runs, and the MCP and ACP connections between agents and Arena.
+Solid arrows are calls and connections; dotted arrows are events on the
+in-memory event bus. The diagram shows service and registry ownership, the
+stage pipeline that reacts to ended runs, and the MCP and ACP connections
+between agents and Arena.
 
 ### Code Organization
 
@@ -86,9 +88,13 @@ API's health and readiness.
 reconciles runs left by an earlier process, the experiment service, and the API.
 Only once the API serves both MCP endpoints does it enable the stage pipeline,
 so every agent session the pipeline starts can reach its tools, and schedule a
-scan for experiments whose current run already ended. On shutdown it stops the
-pipeline first; runs that end during shutdown start no new work, and the next
-startup scan continues them.
+scan. The scan applies the stage rule of every current run that already ended
+and starts each agent stage that has neither a current run nor a block. On
+shutdown it stops the pipeline first and then publishes `core.shutdown`, which
+each service answers by stopping its own work. Runs that end during shutdown
+start no new work; the next startup scan applies their stage rules. Runs still
+active keep their unfinished status, so the next startup's reconciliation
+interrupts them and its scan starts their stages again.
 
 The API service serves the Dashboard, REST views, health and readiness checks,
 server-sent events, permission decisions, the manager MCP endpoint at `/mcp`,
@@ -100,6 +106,34 @@ conversation, and the stage pipeline. The subagent service owns worker launch,
 isolated sessions and their credentials, reconciliation, permissions, results,
 and job state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
+
+### Service Communication
+
+Services act through direct calls and report changes through events:
+
+- **Starting and stopping runs.** The experiment service starts a column's run
+  with `SubagentService.dispatch` and stops runs with `stop_run`, both while it
+  holds that experiment's lock. Dispatch returns without yielding once it has
+  scheduled the run, so the experiment saves the run as its current run before
+  the backend starts; if that save fails, Arena stops the run.
+- **Reporting changes.** Everything that reports a change travels on the
+  in-memory event bus. The subagent service publishes job events, such as
+  `subagents.job-end`, `subagents.job-cancelled`, and live
+  `subagents.activity`; its `JobEnd` and `JobCancelled` events drive the
+  experiment service's completion handler. The experiment service publishes
+  `experiments.created`, `updated`, `deleted`, `status-changed`,
+  `results-changed`, and `blocked`. The API service forwards every event to
+  the Dashboard as server-sent events at `/events`, and the Dashboard refreshes
+  its views from them. Events are not stored; the startup scan covers runs that
+  ended while Arena was stopped.
+- **Requests.** REST routes and both MCP endpoints call service methods. Every
+  column change, whether from the manager, the judge, REST, or a Dashboard
+  drop, goes through `ExperimentService.move`.
+- **The judge endpoint.** `/mcp-judge/` asks the subagent service to resolve
+  each request's `X-Arena-Token` credential to a live run, then binds that run
+  and its experiment for the tool handlers. It keeps no experiment state. When
+  the judge moves or blocks, the experiment service's current-run check decides
+  whether that run may still act.
 
 ### Stage Pipeline
 
@@ -119,38 +153,78 @@ rule when the experiment's current run ends:
 
 The handler runs under the per-experiment lock after re-reading the record and
 acts only on the run named by `current_run_id`, so completions of any other run,
-manual moves, restarts, and duplicate events need no extra bookkeeping. A
-successful run records its metrics, if any, and applies the success rule; a
-failed, cancelled, or interrupted run applies the failure rule. Automatic
-returns to Develop share one counter per experiment run, limited to 3. A judge
-run that ends successfully while still current made no move, so Arena reruns
-the judge once per experiment run, then blocks. A block records the stage and
-reason and stops automatic progression.
+manual moves, restarts, and duplicate events need no extra bookkeeping. How the
+current run ended decides what happens:
 
-`ExperimentService.move` is the only way to change columns. Manager tools, the
-judge endpoint, the REST API, and Dashboard drops all call it. It stops the
+| Run ended | Effect |
+| --- | --- |
+| `DONE` | Records the run's metrics, if any, and applies the success rule. A rejected result, or an unmet entry requirement of the next stage, applies the failure rule instead. |
+| `FAIL`, or its job is missing | Applies the failure rule. |
+| `CANCELLED`: someone stopped the run | Blocks the stage with the reason that the run was stopped. |
+| `INTERRUPTED`: an Arena restart ended the run | Adds an Arena note and starts the stage again without changing any counter. |
+
+A rule that shutdown cut off before its stage change was saved is applied again
+by the next startup scan. The Arena note a rule adds is keyed to the ended run,
+so it appears once.
+
+Automatic returns to Develop share one counter per experiment run, limited to
+3; the next one fails the experiment. A judge run that ends `DONE` while still
+current made no move, so Arena reruns the judge once per experiment run, then
+blocks. A block records the stage and reason and stops automatic progression
+until someone moves the experiment.
+
+`ExperimentService.move` is the only way to change columns. It stops the
 experiment's running work, applies the target stage's entry rules (Draft starts
-a new experiment run; Develop and Evaluate clear metrics; Judge requires this
-run's evaluation), and starts the stage's subagent. A run that cannot start
-blocks its stage. Subagent dispatch returns without yielding after scheduling,
-so the experiment saves the new run as current before the backend starts; if
-that save fails, Arena stops the run. A dispatch stopped by shutdown saves
-nothing, and the next startup scan handles the ended run again.
+a new experiment run and resets the return and judge-rerun counts; Draft,
+Develop, and Evaluate clear the metrics and evaluation; Judge requires this
+run's evaluation), and starts the stage's subagent. Moving into the current
+column retries it. A run that cannot start blocks its stage, and the move still
+succeeds and reports the block. Repeating a move with the same message and
+`message_id` returns the current state without moving again, even when the
+first move's run could not start. When shutdown interrupts a dispatch, Arena
+saves the stage without a run or block, and the next startup scan starts it. A
+move while Arena is starting or shutting down is rejected as unavailable and
+changes nothing.
 
 ### Subagent Execution
 
 Every subagent is dispatched the same way: it receives the experiment ID,
-paths, conversation, and stage, and its backend prepares the saved prompt.
-Agent backends keep the task and build instructions from the saved job; the
-evaluation backend saves a request built from the run and source directories.
-Each backend's `invoke(job)` returns a turn result with its state, response,
-and metrics, which only the evaluation process backend returns. Isolation and
-MCP injection come from each subagent's configuration, never from its name.
+paths, conversation, and stage, and its backend prepares the saved prompt from
+them. Agent backends save an empty prompt and build their instructions from the
+saved job; the evaluation backend saves a request built from the run and source
+directories. A resumable agent continues the experiment's latest thread. When
+the agent cannot load that thread, because it does not support loading sessions
+or rejects the load, a new session that receives the bounded history takes its
+place. Each backend's `invoke(job)` returns a turn result with its state,
+response, and metrics, which only the evaluation process backend returns.
+Isolation and MCP injection come from each subagent's configuration, never from
+its name.
+
+An ACP turn completes only when the agent ends it normally (`end_turn`). A
+refused or truncated turn (`refusal`, `max_tokens`, `max_turn_requests`) fails,
+with a response that names the stop reason followed by the agent's last text,
+and a cancelled turn is cancelled. Any backend error, such as a lost agent
+connection, fails the run. Only restart reconciliation marks runs
+`INTERRUPTED`. It ends every run that was alive when Arena stopped as
+interrupted, except an evaluation whose process had already exited, whose
+recorded result it recovers; a run whose reconciliation raises an error fails.
 
 The service selects a backend from its dictionary and passes it into the
 scheduled runner coroutine. The three runner boxes below are concurrent calls
 on one `SubagentJobRunner` instance. Each ACP backend instance has its own
-client and one adapter subprocess that serves all of its sessions.
+client and one adapter subprocess that serves all of its sessions. The adapter
+leads its own process group. Arena bounds the adapter's start (300 seconds,
+enough for a first `npx -y` download) and each request that creates, loads, or
+configures a session (60 seconds), and reports failures with the adapter's
+stderr; a prompt has no time limit. When the adapter exits or its connection is
+lost, any run it was serving fails, and the next request starts a new adapter,
+which loads a resumed thread again before its turn. Closing an adapter,
+including at shutdown, closes its input, waits up to two seconds for its process
+group to exit, then sends SIGTERM and finally SIGKILL to the whole group, so
+processes that stay in the adapter's group cannot outlive Arena. A process that
+left the group can keep stderr open; Arena stops reading it after two seconds.
+The group is signalled only while its number still belongs to the adapter, so a
+reused PID never receives a signal.
 
 ```mermaid
 flowchart TB
@@ -205,6 +279,11 @@ instructions and skills. The external manager plans with the user, moves the
 experiment to Develop once, and returns control. The stage pipeline advances
 subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
+Experiments are for policy work, since every completed Develop run goes to
+official evaluation. The manager therefore performs Slurm onboarding and
+evaluation launcher setup itself with the installed `run-slurm-cluster` skill
+and never registers that setup as an experiment. Developers use the same skill
+for an experiment's own cluster training and development evaluation.
 
 Developer and judge workers are ACP-compatible subprocesses such as Codex or
 Claude Code. Evaluation jobs use a built-in process backend to launch the
@@ -240,45 +319,58 @@ permission policy. Its configuration enables two generic ACP options:
   `$AGENT_ROOT/judge-sessions/`, outside the project and developer sandboxes,
   so project guidance and agent configuration do not load. Arena releases the
   session and deletes the directory when the run ends, and never resumes it.
-- `arena_mcp: judge`: Arena adds `/mcp-judge/` to the session as
-  `arena_judge`, with a per-run credential kept only as a hash in memory and
-  revoked when the run ends.
+- `arena_mcp: judge`: Arena adds `/mcp-judge/` to the session under a name
+  unique to the run, `arena_judge_<8 hex digits>`, so no server from the
+  agent's own configuration can take its place. The job records the name in
+  its launch metadata as `arena_mcp_server`, and the judge assignment names
+  it. The run's credential travels in the server's `X-Arena-Token` header;
+  Arena keeps only its hash, in memory, and revokes it when the run ends.
 
 The endpoint's HTTP gate rejects requests without a live credential, and
 FastMCP middleware binds the run and its experiment for the tool handlers. The
 experiment service accepts a judge's move or block only while its run is the
-experiment's current run, so the first one ends its authority. Under `deny`,
-the ACP client approves calls to tools of MCP servers that Arena injected,
-identified from the approval request's metadata and the reported tool call. It
-declines other requests and re-prompts the agent up to twice when a decline
-ends its turn.
+experiment's current run, so the first one ends its authority. The assignment
+tells the judge that message text can imitate other authors, including Arena,
+so only Arena's records and the files themselves count as evidence.
+
+Under every permission policy, the ACP client approves once each call to a tool
+of an MCP server that Arena injected, identified from the approval request's
+metadata and the reported tool call. Under `deny`, it declines other requests
+and re-prompts the agent up to twice when a decline ends its turn.
 
 ### Persistence
 
-Global configuration, secrets, logs, and isolated session directories live
-under `$AGENT_ROOT`, which defaults to `~/.inventory-agent`.
-Repository-specific state lives under:
+Each kind of state has one storage target:
 
-```text
-<repo-root>/.arena/
-├── experiments/
-└── subagents/
-    └── activity/
-```
+| State | Stored in |
+| --- | --- |
+| Experiment records, with their conversation, block, counters, metrics, and current run | `<repo-root>/.arena/experiments/<experiment-id>.json` |
+| Subagent job records, with their saved prompt, history snapshot, and response | `<repo-root>/.arena/subagents/<run-id>.json` |
+| Run activity | `<repo-root>/.arena/subagents/activity/<run-id>.jsonl` |
+| Evaluation process records | `<repo-root>/.arena/evaluation-processes/<thread-id>/state.json` |
+| Evaluation logs and captured stdout | `<run-dir>/evaluation-<request-id>.log` and `.response.txt` |
+| Configuration, secrets, and logs | `$AGENT_ROOT/config.yaml`, `$AGENT_ROOT/.env`, and `$AGENT_ROOT/logs/` |
+| Isolated session directories, while their runs last | `$AGENT_ROOT/<subagent>-sessions/` |
+| Machine-local PID metadata, keyed by the checkout path | `$AGENT_ROOT/projects/<repo-key>/arena.pid` |
+| Credential hashes, pending permission requests, unsaved activity, and events | Process memory only |
 
-Each registry directory holds one JSON file per record. The subagent service
-also appends each run's activity (assistant commentary, tool updates, and
-permission requests, never raw agent thoughts) to
-`subagents/activity/<run-id>.jsonl`. These logs are read on demand rather than
-held in memory, so activity survives restarts; a run without a log has no
-recorded activity. Project initialization creates the folder, and the service
-creates it at startup when it is missing. The folder's own `.gitignore` keeps
-these logs out of Git, so the rest of `.arena/` can still be committed with
-experiment state.
+`$AGENT_ROOT` defaults to `~/.inventory-agent`; the `AGENT_*`
+[path variables](../arena/reference.md#paths-and-environment-variables) can
+move the global files and both registries. Each registry directory holds one
+JSON file per record. Arena loads and validates every record at startup and
+does not migrate records written by earlier versions; a record that fails
+validation stops startup. The evaluation backend's process record lets a
+restart recover a recorded result or stop an orphaned process instead of
+running it again. Run activity covers assistant commentary, tool updates, and
+permission requests, never raw agent thoughts. Activity logs are read on demand
+rather than held in memory, so activity survives restarts; a run without a log
+has no recorded activity. Project initialization creates the activity folder,
+and the service creates it at startup when it is missing. The folder's own
+`.gitignore` keeps these logs out of Git, so the rest of `.arena/` can still be
+committed with experiment state.
 
-Artifact references are project-relative, so moving a checkout preserves its
-local state and artifact relationships. Machine-local PID metadata remains in
-`$AGENT_ROOT/projects/<repo-key>/arena.pid`, keyed by the checkout path. Do not edit
+Arena stores artifact references relative to the project root, so moving a
+checkout preserves its local state and artifact relationships. Do not edit
 registry files directly; use Arena services, MCP tools, or supported CLI
 commands.
 

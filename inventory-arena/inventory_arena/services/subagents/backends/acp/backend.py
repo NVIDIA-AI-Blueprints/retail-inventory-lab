@@ -8,10 +8,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Iterable
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar
 
 from acp import PROTOCOL_VERSION
 from acp.exceptions import RequestError
@@ -31,20 +32,24 @@ from acp.schema import (
 from ..... import config as inventory_config
 from .....config import ACPBackendConfig
 from ...errors import SubagentNotConnectedError
-from ...models import SubagentJob, SubagentJobStatus
+from ...models import SubagentJob
 from ...prompts import build_subagent_prompt
 from ..protocol import (
     SubagentActivitySink,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentRunState,
     SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
+    SubagentTurnState,
 )
 from .client import _ACPBackendClient
 from .process import spawn_isolated_agent_process
 
 if TYPE_CHECKING:
+    from asyncio.subprocess import Process
+
     from acp.client import ClientSideConnection
 
 _ESSENTIAL_ENV_VARS = ("PATH", "HOME", "SHELL", "USER", "TMPDIR", inventory_config.AGENT_ROOT_ENV_VAR)
@@ -53,7 +58,12 @@ _MAX_STDERR_CHARS = 16_000
 _INITIAL_AGENT_MODE_ENV_VAR = "INITIAL_AGENT_MODE"
 # Standard title request without an SDK wrapper; it is sent through the raw connection.
 _SET_TITLE_METHOD = "session/set_title"
-_SESSION_REQUEST_TIMEOUT_SECONDS = 10.0
+# Generous enough for a first `npx -y` run, which downloads the adapter before it answers.
+_START_TIMEOUT_SECONDS = 300
+_SESSION_SETUP_TIMEOUT_SECONDS = 60
+_SESSION_REQUEST_TIMEOUT_SECONDS = 10
+# A process that left the agent's process group can keep stderr open; stop reading after this.
+_STDERR_DRAIN_TIMEOUT_SECONDS = 2
 _DECLINE_CORRECTION_LIMIT = 2
 _DECLINE_CORRECTION_PROMPT = (
     "Commands that need approval and file edits are not available; "
@@ -70,22 +80,25 @@ _DECLINE_FAILURE = (
 _LOGGER = logging.getLogger(__name__)
 
 _McpServerDescriptor: TypeAlias = HttpMcpServer | SseMcpServer | AcpMcpServer | McpServerStdio
+_Result = TypeVar("_Result")
 
 
 @dataclass(slots=True)
 class ACPSubagentBackend:
     """Backend for a command-launched ACP subagent.
 
-    One agent process serves every session of this backend. Isolated
-    sessions get their own working directory and MCP servers from the
-    session context and are released when their run ends.
+    One agent process serves every session of this backend and is started
+    again when it has exited. Isolated sessions get their own working
+    directory and MCP servers from the session context and are released when
+    their run ends.
     """
 
     name: str
     config: ACPBackendConfig
     description: str
     _client: _ACPBackendClient = field(init=False)
-    _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, object]] | None = None
+    _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, Process]] | None = None
+    _process: Process | None = None
     _conn: ClientSideConnection | None = None
     _init_response: InitializeResponse | None = None
     _connect_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -125,40 +138,10 @@ class ACPSubagentBackend:
         """Return the configured response cache directory."""
         return self.config.response_cache
 
-    @property
-    def command(self) -> str:
-        """Return the ACP launch command."""
-        return self.config.command
-
-    @property
-    def args(self) -> tuple[str, ...]:
-        """Return ACP launch arguments."""
-        return tuple(self.config.args)
-
-    @property
-    def env(self) -> tuple[str, ...]:
-        """Return environment variable names to pass through."""
-        return tuple(self.config.env)
-
-    @property
-    def model(self) -> str | None:
-        """Return the configured ACP model value."""
-        return self.config.model
-
-    @property
-    def model_config_id(self) -> str:
-        """Return the ACP configuration option ID used for model selection."""
-        return self.config.model_config_id
-
-    @property
-    def session_mode(self) -> str | None:
-        """Return the configured agent-specific ACP session mode."""
-        return self.config.session_mode
-
-    def prepare_prompt(self, task: str, launch_metadata: dict[str, object]) -> str:
-        """Save the task as given; each invocation adds the job's context and stage instructions."""
+    def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
+        """Save no prompt; each invocation builds the instructions from the saved job."""
         del launch_metadata
-        return task
+        return ""
 
     async def new(self, context: SubagentSessionContext | None = None) -> str:
         """Start a new ACP session and return its thread ID.
@@ -170,10 +153,10 @@ class ACPSubagentBackend:
         context = context or SubagentSessionContext()
         conn = await self._ensure_connected()
         cwd = str(context.cwd if context.cwd is not None else self._workspace_root)
-        try:
-            session = await conn.new_session(cwd=cwd, mcp_servers=self._mcp_server_descriptors(context))
-        except RequestError as exc:
-            raise RuntimeError(self._request_error_message("session creation", exc)) from exc
+        servers = self._mcp_server_descriptors(context)
+        session = await self._call(
+            conn, "session creation", conn.new_session(cwd=cwd, mcp_servers=servers), _SESSION_SETUP_TIMEOUT_SECONDS,
+        )
         session_id = session.session_id
         self._known_threads.add(session_id)
         if context.mcp_servers:
@@ -182,8 +165,7 @@ class ACPSubagentBackend:
             if context.on_created is not None:
                 # The agent can report activity, such as MCP startup failures, while Arena configures the session.
                 context.on_created(session_id)
-            await self._configure_session_mode(conn, session_id)
-            await self._configure_model(conn, session_id)
+            await self._configure_session(conn, session_id)
             if context.title:
                 await self._set_session_title(conn, session_id, context.title)
         except BaseException:
@@ -193,16 +175,30 @@ class ACPSubagentBackend:
         return session_id
 
     async def resume(self, thread_id: str) -> str:
-        """Resume an ACP session and return its thread ID."""
-        if thread_id not in self._known_threads:
-            conn = await self._ensure_connected()
-            try:
-                await conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
-            except RequestError as exc:
-                raise RuntimeError(self._request_error_message("session load", exc)) from exc
-            await self._configure_session_mode(conn, thread_id)
-            await self._configure_model(conn, thread_id)
-            self._known_threads.add(thread_id)
+        """Resume an ACP session and return its thread ID.
+
+        When the agent cannot load sessions, or rejects loading this one, a
+        new session takes its place and its ID is returned instead. The
+        connection is checked first: a new agent process has not loaded the
+        sessions of the one it replaced.
+        """
+        conn = await self._ensure_connected()
+        if thread_id in self._known_threads:
+            return thread_id
+        capabilities = self._init_response.agent_capabilities if self._init_response is not None else None
+        if capabilities is None or not capabilities.load_session:
+            _LOGGER.warning("ACP backend %s cannot load sessions; starting a new one for %s.", self.name, thread_id)
+            return await self.new()
+        load = conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+        try:
+            await self._call(conn, "session load", load, _SESSION_SETUP_TIMEOUT_SECONDS)
+        except RuntimeError as exc:
+            if not isinstance(exc.__cause__, RequestError):
+                raise
+            _LOGGER.warning("ACP backend %s starts a new session instead of %s: %s", self.name, thread_id, exc)
+            return await self.new()
+        await self._configure_session(conn, thread_id)
+        self._known_threads.add(thread_id)
         return thread_id
 
     async def release(self, thread_id: str) -> None:
@@ -238,13 +234,14 @@ class ACPSubagentBackend:
     async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
         """Send an ACP prompt and return when its turn ends.
 
-        An agent may end a turn as cancelled after the deny policy declines one
-        of its requests. Arena then asks it, on the same session, to continue
-        without that access, at most twice, and reports a turn that still ends
-        that way as failed. Turns ended through ``stop`` remain cancelled.
+        Only ``end_turn`` completes the turn and ``cancelled`` cancels it; a
+        refused or truncated turn fails. An agent may end a turn as cancelled
+        after the deny policy declines one of its requests. Arena then asks
+        it, on the same session, to continue without that access, at most
+        twice, and reports a turn that still ends that way as failed. Turns
+        ended through ``stop`` remain cancelled.
         """
         conn = await self._ensure_connected()
-        self._known_threads.add(thread_id)
         self._active_threads.add(thread_id)
         self._stop_requested.discard(thread_id)
         self._client.clear_output(thread_id)
@@ -253,10 +250,8 @@ class ACPSubagentBackend:
         try:
             while True:
                 self._client.begin_turn(thread_id)
-                try:
-                    response = await conn.prompt(session_id=thread_id, prompt=[TextContentBlock(text=text)])
-                except RequestError as exc:
-                    raise RuntimeError(self._request_error_message("prompt", exc)) from exc
+                turn = conn.prompt(session_id=thread_id, prompt=[TextContentBlock(text=text)])
+                response = await self._call(conn, "prompt", turn)
                 if not self._ended_by_own_decline(thread_id, response.stop_reason):
                     break
                 if corrections >= _DECLINE_CORRECTION_LIMIT:
@@ -271,13 +266,17 @@ class ACPSubagentBackend:
                 text = _DECLINE_CORRECTION_PROMPT
         finally:
             self._active_threads.discard(thread_id)
-        state: Literal["completed", "cancelled", "failed"] = (
-            "cancelled" if response.stop_reason == "cancelled" else "completed"
-        )
+        reason = response.stop_reason
         output = self._client.output_text(thread_id)
-        if not output:
-            output = f"ACP subagent finished with stop reason {response.stop_reason}."
-        return SubagentTurnResult(thread_id=thread_id, state=state, output=output)
+        if reason not in ("end_turn", "cancelled"):
+            failure = f"The agent ended its turn with stop reason {reason}."
+            return SubagentTurnResult(
+                thread_id=thread_id, state="failed", output=f"{failure}\n\n{output}" if output else failure,
+            )
+        state: SubagentTurnState = "completed" if reason == "end_turn" else "cancelled"
+        return SubagentTurnResult(
+            thread_id=thread_id, state=state, output=output or f"ACP subagent finished with stop reason {reason}.",
+        )
 
     def _ended_by_own_decline(self, thread_id: str, stop_reason: object) -> bool:
         """Return whether a turn was cancelled by the agent after Arena declined a request."""
@@ -288,37 +287,9 @@ class ACPSubagentBackend:
         )
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
-        """Reconcile a persisted ACP job without treating local turns as durable."""
-        if self.isolated:
-            # The session, its directory, and its credential ended with the previous process.
-            return SubagentReconciliation(
-                action=SubagentReconciliationAction.INTERRUPT,
-                reason="Arena restarted during this run, and its isolated session cannot be resumed.",
-                thread_id=job.thread_id,
-            )
-        if job.status is SubagentJobStatus.PENDING and not job.submission_started:
-            return SubagentReconciliation(
-                action=SubagentReconciliationAction.REDISPATCH,
-                reason="ACP prompt submission had not started; the saved prompt can be dispatched safely.",
-                thread_id=job.thread_id,
-            )
-        if self.resumable and job.thread_id:
-            return SubagentReconciliation(
-                action=SubagentReconciliationAction.INTERRUPT,
-                reason="ACP process stopped during the turn; the next run on its saved thread resumes it.",
-                thread_id=job.thread_id,
-            )
-        if not self.resumable:
-            reason = "ACP process stopped during the turn and this backend does not support loading saved sessions."
-        elif not job.thread_id:
-            reason = "ACP process stopped during the turn and no saved thread is available for continuation."
-        else:
-            reason = "ACP process stopped during the turn and its saved session cannot be resumed."
-        return SubagentReconciliation(
-            action=SubagentReconciliationAction.CANCEL,
-            reason=reason,
-            thread_id=job.thread_id,
-        )
+        """Interrupt a run that a restart ended; an ACP turn never outlives its agent process."""
+        del job
+        return SubagentReconciliation(SubagentReconciliationAction.INTERRUPT, "Arena restarted during this run.")
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running ACP turn; without a connected agent there is nothing to cancel."""
@@ -335,43 +306,44 @@ class ACPSubagentBackend:
     async def close(self) -> None:
         """Close the ACP subprocess when one is running.
 
-        Connection state is cleared before awaiting the process so that a
-        concurrent close, or a later connection, never reuses it.
+        Connection and session state is cleared before awaiting the process,
+        so a concurrent close, or a connection started meanwhile, neither
+        reuses the old process nor loses the sessions of the new one.
         """
         self._client.cancel_permissions()
         process_context = self._process_context
         stderr_task = self._stderr_task
         self._process_context = None
+        self._process = None
         self._stderr_task = None
         self._conn = None
         self._init_response = None
         self._stop_requested.clear()
+        self._active_threads.clear()
+        self._known_threads.clear()
         if process_context is None:
             return
         try:
             await process_context.__aexit__(None, None, None)
-            if stderr_task is not None:
-                await stderr_task
         finally:
-            self._active_threads.clear()
-            self._known_threads.clear()
+            if stderr_task is not None:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(stderr_task, _STDERR_DRAIN_TIMEOUT_SECONDS)
         _LOGGER.info("Closed ACP backend %s.", self.name)
 
     def status(self) -> SubagentStatus:
         """Return the current ACP backend status."""
-        if self._active_threads:
-            active_thread_id = sorted(self._active_threads)[0]
-            state: Literal["idle", "running", "closed", "unavailable"] = "running"
-            detail: str | None = f"{len(self._active_threads)} ACP thread(s) running"
-        else:
-            active_thread_id = None
-            state = "idle"
-            detail = None if self._conn is not None else "ACP process is not connected"
+        state: SubagentRunState = "idle"
+        detail: str | None = None if self._conn is not None else "ACP process is not connected"
+        if self._process is not None and self._process.returncode is not None:
+            state, detail = "unavailable", f"ACP process exited with code {self._process.returncode}"
+        elif self._active_threads:
+            state, detail = "running", f"{len(self._active_threads)} ACP thread(s) running"
         return SubagentStatus(
             name=self.name,
             type=self.type,
             state=state,
-            active_thread_id=active_thread_id,
+            active_thread_id=min(self._active_threads, default=None),
             detail=detail,
         )
 
@@ -388,8 +360,12 @@ class ACPSubagentBackend:
         self._client.resolve_permission(thread_id, permission_id, option_id)
 
     async def _ensure_connected(self) -> ClientSideConnection:
-        """Start the ACP subprocess and initialize its connection once, even for concurrent callers."""
+        """Start the ACP subprocess once, even for concurrent callers, and again after it exited."""
         async with self._connect_lock:
+            if self._process is not None and self._process.returncode is not None:
+                code = self._process.returncode
+                await self.close()
+                _LOGGER.warning("%s", self._error_message("agent process", f"exited with code {code}; restarting it"))
             if self._conn is not None:
                 return self._conn
             return await self._connect()
@@ -399,20 +375,24 @@ class ACPSubagentBackend:
         self._stderr_chunks.clear()
         process_context = spawn_isolated_agent_process(
             self._client,
-            self.command,
-            *self.args,
+            self.config.command,
+            *self.config.args,
             env=self._process_env(),
             cwd=self._workspace_root,
         )
         conn, process = await process_context.__aenter__()
         self._process_context = process_context
+        self._process = process
         if process.stderr is not None:
             self._stderr_task = asyncio.create_task(self._capture_stderr(process.stderr))
         try:
-            initialized = await conn.initialize(
-                protocol_version=PROTOCOL_VERSION,
-                client_capabilities=ClientCapabilities(),
-                client_info=Implementation(name=f"inventory-lab-{self.name}-subagent", version="0.1.0"),
+            initialized = await asyncio.wait_for(
+                conn.initialize(
+                    protocol_version=PROTOCOL_VERSION,
+                    client_capabilities=ClientCapabilities(),
+                    client_info=Implementation(name=f"inventory-lab-{self.name}-subagent", version="0.1.0"),
+                ),
+                _START_TIMEOUT_SECONDS,
             )
         except BaseException as exc:
             try:
@@ -422,7 +402,8 @@ class ACPSubagentBackend:
                 exc.add_note(f"ACP subprocess cleanup also failed: {cleanup_exc}")
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            error = SubagentNotConnectedError(self._connection_error_message("initialization", exc))
+            reason = f"no response within {_START_TIMEOUT_SECONDS} seconds" if isinstance(exc, TimeoutError) else exc
+            error = SubagentNotConnectedError(self._error_message("initialization", reason))
             _LOGGER.exception("Failed to initialize ACP backend %s: %s", self.name, error)
             raise error from exc
         self._conn = conn
@@ -430,11 +411,34 @@ class ACPSubagentBackend:
         _LOGGER.info("Connected ACP backend %s.", self.name)
         return conn
 
+    async def _call(
+        self,
+        conn: ClientSideConnection,
+        operation: str,
+        request: Awaitable[_Result],
+        timeout: float | None = None,
+    ) -> _Result:
+        """Await one ACP request, raising ``RuntimeError`` with the agent's diagnostics when it fails.
+
+        A lost connection also closes the backend, so the next request starts
+        a new agent process.
+        """
+        try:
+            return await asyncio.wait_for(request, timeout)
+        except RequestError as exc:
+            raise RuntimeError(self._error_message(operation, exc)) from exc
+        except TimeoutError as exc:
+            raise RuntimeError(self._error_message(operation, f"no response within {timeout} seconds")) from exc
+        except ConnectionError as exc:
+            if conn is self._conn:
+                await self.close()
+            raise RuntimeError(self._error_message(operation, exc)) from exc
+
     def _process_env(self) -> dict[str, str]:
         """Return the agent environment, starting sessions in the configured mode where supported."""
-        env = _subprocess_env(self.env)
-        if self.session_mode is not None:
-            env[_INITIAL_AGENT_MODE_ENV_VAR] = self.session_mode
+        env = _subprocess_env(self.config.env)
+        if self.config.session_mode is not None:
+            env[_INITIAL_AGENT_MODE_ENV_VAR] = self.config.session_mode
         return env
 
     def _session_capabilities(self) -> SessionCapabilities | None:
@@ -472,47 +476,34 @@ class ACPSubagentBackend:
             if len(joined) > _MAX_STDERR_CHARS:
                 self._stderr_chunks = [joined[-_MAX_STDERR_CHARS:]]
 
-    def _request_error_message(self, operation: str, exc: RequestError) -> str:
-        """Return an ACP request error with protocol data and subprocess diagnostics."""
-        details = [f"ACP {operation} failed: {exc} (code {exc.code})"]
-        if exc.data is not None:
-            data: object = exc.data  # pyright: ignore[reportAny]
-            details.append(f"ACP error data: {data!r}")
-        stderr = "".join(self._stderr_chunks).strip()
-        if stderr:
+    def _error_message(self, operation: str, reason: object) -> str:
+        """Describe a failed ACP operation with the agent's protocol data and captured stderr."""
+        if isinstance(reason, RequestError):
+            data = "" if reason.data is None else f"\nACP error data: {reason.data!r}"
+            reason = f"{reason} (code {reason.code}){data}"
+        details = [f"ACP {operation} failed for subagent {self.name}: {str(reason).strip() or type(reason).__name__}"]
+        if stderr := "".join(self._stderr_chunks).strip():
             details.append(f"ACP subprocess stderr:\n{stderr}")
         return "\n".join(details)
 
-    def _connection_error_message(self, operation: str, exc: BaseException) -> str:
-        """Return a connection failure with captured subprocess diagnostics."""
-        reason = str(exc).strip() or type(exc).__name__
-        details = [f"ACP {operation} failed for subagent {self.name}: {reason}"]
-        stderr = "".join(self._stderr_chunks).strip()
-        if stderr:
-            details.append(f"ACP subprocess stderr:\n{stderr}")
-        return "\n".join(details)
-
-    async def _configure_session_mode(self, conn: ClientSideConnection, session_id: str) -> None:
-        """Apply the configured agent-specific mode to an ACP session."""
-        if self.session_mode is None:
-            return
-        try:
-            await conn.set_session_mode(session_id=session_id, mode_id=self.session_mode)
-        except RequestError as exc:
-            raise RuntimeError(self._request_error_message("session mode configuration", exc)) from exc
-
-    async def _configure_model(self, conn: ClientSideConnection, session_id: str) -> None:
-        """Apply the configured model to an ACP session."""
-        if self.model is None:
-            return
-        try:
-            await conn.set_config_option(
-                config_id=self.model_config_id,
-                session_id=session_id,
-                value=self.model,
+    async def _configure_session(self, conn: ClientSideConnection, session_id: str) -> None:
+        """Apply the configured agent-specific mode and model to a new or loaded session."""
+        if self.config.session_mode is not None:
+            await self._call(
+                conn,
+                "session mode configuration",
+                conn.set_session_mode(session_id=session_id, mode_id=self.config.session_mode),
+                _SESSION_SETUP_TIMEOUT_SECONDS,
             )
-        except RequestError as exc:
-            raise RuntimeError(self._request_error_message("model configuration", exc)) from exc
+        if self.config.model is not None:
+            await self._call(
+                conn,
+                "model configuration",
+                conn.set_config_option(
+                    config_id=self.config.model_config_id, session_id=session_id, value=self.config.model,
+                ),
+                _SESSION_SETUP_TIMEOUT_SECONDS,
+            )
 
     async def _set_session_title(self, conn: ClientSideConnection, session_id: str, title: str) -> None:
         """Name a new session so the agent does not spend a model turn generating a title.
@@ -532,7 +523,7 @@ class ACPSubagentBackend:
             _LOGGER.debug("ACP backend %s could not title session %s: %s", self.name, session_id, exc)
 
 
-def _subprocess_env(pass_through_names: tuple[str, ...]) -> dict[str, str]:
+def _subprocess_env(pass_through_names: Iterable[str]) -> dict[str, str]:
     """Return the environment for a command-launched ACP subagent."""
     names = {*_ESSENTIAL_ENV_VARS, *pass_through_names}
     return {name: value for name in names if (value := os.environ.get(name)) is not None}

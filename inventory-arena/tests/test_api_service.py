@@ -21,7 +21,6 @@ from starlette.routing import Mount
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import APIConfig
-from inventory_arena.services.api.events import Stop
 from inventory_arena.services.api.service import APIService, _EmbeddedUvicornServer
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments import ExperimentService
@@ -117,11 +116,6 @@ def _api_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[APISe
     return api, event_bus
 
 
-def test_api_stop_event_topic() -> None:
-    """The typed API stop event exposes the service stop topic."""
-    assert Stop.topic == "api.stop"
-
-
 def test_api_serves_the_dashboard_and_both_mcp_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The Dashboard and manager MCP are open; the judge MCP requires a run credential."""
     service, _ = _api_service(tmp_path, monkeypatch)
@@ -149,7 +143,7 @@ def test_api_serves_the_dashboard_and_both_mcp_endpoints(tmp_path: Path, monkeyp
 
 
 def test_api_reports_statuses_metrics_and_experiment_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Summaries carry every record field and flag; details group each stage's runs."""
+    """Summaries carry every record field and flag; details list every run, oldest first."""
     service, _ = _api_service(tmp_path, monkeypatch)
     subagents = service._subagents
     developer, judge = subagents.latest("developer"), subagents.latest("judge")  # type: ignore[attr-defined]
@@ -170,9 +164,8 @@ def test_api_reports_statuses_metrics_and_experiment_state(tmp_path: Path, monke
     assert [item["key"] for item in metrics] == ["score"]
     assert (summary["status"], summary["metrics"], summary["current_run_id"]) == ("JUDGE", {"score": 7}, judge.run_id)
     assert {"block", "returns", "judge_reruns", "evaluation", "messages"} <= set(summary)
-    assert (summary["is_running"], summary["is_judging"], summary["is_blocked"]) == (False, True, False)
-    assert summary["is_awaiting_approval"] is False
-    assert [len(detail[key]) for key in ("developer_jobs", "evaluator_jobs", "judge_jobs")] == [1, 1, 1]
+    assert (summary["is_running"], summary["is_blocked"], summary["is_awaiting_approval"]) == (True, False, False)
+    assert [job["subagent"] for job in detail["jobs"]] == ["developer", "evaluator", "judge"]
     assert detail["report_markdown"] == "# Baseline report"
     assert detail["messages"] == detail["experiment"]["messages"]
     assert set(job_detail) == {"job", "activity", "pending_permissions"}
@@ -211,7 +204,7 @@ def test_api_moves_experiments_between_columns(tmp_path: Path, monkeypatch: pyte
 
 
 def test_api_reports_blocked_starts_and_unavailable_moves(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A run that cannot start blocks its column; lost connections and shutdown answer 503."""
+    """A run that cannot start, even for a lost connection, blocks its column; only shutdown answers 503."""
     service, _ = _api_service(tmp_path, monkeypatch)
     experiment = service._experiments.list_all()[0]
     url = f"/api/experiments/{experiment.id}/move"
@@ -221,14 +214,19 @@ def test_api_reports_blocked_starts_and_unavailable_moves(tmp_path: Path, monkey
         subagents.start_errors["developer"] = ValueError("thread is busy")  # type: ignore[attr-defined]
         blocked = client.post(url, json={"column": "DEVELOP"})
         subagents.start_errors["developer"] = SubagentNotConnectedError("npm error package not found")  # type: ignore[attr-defined]
-        disconnected = client.post(url, json={"column": "DEVELOP"})
+        disconnected = client.post(url, json={"column": "DEVELOP", "message": "Build it.", "message_id": "m-1"})
+        del subagents.start_errors["developer"]  # type: ignore[attr-defined]
+        retried = client.post(url, json={"column": "DEVELOP"})
         service._experiments.stop_progression()
         stopping = client.post(url, json={"column": "DRAFT"})
 
     assert blocked.status_code == 200 and blocked.json()["job"] is None
     assert blocked.json()["experiment"]["is_blocked"] is True
     assert "thread is busy" in blocked.json()["experiment"]["block"]["reason"]
-    assert disconnected.status_code == 503 and "npm error package not found" in disconnected.json()["detail"]
+    assert disconnected.status_code == 200 and disconnected.json()["job"] is None
+    assert "npm error package not found" in disconnected.json()["experiment"]["block"]["reason"]
+    assert retried.status_code == 200 and retried.json()["job"]["subagent"] == "developer"
+    assert retried.json()["experiment"]["is_blocked"] is False
     assert stopping.status_code == 503 and "shutting down" in stopping.json()["detail"]
     assert service._experiments.get(experiment.id).status.value == "DEVELOP"
 
@@ -482,4 +480,4 @@ def test_packaged_research_experiment_dashboard(tmp_path: Path) -> None:
             body = client.get(f"/api/experiments/{entry['id']}").json()
             assert "## Abstract" in body["report_markdown"]
             assert "Objective" in body["plan_markdown"]
-            assert body["developer_jobs"] == body["evaluator_jobs"] == body["judge_jobs"] == []
+            assert body["jobs"] == []

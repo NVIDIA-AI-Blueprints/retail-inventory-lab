@@ -16,7 +16,6 @@ from inventory_arena.services.api.mcp import build_mcp_server
 from inventory_arena.services.experiments import ExperimentServiceUnavailableError
 from inventory_arena.services.experiments.errors import ExperimentNotFoundError
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.subagents import SubagentThreadBusyError
 
 _CASES = [
     ("list_experiments", {}, "experiments", "list_all", False),
@@ -102,16 +101,9 @@ def test_operations_propagate_original_service_rejections() -> None:
     assert raised.value is cause
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        SubagentThreadBusyError("developer", "thread-1", ("active-run",)),
-        ExperimentServiceUnavailableError("Arena is starting or shutting down; move it later."),
-    ],
-    ids=["busy-thread", "unavailable"],
-)
-def test_mcp_preserves_actionable_runtime_messages(error: Exception) -> None:
-    """Busy threads and an Arena that is not ready report their own messages."""
+def test_mcp_preserves_the_unavailable_message() -> None:
+    """A move while Arena is starting or shutting down reports Arena's own message."""
+    error = ExperimentServiceUnavailableError("Arena is starting or shutting down; move it later.")
     experiments, subagents = MagicMock(), MagicMock()
     experiments.move = AsyncMock(side_effect=error)
 

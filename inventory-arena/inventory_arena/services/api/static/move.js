@@ -27,18 +27,17 @@ const AGENT_MOVES = {
 /**
  * Confirm a move, or ask for an optional conversation message when the column starts an agent, then submit it.
  *
- * Resolves whether the experiment moved. A rejected confirmed move throws; the message dialog shows a
- * rejection itself and stays open so the move can be retried or cancelled.
+ * Resolves to Arena's move receipt, or null when the move is cancelled. A rejected confirmed move throws; the
+ * message dialog shows a rejection itself and stays open so the move can be retried with the same message id.
  */
 export async function requestMove(experiment, column, label, submit) {
   if (!Object.hasOwn(CONFIRMATIONS, column)) return requestMessage(experiment, column, label, submit);
-  if (!await confirmAction(`Move to ${label}?`, CONFIRMATIONS[column], `Move to ${label}`)) return false;
-  await submit({ column });
-  return true;
+  if (!await confirmAction(`Move to ${label}?`, CONFIRMATIONS[column], `Move to ${label}`)) return null;
+  return submit({ column });
 }
 
 function requestMessage(experiment, column, label, submit) {
-  if (pending) return Promise.resolve(false);
+  if (pending) return Promise.resolve(null);
   pending = true;
   const dialog = document.querySelector("#experiment-move");
   const form = dialog.querySelector("form");
@@ -52,9 +51,10 @@ function requestMessage(experiment, column, label, submit) {
   const move = Object.hasOwn(AGENT_MOVES, column) ? AGENT_MOVES[column] : {};
   const notes = [
     move.note?.(experiment),
-    experiment.is_running || experiment.is_judging ? "Active work will stop first." : "",
+    experiment.is_running ? "Active work will stop first." : "",
   ].filter(Boolean);
   let submitting = false;
+  let receipt = null;
 
   // Moving a blocked experiment into its own column retries the blocked stage.
   const retry = experiment.is_blocked && experiment.status === column;
@@ -67,9 +67,8 @@ function requestMessage(experiment, column, label, submit) {
   message.addEventListener("input", () => { messageId = undefined; }, options);
   feedback.textContent = "";
   submitButton.textContent = move.action ?? `Move to ${label}`;
-  dialog.returnValue = "cancel";
 
-  cancelButton.addEventListener("click", () => dialog.close("cancel"), options);
+  cancelButton.addEventListener("click", () => dialog.close(), options);
   dialog.addEventListener("cancel", (event) => {
     if (submitting) event.preventDefault();
   }, options);
@@ -77,7 +76,7 @@ function requestMessage(experiment, column, label, submit) {
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
-    if (!submitting) dialog.close("cancel");
+    if (!submitting) dialog.close();
   }, options);
 
   async function submitMove(event) {
@@ -95,8 +94,9 @@ function requestMessage(experiment, column, label, submit) {
     for (const control of form.elements) control.disabled = true;
     feedback.textContent = "Moving…";
     try {
-      await submit(payload);
-      dialog.close("moved");
+      // Arena enters the column even when its run cannot start; the caller reports that block.
+      receipt = await submit(payload);
+      dialog.close();
     } catch (requestError) {
       feedback.textContent = requestError.message;
     } finally {
@@ -114,7 +114,7 @@ function requestMessage(experiment, column, label, submit) {
     dialog.addEventListener("close", () => {
       controller.abort();
       pending = false;
-      resolve(dialog.returnValue === "moved");
+      resolve(receipt);
     }, { once: true });
     dialog.showModal();
     message.focus();

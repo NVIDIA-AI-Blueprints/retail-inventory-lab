@@ -29,7 +29,7 @@ const boardSource = source.slice(
   source.indexOf("function overallLeaderboardSort("),
 );
 const detailSource = source.slice(
-  source.indexOf("function jobRoleLabel("),
+  source.indexOf("function conversationAuthorLabel("),
   source.indexOf('detailContent.addEventListener("input"'),
 );
 const markdownSource = source.slice(
@@ -208,7 +208,7 @@ test("conversation shows active evaluation and preserves run details", async () 
     status: "DONE",
     prompt: "Implement a policy",
     created_at: experiment.created_at,
-    launch_metadata: { experiment_job_role: "developer" },
+    launch_metadata: {},
   };
   const evaluationJob = {
     ...developerJob,
@@ -226,7 +226,6 @@ test("conversation shows active evaluation and preserves run details", async () 
       log_path: "runs/example/evaluation-request-1.log",
     }),
     launch_metadata: {
-      experiment_job_role: "evaluator",
       evaluation_request_id: "request-1",
       evaluation_result_path: "runs/example/evaluation-request-1/evaluation.json",
       evaluation_log_path: "runs/example/evaluation-request-1.log",
@@ -234,8 +233,7 @@ test("conversation shows active evaluation and preserves run details", async () 
   };
   const { context, requests } = detailHarness({
     experiment,
-    developer_jobs: [developerJob],
-    evaluator_jobs: [evaluationJob],
+    jobs: [developerJob, evaluationJob],
   }, { job: evaluationJob, activity: [] });
 
   await context.showExperimentDetail(experiment.id);
@@ -262,38 +260,10 @@ test("conversation shows active evaluation and preserves run details", async () 
   assert.equal(requests[1], "/proxy/8081/api/subagent-jobs/evaluation%2Frun%201");
 });
 
-test("older experiment activity without evaluation jobs still renders", async () => {
-  const { context } = detailHarness({ experiment, developer_jobs: [] });
-
-  await context.showExperimentDetail(experiment.id);
-
-  assert.match(context.detailContent.innerHTML, /Frozen policy evaluation|experiment-1/);
-  assert.equal(context.detailContent.innerHTML.includes("Evaluation jobs"), false);
-});
-
-test("older evaluator agent jobs preserve their original prompt and backend", async () => {
-  const legacyJob = {
-    run_id: "legacy-evaluation-run",
-    subagent: "developer",
-    status: "DONE",
-    prompt: "Evaluate the frozen policy bundle",
-    created_at: experiment.created_at,
-    launch_metadata: { experiment_job_role: "evaluator" },
-  };
-  const { context } = detailHarness({}, { job: legacyJob, activity: [] });
-
-  await context.showJobDetail(legacyJob.run_id);
-
-  assert.equal(context.jobDialog.label, "Evaluation job");
-  assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>developer<\/dd>/);
-  assert.match(context.jobContent.innerHTML, />Prompt<\/p>/);
-  assert.match(context.jobContent.innerHTML, /Evaluate the frozen policy bundle/);
-});
-
 test("conversation orders final messages, labels authors, and escapes their contents", async () => {
   const { context } = detailHarness({
     experiment,
-    developer_jobs: [],
+    jobs: [],
     messages: [
       { id: "judge-1", author: "judge", content: "Run official evaluation.", created_at: "2026-11-18T00:03:00Z", run_id: "run-1" },
       { id: "user-1", author: "user", content: "Train <script>alert(1)</script>", created_at: "2026-11-18T00:01:00Z" },
@@ -367,13 +337,11 @@ test("a running judge appears in the conversation like other workers, and a draf
     prompt: "Review the experiment.",
     created_at: "2026-11-18T00:02:00Z",
     started_at: "2026-11-18T00:02:01Z",
-    launch_metadata: { experiment_id: experiment.id, experiment_job_role: "judge" },
+    launch_metadata: { experiment_id: experiment.id },
   };
   const { context } = detailHarness({
-    experiment: { ...experiment, status: "JUDGE", is_judging: true },
-    developer_jobs: [],
-    evaluator_jobs: [],
-    judge_jobs: [judgeJob],
+    experiment: { ...experiment, status: "JUDGE", is_running: true },
+    jobs: [judgeJob],
     messages: [],
   });
   context.state.conversationDrafts = { [experiment.id]: { content: "Review the service level." } };
@@ -400,7 +368,7 @@ test("a judge job's details render like other worker jobs", async () => {
   const judgeJob = {
     run_id: "judge-run", subagent: "judge", status: "DONE", prompt: "Review the experiment.",
     created_at: experiment.created_at, response: "Moved the experiment to Success.",
-    launch_metadata: { experiment_id: experiment.id, experiment_job_role: "judge" },
+    launch_metadata: { experiment_id: experiment.id },
   };
   const { context } = detailHarness({}, { job: judgeJob, activity: [], pending_permissions: [] });
 
@@ -416,7 +384,7 @@ test("a judge job's details render like other worker jobs", async () => {
 test("Arena notices have their own label, avatar, and related run link", async () => {
   const { context } = detailHarness({
     experiment,
-    developer_jobs: [],
+    jobs: [],
     messages: [{
       id: "arena-1", author: "arena", content: "The evaluation failed <stderr>; returning to Develop.",
       created_at: "2026-11-18T00:03:00Z", run_id: "evaluation-run",
@@ -440,7 +408,7 @@ test("a blocked experiment explains its stage and offers to retry it", async () 
     is_blocked: true,
     block: { stage: "EVALUATE", reason: "The runner exited <1>.\nSee the log.", created_at: "2026-11-18T00:04:00Z" },
   };
-  const { context } = detailHarness({ experiment: blocked, developer_jobs: [], messages: [] });
+  const { context } = detailHarness({ experiment: blocked, jobs: [], messages: [] });
 
   await context.showExperimentDetail(experiment.id);
 
@@ -453,7 +421,7 @@ test("a blocked experiment explains its stage and offers to retry it", async () 
   assert.match(context.detailContent.innerHTML, />Blocked<\/span>/);
   assert.doesNotMatch(context.detailContent.innerHTML, /Rerun judge|data-resume-judge/);
 
-  const unblocked = detailHarness({ experiment, developer_jobs: [], messages: [] });
+  const unblocked = detailHarness({ experiment, jobs: [], messages: [] });
   await unblocked.context.showExperimentDetail(experiment.id);
   assert.doesNotMatch(unblocked.context.detailContent.innerHTML, /data-experiment-block|data-retry-experiment-id/);
 });
@@ -516,7 +484,7 @@ test("long messages expand independently and keep their state when rendered agai
 });
 
 function composerHarness(content, { running = false } = {}) {
-  const activity = { experiment: { ...experiment, is_running: running }, developer_jobs: [], messages: [] };
+  const activity = { experiment: { ...experiment, is_running: running }, jobs: [], messages: [] };
   const { context } = detailHarness(activity);
   const requests = [];
   const field = { value: content, focus() {} };

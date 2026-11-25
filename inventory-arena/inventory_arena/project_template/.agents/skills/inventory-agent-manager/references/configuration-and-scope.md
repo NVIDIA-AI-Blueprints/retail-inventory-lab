@@ -19,6 +19,7 @@
         └── arena.pid
 
 <project-root>/.arena/
+├── evaluation-processes/
 ├── experiments/
 └── subagents/
 ```
@@ -39,9 +40,9 @@ A `judge` entry replaces the whole default.
 - `isolated` runs each review in a fresh session whose working directory is a
   new directory under `$AGENT_ROOT/judge-sessions`, deleted when the run ends.
   Isolated sessions are never resumed.
-- `arena_mcp: judge` adds Arena's `/mcp-judge/` endpoint to that session as
-  `arena_judge`, with a credential valid only while the run lasts. It requires
-  `isolated: true`.
+- `arena_mcp: judge` adds Arena's `/mcp-judge/` endpoint to that session under
+  a name unique to the run, `arena_judge_<8 hex digits>`, with a credential
+  valid only while the run lasts. It requires `isolated: true`.
 - Under every permission policy, Arena approves calls to that injected server
   once. `deny` declines every other permission request; when a decline ends the
   agent's turn, Arena asks it to continue with read-only access at most twice
@@ -72,7 +73,8 @@ This is the default. `project init` installs the root `evaluation/` directory;
 `project update` adds missing files and preserves existing customizations.
 Shared tool settings are constants in `evaluation/run.sh`, passed as CLI flags
 to its adapter. No separate evaluator configuration file is required. Arena
-runs it when development finishes or the experiment is moved to `EVALUATE`;
+runs it when development finishes, when the experiment is moved to
+`EVALUATE`, or again when an Arena restart interrupted the previous attempt;
 evaluation takes no input paths. Every worker receives the shared experiment
 conversation; evaluation ignores it and executes the configured script. The
 final candidate is always
@@ -122,7 +124,8 @@ at `<run-dir>/evaluation-<request-id>.response.txt`, and manages the local proce
 group. The runner owns remote cancellation and cleanup
 on `SIGTERM`, with two seconds before Arena forcibly kills the local group.
 Remote cancellation must fit within that grace period. Interrupted remote work
-is not reconnected or replayed automatically.
+is neither reconnected nor replayed; after a restart, Arena starts a new
+attempt with a new request ID.
 
 `project init` always installs the Inventory Lab adapter and dependencies. To use
 another tool, edit the installed `evaluation/` scripts and configure the project's
@@ -147,6 +150,8 @@ projects. Nested Arena projects within one Git repository are independent.
 
 - `.arena/experiments/`: experiment registry.
 - `.arena/subagents/`: subagent registry.
+- `.arena/evaluation-processes/`: evaluation process records for restart
+  recovery.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
 - Repository `evaluation/run.sh`: customizable evaluation execution.
@@ -154,12 +159,13 @@ projects. Nested Arena projects within one Git repository are independent.
 Do not edit registry files directly. Use Arena MCP tools, the Dashboard, or
 supported CLI commands.
 
-Artifact paths are project-relative. Absolute inputs inside the root are
-normalized; traversal and symlinks escaping it are rejected. Resolve relative
-paths from the project root even when the current directory is nested.
-Old prerelease registries are not imported automatically. Arena leaves them
-untouched and uses `.arena/` by default. External worker sessions are not made
-portable by copying state.
+Artifact paths are stored project-relative. Every access rejects traversal and
+symlinks that escape the root. Resolve relative paths from the project root
+even when the current directory is nested. Arena validates every registry
+record at startup and does not migrate records from earlier versions; a record
+that fails validation stops startup. Old prerelease registries are not
+imported automatically. Arena leaves them untouched and uses `.arena/` by
+default. External worker sessions are not made portable by copying state.
 
 ## Path Overrides
 

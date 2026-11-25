@@ -28,10 +28,9 @@ class SubmissionStarted:
 
 @dataclass(frozen=True, slots=True)
 class BackendObserved:
-    """Record a thread or status observed outside a finished turn, such as a failure."""
+    """Record a job ending outside a finished turn, such as a backend failure or a restart."""
 
-    thread_id: str | None = None
-    status: SubagentJobStatus | None = None
+    status: SubagentJobStatus
     response: str | None = None
 
 
@@ -80,7 +79,7 @@ class SubagentJobRunner:
         """
         async with self._capacity:
             job = self._get_job(run_id)
-            # Persist the unsafe-to-redispatch boundary before calling the backend.
+            # Persist that the backend may hold work before calling it; a restart then cannot tell whether it ran.
             _ = self._update_lifecycle(run_id, SubmissionStarted())
             try:
                 result = await backend.invoke(job)
@@ -152,9 +151,7 @@ def _response_path(
 
 
 def _response_slug(job: SubagentJob, output: str) -> str:
-    """Slugify the report's first Markdown H1, falling back to its prompt."""
+    """Slugify the report's first Markdown H1, falling back to the subagent name."""
     heading = re.search(r"(?m)^#\s+(.+?)\s*$", output)
-    source = heading.group(1).rstrip("#").strip() if heading is not None else job.prompt
-    words = re.findall(r"[a-z0-9]+", source.lower())
-    slug = "-".join(words)[:_RESPONSE_SLUG_LENGTH].strip("-")
-    return slug or job.subagent
+    words = re.findall(r"[a-z0-9]+", heading.group(1).lower()) if heading is not None else []
+    return "-".join(words)[:_RESPONSE_SLUG_LENGTH].strip("-") or job.subagent

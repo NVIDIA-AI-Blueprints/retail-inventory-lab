@@ -57,24 +57,14 @@ def test_prepare_request_leaves_alias_policy_to_script(tmp_path: Path) -> None:
 
 
 def test_prepare_prompt_saves_a_request_for_the_job_directories(tmp_path: Path) -> None:
-    """The saved prompt is a new request for the dispatched directories; the task is unused."""
+    """The saved prompt is a new request for the dispatched directories."""
     backend = EvaluationProcessBackend()
     backend.set_workspace_root(tmp_path)
     metadata: dict[str, object] = {"run_dir": f"{tmp_path}/runs/model", "src_dir": "src/model"}
 
-    prompt = backend.prepare_prompt("Ignored history and task.", metadata)
+    prompt = backend.prepare_prompt(metadata)
 
     request = EvaluationRequest.model_validate_json(prompt)
     assert (request.run_dir_path, request.src_dir_path) == (Path("runs/model"), Path("src/model"))
     assert metadata["evaluation_request_id"] == request.request_id
     assert metadata["evaluation_log_path"] == request.log_path.as_posix()
-
-
-@pytest.mark.parametrize("metadata", [{}, {"run_dir": "runs/model"}, {"src_dir": "src/model"}])
-def test_prepare_prompt_requires_run_and_source_directories(tmp_path: Path, metadata: dict[str, object]) -> None:
-    """Evaluation cannot be dispatched without the directories its runner receives."""
-    backend = EvaluationProcessBackend()
-    backend.set_workspace_root(tmp_path)
-
-    with pytest.raises(ValueError, match="requires experiment run and source directories"):
-        backend.prepare_prompt("", metadata)

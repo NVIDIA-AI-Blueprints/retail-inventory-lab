@@ -24,7 +24,7 @@ function between(start, end) {
 const activitySource = [
   between("const TONE_CLASSES = {", "const APP_BASE_URL"),
   between("function jobStatusTone(", "function metricMarkup("),
-  between("function jobRoleLabel(", "/** Render final messages"),
+  between("function conversationAuthorLabel(", "/** Render final messages"),
   between("function recordActivityRetention(", "async function showExperimentDetail("),
   between('jobContent.addEventListener("click"', "async function fetchJson("),
   between("async function resolvePermission(", "async function refresh("),

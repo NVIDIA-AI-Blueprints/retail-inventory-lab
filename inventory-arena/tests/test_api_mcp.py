@@ -191,8 +191,8 @@ def test_mcp_moves_and_blocks_experiments_through_the_service(tmp_path: Path) ->
     asyncio.run(scenario())
 
 
-def test_mcp_reports_stage_jobs_and_flags(tmp_path: Path) -> None:
-    """Activity groups each stage's runs; summaries report judging separately from other work."""
+def test_mcp_reports_jobs_and_flags(tmp_path: Path) -> None:
+    """Activity lists every run oldest first; summaries report any live run as running."""
 
     async def scenario() -> None:
         subagents = FakeSubagents(tmp_path)
@@ -204,9 +204,9 @@ def test_mcp_reports_stage_jobs_and_flags(tmp_path: Path) -> None:
         activity = json.loads(await operations.get_experiment_activity(experiment.id))
         listed = json.loads(await operations.list_experiments())
 
-        assert [len(activity[key]) for key in ("developer_jobs", "evaluator_jobs", "judge_jobs")] == [1, 1, 1]
-        assert "response" not in activity["judge_jobs"][0]
-        assert (listed[0]["is_judging"], listed[0]["is_running"], listed[0]["is_blocked"]) == (True, False, False)
+        assert [job["subagent"] for job in activity["jobs"]] == ["developer", "evaluator", "judge"]
+        assert "response" not in activity["jobs"][-1]
+        assert (listed[0]["is_running"], listed[0]["is_blocked"]) == (True, False)
 
     asyncio.run(scenario())
 
@@ -227,22 +227,24 @@ def test_mcp_preserves_service_rejection_messages() -> None:
     asyncio.run(call_tool())
 
 
-def test_mcp_returns_actionable_subagent_startup_errors() -> None:
-    """ACP startup failures are actionable MCP tool errors."""
-    experiments, subagents = _services()
-    experiments.move = AsyncMock(side_effect=SubagentNotConnectedError(
-        "ACP initialization failed for subagent developer: Connection closed\nnpm error package not found"
-    ))
+def test_mcp_move_receipt_reports_a_run_that_could_not_start(tmp_path: Path) -> None:
+    """A start failure is not a tool error: the receipt states the block and its reason."""
 
-    async def call_tool() -> None:
-        async with Client(build_mcp_server(experiments, subagents)) as client:
-            result = await client.call_tool(
-                "move_experiment", {"experiment_id": "experiment-1", "column": "DEVELOP"}, raise_on_error=False,
-            )
-        assert result.is_error is True
-        assert "npm error package not found" in result.content[0].text
+    async def scenario() -> None:
+        subagents = FakeSubagents(tmp_path)
+        subagents.start_errors["developer"] = SubagentNotConnectedError("npm error package not found")
+        service = build_service(tmp_path, subagents)
+        experiment = service.create(name="Policy search", slug="policy-search")
+        async with Client(build_mcp_server(service, subagents)) as client:  # type: ignore[arg-type]
+            moved = json.loads((await client.call_tool(
+                "move_experiment", {"experiment_id": experiment.id, "column": "DEVELOP"},
+            )).data)
 
-    asyncio.run(call_tool())
+        assert (moved["experiment"]["is_blocked"], moved["job"]) == (True, None)
+        assert "blocked the experiment in Develop" in moved["message"]
+        assert "npm error package not found" in moved["message"]
+
+    asyncio.run(scenario())
 
 
 def test_mcp_exposes_subagent_permission_decisions_through_arena() -> None:

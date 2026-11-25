@@ -28,11 +28,10 @@ from inventory_arena.services.experiments.events import (
     ExperimentResultsChanged,
     ExperimentStatusChanged,
     ExperimentUpdated,
-    Stop,
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
 from inventory_arena.services.subagents import SubagentJobStatus, SubagentNotConnectedError
-from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
+from pipeline_test_utils import FakeSubagents, build_service, end_run, experiment_registry, reach_judge
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
 SUCCESS, FAIL, DRAFT = ExperimentStatus.SUCCESS, ExperimentStatus.FAIL, ExperimentStatus.DRAFT
@@ -52,12 +51,26 @@ def _pipeline(tmp_path: Path, event_bus: EventBus | None = None) -> tuple[FakeSu
     return subagents, service, experiment.id
 
 
+def _stop_arena_during_dispatch(service: ExperimentService, subagents: FakeSubagents) -> None:
+    """Make the next dispatch fail the way it does once Arena has begun shutting down."""
+
+    async def dispatch(*_args: object, **_kwargs: object) -> None:
+        service.stop_progression()
+        raise SubagentNotConnectedError("Arena is shutting down.")
+
+    subagents.dispatch = dispatch  # type: ignore[method-assign]
+
+
+async def _restart(tmp_path: Path, subagents: FakeSubagents) -> ExperimentService:
+    """Start a new service over the same records and wait for its startup scan."""
+    del subagents.dispatch
+    restarted = build_service(tmp_path, subagents)
+    restarted.scan()
+    await asyncio.gather(*restarted._tasks)
+    return restarted
+
+
 ## RECORDS
-
-
-def test_experiment_stop_event_topic() -> None:
-    """The typed experiment stop event exposes the service stop topic."""
-    assert Stop.topic == "experiments.stop"
 
 
 def test_statuses_follow_the_stage_table(tmp_path: Path) -> None:
@@ -173,13 +186,6 @@ def test_metric_model_rejects_non_json_numbers(value: object) -> None:
         Experiment(name="Invalid", metrics={"reward": value})
 
 
-def test_records_saved_before_the_pipeline_still_load(tmp_path: Path) -> None:
-    """Records without run, block, or counter fields default them."""
-    record = Experiment.model_validate({"id": "experiment-old", "name": "Old", "status": "EVALUATE"})
-
-    assert (record.current_run_id, record.block, record.returns, record.judge_reruns) == (None, None, 0, 0)
-
-
 ## STAGE PIPELINE
 
 
@@ -234,12 +240,12 @@ def test_developer_failure_blocks_and_moving_into_its_stage_retries(tmp_path: Pa
         _subagents, service, experiment_id = _pipeline(tmp_path)
         _experiment, developer = await service.move(experiment_id, DEVELOP)
 
-        await end_run(service, developer, SubagentJobStatus.INTERRUPTED, "Arena restarted.")
+        await end_run(service, developer, SubagentJobStatus.FAIL, "Model quota exceeded.")
 
         blocked = service.get(experiment_id)
         assert blocked.status is DEVELOP and blocked.current_run_id is None
         assert blocked.block is not None and blocked.block.stage is DEVELOP
-        assert "INTERRUPTED" in blocked.block.reason
+        assert "ended with status FAIL" in blocked.block.reason
         assert service.get_messages(experiment_id)[-1].author == "arena"
 
         retried, retry = await service.move(experiment_id, DEVELOP, message="Try again.")
@@ -325,30 +331,141 @@ def test_judge_that_does_not_move_is_rerun_once_then_blocked(tmp_path: Path) -> 
     asyncio.run(run_test())
 
 
-def test_a_judge_rerun_interrupted_by_shutdown_is_left_to_the_startup_scan(tmp_path: Path) -> None:
-    """A rerun that never started is not counted, so the next startup still reruns the judge."""
+def test_a_judge_rerun_interrupted_by_shutdown_is_started_by_the_startup_scan(tmp_path: Path) -> None:
+    """The rerun is saved with its note and count but no run; the next startup starts it."""
 
     async def run_test() -> None:
         subagents, service, experiment_id = _pipeline(tmp_path)
         first = await reach_judge(service, subagents, experiment_id)
+        _stop_arena_during_dispatch(service, subagents)
 
-        async def dispatch_during_shutdown(*_args: object, **_kwargs: object) -> None:
-            service.stop_progression()
-            raise SubagentNotConnectedError("Arena is shutting down.")
-
-        subagents.dispatch = dispatch_during_shutdown  # type: ignore[method-assign]
         await end_run(service, first, response="I reviewed the files.")
         interrupted = service.get(experiment_id)
-        assert (interrupted.status, interrupted.current_run_id, interrupted.block) == (JUDGE, first.run_id, None)
-        assert interrupted.judge_reruns == 0
+        assert (interrupted.status, interrupted.current_run_id, interrupted.block) == (JUDGE, None, None)
+        assert interrupted.judge_reruns == 1
 
-        del subagents.dispatch
-        restarted = build_service(tmp_path, subagents)
-        restarted.scan()
-        await asyncio.gather(*restarted._tasks)
+        restarted = await _restart(tmp_path, subagents)
         rerun = restarted.get(experiment_id)
         assert (rerun.block, rerun.judge_reruns) == (None, 1)
         assert rerun.current_run_id == subagents.latest("judge").run_id != first.run_id
+        notes = [message.content for message in restarted.get_messages(experiment_id)]
+        assert sum("so Arena started it again" in note for note in notes) == 1
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("judge_sends_back", [False, True])
+def test_a_move_interrupted_by_shutdown_is_started_by_the_startup_scan(
+    tmp_path: Path, judge_sends_back: bool,
+) -> None:
+    """The target stage is saved with its counters and notes but no run; blocked stages stay blocked."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        judge = await reach_judge(service, subagents, experiment_id)
+        other = service.create(name="Other", slug="other", parent_id=experiment_id).id
+        subagents.start_errors["developer"] = ValueError("thread is busy")
+        await service.move(other, DEVELOP)
+        del subagents.start_errors["developer"]
+        _stop_arena_during_dispatch(service, subagents)
+
+        actor_run_id = judge.run_id if judge_sends_back else None
+        moved, job = await service.move(experiment_id, DEVELOP, message="Restore the costs.", actor_run_id=actor_run_id)
+        assert job is None
+        assert (moved.status, moved.current_run_id, moved.block, moved.returns) == (
+            DEVELOP, None, None, int(judge_sends_back),
+        )
+
+        restarted = await _restart(tmp_path, subagents)
+        developer = subagents.latest("developer")
+        resumed = restarted.get(experiment_id)
+        assert (resumed.current_run_id, resumed.returns) == (developer.run_id, int(judge_sends_back))
+        assert "Restore the costs." in [message.content for message in developer.messages]
+        notes = [message.content for message in restarted.get_messages(experiment_id)]
+        assert sum("automatic return" in note for note in notes) == int(judge_sends_back)
+        assert restarted.get(other).block is not None
+        assert [job.launch_metadata["experiment_id"] for job in subagents.jobs.values()].count(other) == 0
+
+    asyncio.run(run_test())
+
+
+def test_a_stopped_current_run_blocks_its_stage(tmp_path: Path) -> None:
+    """Stopping the current run outside a move blocks its stage instead of applying the failure rule."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await service.move(experiment_id, EVALUATE)
+        evaluator = subagents.latest("evaluator")
+
+        await end_run(service, evaluator, SubagentJobStatus.CANCELLED, "Cancelled by user.")
+
+        blocked = service.get(experiment_id)
+        assert (blocked.status, blocked.returns, blocked.current_run_id) == (EVALUATE, 0, None)
+        assert blocked.block is not None
+        assert blocked.block.reason == f"The evaluator run {evaluator.run_id} was stopped."
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize(("column", "subagent"), [(DEVELOP, "developer"), (EVALUATE, "evaluator"), (JUDGE, "judge")])
+def test_a_run_interrupted_by_a_restart_reruns_its_stage(
+    tmp_path: Path, column: ExperimentStatus, subagent: str,
+) -> None:
+    """An interrupted current run starts its stage again without changing any counter."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await reach_judge(service, subagents, experiment_id)
+        if column is not JUDGE:
+            await service.move(experiment_id, column)
+        interrupted = subagents.latest(subagent)
+        before = service.get(experiment_id)
+
+        await end_run(service, interrupted, SubagentJobStatus.INTERRUPTED, "Arena restarted.")
+
+        rerun = service.get(experiment_id)
+        assert (rerun.status, rerun.block) == (column, None)
+        assert rerun.current_run_id == subagents.latest(subagent).run_id != interrupted.run_id
+        assert (rerun.returns, rerun.judge_reruns) == (before.returns, before.judge_reruns)
+        assert rerun.metrics == before.metrics
+        last = service.get_messages(experiment_id)[-1]
+        assert last.author == "arena" and "restart interrupted" in last.content
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize(
+    ("column", "status", "note"),
+    [
+        (JUDGE, SubagentJobStatus.INTERRUPTED, "restart interrupted"),
+        (JUDGE, SubagentJobStatus.DONE, "so Arena started it again"),
+        (EVALUATE, SubagentJobStatus.FAIL, "automatic return 1 of 3"),
+    ],
+)
+def test_a_rule_cut_off_during_its_dispatch_adds_its_note_once(
+    tmp_path: Path, column: ExperimentStatus, status: SubagentJobStatus, note: str,
+) -> None:
+    """Shutdown cancelled the rule before its stage change was saved; the next startup applies it with one note."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await reach_judge(service, subagents, experiment_id)
+        if column is EVALUATE:
+            await service.move(experiment_id, EVALUATE)
+        ended = subagents.latest(str(STAGES[column].subagent))
+
+        async def cancelled_dispatch(*_args: object, **_kwargs: object) -> None:
+            raise asyncio.CancelledError
+
+        subagents.dispatch = cancelled_dispatch  # type: ignore[method-assign]
+        with pytest.raises(asyncio.CancelledError):
+            await end_run(service, ended, status, "Ended.")
+        assert service.get(experiment_id).current_run_id == ended.run_id
+
+        restarted = await _restart(tmp_path, subagents)
+        assert restarted.get(experiment_id).current_run_id not in {None, ended.run_id}
+        notes = [message.content for message in restarted.get_messages(experiment_id) if message.author == "arena"]
+        assert sum(note in content for content in notes) == 1
 
     asyncio.run(run_test())
 
@@ -440,7 +557,7 @@ def test_moves_stop_running_work_and_ignore_its_end(tmp_path: Path) -> None:
 
 
 def test_a_run_that_cannot_start_blocks_its_stage(tmp_path: Path) -> None:
-    """Start failures block the target stage; a lost agent connection is also reported."""
+    """Every start failure, including a lost agent connection, blocks the target stage; moving again retries."""
 
     async def run_test() -> None:
         subagents, service, experiment_id = _pipeline(tmp_path)
@@ -451,13 +568,26 @@ def test_a_run_that_cannot_start_blocks_its_stage(tmp_path: Path) -> None:
         assert moved.block is not None and "could not start: thread is busy" in moved.block.reason
 
         subagents.start_errors["evaluator"] = SubagentNotConnectedError("agent failed to initialize")
-        with pytest.raises(SubagentNotConnectedError):
-            await service.move(experiment_id, EVALUATE)
-        blocked = service.get(experiment_id)
-        assert blocked.status is EVALUATE and blocked.block is not None
-        assert "agent failed to initialize" in blocked.block.reason
+        blocked, job = await service.move(experiment_id, EVALUATE)
+        assert job is None and blocked.status is EVALUATE
+        assert blocked.block is not None and "agent failed to initialize" in blocked.block.reason
+
+        del subagents.start_errors["evaluator"]
+        retried, job = await service.move(experiment_id, EVALUATE)
+        assert job is not None and (retried.block, retried.current_run_id) == (None, job.run_id)
 
     asyncio.run(run_test())
+
+
+def test_a_stage_without_run_or_source_directory_is_blocked(tmp_path: Path) -> None:
+    """A record without the directories every run receives blocks its agent stage with the reason."""
+    experiment_registry(tmp_path).save(Experiment(id="experiment-bare", name="Bare"))
+    subagents = FakeSubagents(tmp_path)
+
+    moved, job = asyncio.run(build_service(tmp_path, subagents).move("experiment-bare", DEVELOP))
+
+    assert job is None and subagents.jobs == {}
+    assert moved.block is not None and "no run or source directory" in moved.block.reason
 
 
 def test_block_holds_an_agent_stage_and_stops_its_work(tmp_path: Path) -> None:

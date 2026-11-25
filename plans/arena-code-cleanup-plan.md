@@ -1,9 +1,10 @@
 # Plan: Arena code cleanup
 
-Status: proposed; no runtime changes implemented by this plan. The generic
-stage pipeline ([judge-subagent-plan.md](judge-subagent-plan.md)) has since
-removed the embedded judge, the judge inbox, and the remote-job monitoring
-abstraction, which settles items A1, B1, and section D below.
+Status: partly done. The generic stage pipeline
+([judge-subagent-plan.md](judge-subagent-plan.md)) removed the embedded judge,
+the judge inbox, and the remote-job monitoring abstraction, which settles items
+A1, B1, and section D below. Its follow-up cleanup also settled A2, A3, A5, and
+B2. The remaining items are still proposals.
 
 ## Goal and scope
 
@@ -43,47 +44,34 @@ implementation baseline and preserve that work.
 
 1. **Discarded structured judge-decision fields.** Done by removal: the stage
    pipeline deleted `services/inbox/` with these fields and their tests.
-2. **Startup path migration.** `services/experiments/service.py::__init__`
-   reads and potentially rewrites the entire experiment registry to normalize
-   legacy absolute paths. Remove constructor-time rewrites and redundant read
-   normalization after current relative-path persistence is enforced at write
-   boundaries. Inspect all create/update/load paths first. Keep
-   `resolve_project_path()` containment checks and runtime resolution of valid
-   paths; those protect current operations. Unsupported historical persisted
-   paths should produce a clear error without an implicit migration. Verify
-   read-only CLI status no longer causes migration writes.
-3. **Old response-cache placeholder reconstruction.**
-   `ExperimentService._record_worker_message()` recognizes the literal
-   `Subagent result saved to <path>.` and reads the cached file to reconstruct
-   a response. The current runner persists full output in `job.response` even
-   when it writes a cache. Remove that historical placeholder branch and its
-   compatibility-only tests after checking current producers. Preserve normal
-   worker-response recovery from persisted jobs and the configured response
-   cache unless separately retired below.
+2. **Startup path migration.** Done: `ExperimentService` no longer rewrites
+   or normalizes stored paths at startup or on reads, so read-only CLI status
+   no longer rewrites records. `resolve_project_path()` still checks
+   containment whenever a path is used, so a stored path that leaves the
+   project fails at that use.
+3. **Old response-cache placeholder reconstruction.** Done: the
+   `Subagent result saved to <path>.` branch and its compatibility test are
+   gone; worker messages come from `job.response`.
 4. **Retired skill-name deletion during every project update.**
    `cli/project_setup.py::reinstall_project_guidance()` explicitly removes
    `operate-inventory-agent`. Drop that historical upgrade step and its focused
    expectations. Retain refresh of current bundled skills and preservation of
    unrelated/custom files. Old user-owned files need not be found and deleted
    by the normal update command.
-5. **Old dashboard route.** `services/api/service.py` serves `/cost-evolution`
-   alongside `/metric-evolution`; dashboard routing also recognizes the older
-   name. Keep the canonical metric route and remove the old alias from both
-   sides and route-specific tests/docs after checking references. Do not
-   introduce a redirect solely to retain compatibility.
+5. **Old dashboard route.** Done: the server route and the Dashboard's route
+   alias for `/cost-evolution` are gone, so that address answers 404;
+   `/metric-evolution` remains.
 
 ### B. Remove unused execution abstractions
 
 1. **Durable remote-job monitoring.** Done: the stage pipeline removed the
    remote-job protocol methods, the `MONITOR` action, runner remote polling,
-   and `SubagentJob.remote_job_id`. The Dashboard job dialog still renders a
-   "Remote job" row that now always shows "None"; remove it with other
-   dashboard cleanup.
-2. **Simplify reconciliation after that removal.** Mostly done: trivial
-   status-only handlers are collapsed and the recovered-monitor capacity path
-   is gone, keeping `REDISPATCH`, `INTERRUPT`, `CANCEL`, and `COMPLETE`. Review
-   the backend `FAIL` outcome, which no backend emits, separately from service
-   failures for missing backends or failed reconciliation.
+   and `SubagentJob.remote_job_id`. The Dashboard job dialog's "Remote job" and
+   "Parent / resolution run" rows, which read removed fields, are gone too.
+2. **Simplify reconciliation after that removal.** Done: a backend either
+   completes a job from its recorded result (`COMPLETE`) or interrupts it
+   (`INTERRUPT`). `REDISPATCH`, `CANCEL`, and the unused `FAIL` outcome are
+   gone; a reconciliation error still fails its job.
 3. **Consolidate evaluation process state into job records.** Replace
    `.arena/evaluation-processes/<thread-id>/state.json` with a typed optional
    process record on `SubagentJob`. Persist process phase, PID/boot/start-time
@@ -122,10 +110,11 @@ implementation baseline and preserve that work.
 
 - `services/experiments/operations.py` and `services/api/service.py` independently
   assemble experiment summaries and artifact reads; both already share
-  `experiment_flags()` and `stage_jobs()`. Share a small typed read/operation
-  result where the semantics actually match. Preserve deliberately different
-  payloads: MCP uses bounded conversation text and lean job summaries; REST
-  serves the dashboard's structured messages and activity views.
+  `experiment_flags()` and return one `jobs` list. Share a small typed
+  read/operation result where the semantics actually match. Preserve
+  deliberately different payloads: MCP uses bounded conversation text and lean
+  job summaries; REST serves the dashboard's structured messages and activity
+  views.
 - REST moves already build a typed receipt from the service result. The shared
   paginated-message response still passes the operation's serialized JSON;
   return a typed result internally and serialize at transport boundaries. Avoid
@@ -199,10 +188,9 @@ one-time rollout tooling with the judge migration plan explicitly.
    current-contract or rejection tests where behavior changes. Record
    unsupported historical state in release/workflow documentation without
    rewriting users' artifacts.
-3. Finish section B: review the backend `FAIL` outcome, then consolidate
-   evaluation process state into job records as a separate change, verifying
-   crash boundaries before removing sidecar persistence. Preserve real process
-   recovery and session resumption.
+3. Finish section B: consolidate evaluation process state into job records as
+   a separate change, verifying crash boundaries before removing sidecar
+   persistence. Preserve real process recovery and session resumption.
 4. Perform the service extractions below on the reduced code. Retire duplicate
    activity capture after reviewing the status API change. Decide the optional
    response-cache retirement from actual consumers.

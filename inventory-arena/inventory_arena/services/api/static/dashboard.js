@@ -43,7 +43,6 @@ const ROUTE_VIEWS = {
   "/leaderboard": "leaderboard",
   "/lineage": "lineage",
   "/metric-evolution": "evolution",
-  "/cost-evolution": "evolution",
 };
 
 const REFRESH_EVENTS = [
@@ -446,7 +445,7 @@ function metricMarkup(experiment) {
 function experimentActivity(experiment) {
   if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Blocked" };
   if (experiment.is_awaiting_approval) return { className: "activity-led--approval", label: "User approval required" };
-  if (isActive(experiment)) return { className: "activity-led--active", label: "Active work" };
+  if (experiment.is_running) return { className: "activity-led--active", label: "Active work" };
   return { className: "", label: "No active work" };
 }
 
@@ -953,11 +952,6 @@ async function showArtifact(kind) {
   artifactDialog.open = true;
 }
 
-function jobRoleLabel(job) {
-  // Persisted jobs retain their lifecycle role across backend changes.
-  return conversationAuthorLabel(job.launch_metadata?.experiment_job_role ?? job.subagent);
-}
-
 function conversationAuthorLabel(author) {
   return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge", arena: "Arena" }[author]
     ?? author.charAt(0).toUpperCase() + author.slice(1);
@@ -1017,21 +1011,14 @@ function toggleConversationMessage(button) {
   button.textContent = expanded ? "Less" : "More";
 }
 
-/** Report whether any agent works on the experiment, including a judge review. */
-function isActive(experiment) {
-  return Boolean(experiment?.is_running || experiment?.is_judging);
-}
-
 function renderConversation(activity) {
   const messages = [...(activity.messages ?? [])]
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
-  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? []), ...(activity.judge_jobs ?? [])];
-  const activeJobs = jobs.filter((job) => LIVE_JOB_STATUSES.includes(job.status))
-    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
   const rendered = messages.map((message) => renderConversationMessage(message));
-  for (const job of activeJobs) {
+  // Arena lists jobs oldest first; live ones follow the final messages as placeholders.
+  for (const job of activity.jobs.filter((item) => LIVE_JOB_STATUSES.includes(item.status))) {
     rendered.push(renderConversationMessage({
-      author: job.launch_metadata?.experiment_job_role ?? job.subagent,
+      author: job.subagent,
       content: job.status === "WAITING" ? "Waiting for approval…" : job.status === "PENDING" ? "Queued…" : "Working…",
       created_at: job.started_at ?? job.created_at,
       run_id: job.run_id,
@@ -1049,7 +1036,7 @@ function renderConversationComposer(experiment) {
   const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
   const submitting = state.submittingMessageFor === experiment.id;
   // Sending moves the experiment to Develop, which would stop active work, so it waits for that work to end.
-  const canSend = !isActive(experiment);
+  const canSend = !experiment.is_running;
   return `
     <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>
       <label for="experiment-message" class="mb-2 block text-sm font-medium">Message</label>
@@ -1200,7 +1187,7 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     state.selectedJobDetail = normalizedDetail;
     state.selectedJobActivity = activity;
     activityHistory.pendingPermissions = detail.pending_permissions ?? [];
-    jobDialog.label = `${jobRoleLabel(job)} job`;
+    jobDialog.label = `${conversationAuthorLabel(job.subagent)} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
         <header>
@@ -1210,7 +1197,6 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
         <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
           <div><dt class="text-xs text-slate-400">Backend</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
           <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
-          <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Created</dt><dd class="mt-1">${escapeHtml(formatDate(job.created_at))}</dd></div>
           <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
           <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
@@ -1227,7 +1213,6 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           ${detailBlock(job.response, "No response recorded")}
           <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
             <div><dt class="text-xs text-slate-400">Response path</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.response_path ?? "None")}</dd></div>
-            <div><dt class="text-xs text-slate-400">Parent / resolution run</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.parent_run_id ?? "None")} / ${escapeHtml(job.resolution_run_id ?? "None")}</dd></div>
           </dl>
         </section>
       </article>`;
@@ -1268,12 +1253,12 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const canDelete = !isActive(experiment);
+    const canDelete = !experiment.is_running;
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : isActive(experiment) ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : ""}</div>
+          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : ""}</div>
           <div class="text-right">
             <div class="flex flex-wrap justify-end gap-2">
               ${renderArtifactActions(activity)}
@@ -1354,7 +1339,7 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
       currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
       const experiment = state.selectedActivity?.experiment;
       const sendButton = currentForm.querySelector("[data-send-developer]");
-      if (sendButton) sendButton.disabled = isActive(experiment);
+      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running);
     }
   }
 }
@@ -1451,9 +1436,11 @@ async function moveExperiment(experimentId, column) {
   renderKanban();
   boardFeedback.textContent = "";
   try {
-    const moved = await promptMove(experiment, column);
-    boardFeedback.textContent = moved ? "Experiment moved." : "Move cancelled.";
-    if (moved) await refresh();
+    const receipt = await promptMove(experiment, column);
+    // A column whose run could not start was entered blocked, so say why.
+    const blocked = receipt?.experiment.is_blocked ? ` ${previewText(blockedSummary(receipt.experiment))}` : "";
+    boardFeedback.textContent = receipt ? `Experiment moved.${blocked}` : "Move cancelled.";
+    if (receipt) await refresh();
   } catch (requestError) {
     boardFeedback.textContent = requestError.message;
   } finally {
@@ -1477,9 +1464,10 @@ async function retryExperiment(button) {
 }
 
 /**
- * Ask for the column's confirmation or optional message, then move the experiment and resolve whether it moved.
+ * Ask for the column's confirmation or optional message, then move the experiment.
  *
- * Arena stops the experiment's active work and starts the column's agent, if it has one.
+ * Arena stops the experiment's active work and starts the column's agent, if it has one. Resolves to the
+ * move receipt, or null when the move is cancelled.
  */
 function promptMove(experiment, column) {
   return requestMove(experiment, column, statusLabel(column), (payload) => fetchJson(

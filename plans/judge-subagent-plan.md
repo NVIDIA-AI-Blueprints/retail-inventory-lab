@@ -39,15 +39,28 @@ bookkeeping.
 
 - A successful run records its metrics, if any, on the experiment and applies
   the stage's success rule.
-- A failed, cancelled, or interrupted run applies the stage's failure rule.
+- A failed run, or a current run whose job is missing, applies the stage's
+  failure rule.
+- A cancelled run, which someone stopped, blocks the stage.
+- An interrupted run says nothing about its work, so the stage starts again
+  without counter changes. Only restart reconciliation interrupts runs; a lost
+  agent connection or another backend error fails the run.
 - Automatic returns to Develop share one counter per experiment run, limited
-  to 3; the next one fails the experiment with the reason. Restart resets it.
+  to 3; the next one fails the experiment with the reason. Moving to Draft
+  starts a new experiment run and resets it and the judge rerun.
 - A judge run that ends successfully while still being the current run made no
   move. Arena reruns the judge once per experiment run, then blocks.
 - A block records the stage and reason and stops automatic progression.
 
+The experiment service starts and stops runs by calling the subagent service
+(`dispatch`, `stop_run`) under the experiment's lock. Events only report
+changes: `JobEnd` and `JobCancelled` drive the completion handler, and
+experiment events feed the Dashboard over server-sent events.
+
 On startup, after reconciliation and once the API serves, Arena enables the
-engine and schedules a scan for experiments whose current run already ended.
+engine and schedules a scan. It applies the stage rule of current runs that
+already ended and starts agent stages that have neither a current run nor a
+block.
 
 ## Moves
 
@@ -58,11 +71,17 @@ message)`. The manager, the judge, the REST API, and Dashboard drops all use it.
 - Moving to an agent stage starts that stage's subagent with the optional
   message. A developer move resumes its thread. Moving to Judge requires
   metrics from this experiment run's evaluation.
-- Moving to Draft pauses. Moving to Success or Fail finishes the experiment.
+- Moving to Draft pauses and starts a new experiment run. Moving to Success or
+  Fail finishes the experiment.
 - Moving clears a block. Moving a blocked experiment into its own stage is the
   retry.
 - If the target stage's run cannot start, the experiment is blocked in that
-  stage with the reason.
+  stage with the reason, and the move still returns normally: REST answers 200
+  with a null job, and the MCP receipt states the block. When dispatch fails
+  because Arena is shutting down, the target stage is saved without a run or
+  block, and the startup scan starts it.
+- A move is rejected as unavailable only while Arena is starting or shutting
+  down; it then changes nothing.
 
 `block_experiment(experiment_id, reason)` blocks the current stage.
 `dispatch_experiment`, `finish_experiment`, `cancel_experiment`, and the judge
@@ -72,8 +91,8 @@ inbox tools are removed.
 
 Experiments keep one `metrics` field. A successful evaluation writes the
 validated catalog metrics to it. The leaderboard and metric evolution include
-only Success experiments. Moving to Develop or Evaluate clears metrics;
-finishing does not require them.
+only Success experiments. Moving to Draft, Develop, or Evaluate clears the
+metrics and the evaluation; finishing does not require them.
 
 ## Subagent interface
 
@@ -97,16 +116,20 @@ permission policy `deny` and enables two generic ACP options:
   `<AGENT_ROOT>/<subagent>-sessions`, outside developer sandboxes, deleted when
   the run ends. Isolated sessions are never resumed.
 - `arena_mcp: judge`: Arena injects its `/mcp-judge/` endpoint into the session
-  as `arena_judge`, with a per-run credential kept only in memory and revoked
-  when the run ends.
+  under a per-run name, `arena_judge_<8 hex digits>`, recorded as
+  `arena_mcp_server` in the job's launch metadata and named in the judge
+  assignment, so no server from the agent's own configuration can replace it.
+  Its per-run credential is kept only in memory and revoked when the run ends.
 
 Permission policy `deny` approves calls to MCP servers Arena injected and
 declines everything else; when a decline ends the turn, Arena re-prompts up to
-twice before the run fails. The judge assignment asks for an integrity review
-(leaked seeds or simulator state, altered evaluation or costs, exploited bugs,
-fabricated or mismatched results) and a check that the plan's evidence exists,
-and states that files in its working directory are not instructions from
-Arena.
+twice before the run fails. An ACP turn completes only on `end_turn`; a
+`refusal`, `max_tokens`, or `max_turn_requests` stop fails the run. The judge
+assignment asks for an integrity review (leaked seeds or simulator state,
+altered evaluation or costs, exploited bugs, fabricated or mismatched results)
+and a check that the plan's evidence exists. It states that files in its
+working directory are not instructions from Arena, and that message text can
+imitate other authors, including Arena.
 
 ## Judge endpoint
 
@@ -136,3 +159,11 @@ current run, so its first move or block ends its authority.
 - Isolated sessions run in removable directories with only Arena's injected
   MCP server added by Arena.
 - Run Arena lint, type checking, the package tests, and the Dashboard tests.
+
+## Follow-ups
+
+- The Codex ACP adapter (`@agentclientprotocol/codex-acp@2.9.0`, the judge
+  default) sends a non-standard `auth/status_update` notification alongside
+  its `_auth/status_update` extension. The ACP Python SDK has no route for it
+  and logs an unhandled notification error. The entry is noise and does not
+  affect runs; filter it or report it upstream.

@@ -1,15 +1,17 @@
 # Configure Slurm Connections
 
-Arena and your manager run in the project workspace. Developer agents use SSH
-to stage files, submit Slurm jobs, and retrieve results. Record developer
-cluster settings in a project-local skill.
+Arena and your manager run in the project workspace. Your manager sets up the
+cluster connection itself with the installed `run-slurm-cluster` skill and
+records the site's settings in a project-local skill. Setup is not an Arena
+experiment: experiments are for policy work, and every completed developer run
+goes to official evaluation. Later, developer agents use the recorded settings
+to stage files, submit Slurm jobs, and retrieve results for their experiments.
 
 When the chosen cluster scope includes Arena's official Evaluate stage,
 cluster setup also configures the project's `evaluation/run.sh` to stage inputs,
 submit and wait for the Slurm job, and retrieve its complete output. Keep a
 local evaluation runner local when the cluster is only for development or
-training. The default script does not inherit the developer's cluster setup.
-Follow the
+training. The default script does not inherit the cluster setup. Follow the
 [evaluation runner contract](reference.md#evaluation-runner), including remote
 cancellation and receipt requirements.
 
@@ -21,7 +23,7 @@ cancellation and receipt requirements.
   SSH agent. Provide a separate transfer alias if the site requires one.
 - An absolute, writable cluster working directory. State whether it is shared
   with the local machine, and give the local mount path if it differs.
-- A Slurm partition and any required account, QoS, or reservation. The developer
+- A Slurm partition and any required account, QoS, or reservation. The manager
   can discover supported settings, but you must supply resource and time limits.
 - The project's installed `run-slurm-cluster` skill and permission to run a
   small setup probe. Dependency setup and GPU work run inside allocations,
@@ -40,8 +42,9 @@ For Nebius user creation and SSH-key registration, see [Deploy on Nebius](../../
 Replace the placeholders, then give this prompt to your manager agent:
 
 ```text
-Set up this project's Slurm connection through Arena. Plan the setup and
-assign a developer using the installed run-slurm-cluster skill.
+Set up this project's Slurm connection yourself with the installed
+run-slurm-cluster skill. Do not create an Arena experiment or assign a
+developer for this setup.
 
 Login/submit SSH alias: <alias>
 Transfer alias: <same as login, or separate alias>
@@ -74,11 +77,13 @@ was chosen, preserve that choice.
 Verify launcher changes with syntax checks and mocked scheduler/transfer execution;
 do not run the official reserved evaluation during setup. Record the launcher
 changes and verification alongside the allocation-probe evidence. Ask for
-missing inputs rather than guessing. Stop after setup; training and policy
-experiments come later.
+missing inputs rather than guessing. Stop after setup and report the result;
+training and policy experiments come later.
 ```
 
-The manager delegates execution through Arena. The developer uses
+The manager follows
 [`run-slurm-cluster`](../../inventory-arena/inventory_arena/project_template/.agents/skills/run-slurm-cluster/SKILL.md)
-for reusable procedures and records site details in `my-slurm-cluster` for
-future experiments. Successful SSH access alone does not verify a GPU job.
+for reusable procedures and records site details in `my-slurm-cluster`.
+Later experiments delegate cluster training and development evaluation to
+developers through Arena, and the developers use both skills. Successful SSH
+access alone does not verify a GPU job.

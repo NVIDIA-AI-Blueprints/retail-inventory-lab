@@ -22,7 +22,7 @@ artifacts, and open questions. The experiment stays in **Draft** until you
 approve proceeding. The manager then moves it to **Develop** once and returns
 control to you. From there, Arena advances the experiment itself:
 
-| Column | Runs | When the run completes | When the run fails, is stopped, or is interrupted |
+| Column | Runs | When the run completes | When the run fails |
 | --- | --- | --- | --- |
 | **Draft** | Nothing | — | — |
 | **Develop** | The developer agent | Moves to Evaluate | Blocks Develop |
@@ -35,7 +35,13 @@ requests. It then moves the experiment to **Success**, back to **Develop** with
 what to fix, or to **Fail**, or blocks it for human intervention. A judge run
 that ends without a decision is repeated once before Judge is blocked. Returns to
 Develop, from failed evaluations and the judge's feedback, are limited to three
-per experiment run; the next one fails the experiment.
+per experiment run; the next one fails the experiment. A run that someone
+stops blocks its column, and a run that an Arena restart interrupts starts
+again in the same column.
+
+Experiments are for policy work: every completed developer run goes to official
+evaluation. Your manager sets up Slurm access itself, without an experiment;
+see [Configure Slurm connections](slurm.md).
 
 The developer must run its own native development evaluation: smoke checks and
 a comparison with a matched parent or heuristic baseline, at a budget
@@ -88,7 +94,8 @@ and reason, and Arena raises a notification when an experiment is blocked.
 Drag a card to another column, or onto its own column to retry a blocked stage.
 Moves to Develop, Evaluate, and Judge start that column's subagent and accept an
 optional message; moves to Draft, Success, and Fail ask for confirmation. Every
-move first stops the experiment's active work.
+move first stops the experiment's active work. If the column's subagent cannot
+start, the card still moves, is blocked there, and the board shows the reason.
 
 Open an experiment to read its conversation, plan, and report. The conversation
 contains user messages, worker final responses, judge replies, and Arena

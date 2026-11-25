@@ -82,12 +82,12 @@ function interactionHarness(status = "DEVELOP") {
   };
 }
 
-function actionHarness({ status = "DEVELOP", blocked = false, move = null, requestError = null } = {}) {
+function actionHarness({ status = "DEVELOP", blocked = false, move = null, requestError = null, receipt = null } = {}) {
   const dashboard = fs.readFileSync(path.join(staticDirectory, "dashboard.js"), "utf8");
-  const source = dashboard.slice(
-    dashboard.indexOf("async function moveExperiment("),
-    dashboard.indexOf("async function deleteExperiment("),
-  );
+  const source = [
+    ["function blockedSummary(", "function renderExperimentCard("],
+    ["async function moveExperiment(", "async function deleteExperiment("],
+  ].map(([start, end]) => dashboard.slice(dashboard.indexOf(start), dashboard.indexOf(end))).join("\n");
   const experiment = { id: "experiment/a b", name: "Candidate", status, is_blocked: blocked };
   const requests = [];
   const prompts = [];
@@ -102,18 +102,17 @@ function actionHarness({ status = "DEVELOP", blocked = false, move = null, reque
     CSS: { escape: (value) => value },
     canMoveExperiment: boardModule().canMoveExperiment,
     statusLabel: (column) => `${column.charAt(0)}${column.slice(1).toLowerCase()}`,
-    // The column's confirmation or message dialog; by default the move is confirmed without a message.
+    // The column's confirmation or message dialog resolves to Arena's receipt, or null when cancelled.
+    // By default the move is confirmed without a message.
     requestMove: async (record, column, label, submit) => {
       prompts.push({ experiment: record, column, label });
-      if (move) return move(record, column, submit);
-      await submit({ column });
-      return true;
+      return move ? move(record, column, submit) : submit({ column });
     },
     appUrl: (suffix) => `/proxy/8081/${suffix}`,
     fetchJson: async (url, options) => {
       requests.push({ url, method: options.method, body: JSON.parse(options.body) });
       if (requestError) throw requestError;
-      return { experiment, job: null };
+      return receipt ?? { experiment, job: null };
     },
     renderKanban() {},
     refresh: async () => { refreshes += 1; },
@@ -155,23 +154,6 @@ test("dragging delegates valid drops to the move action without changing experim
   assert.equal(board.ended(), 1);
   assert.equal(board.columns.some((column) => column.classes.size), false);
   assert.equal(board.emit("click").stopped, true);
-});
-
-test("Success is a drop target", () => {
-  const board = interactionHarness("JUDGE");
-  board.emit("dragstart");
-  assert.equal(board.emit("dragover", board.column("SUCCESS")).prevented, true);
-  board.emit("drop", board.column("SUCCESS"));
-  assert.deepEqual(board.moves, [["experiment-1", "SUCCESS"]]);
-});
-
-test("a blocked experiment can be dropped in its own column to retry the stage", () => {
-  const board = interactionHarness("JUDGE");
-  board.experiment.is_blocked = true;
-  board.emit("dragstart");
-  assert.equal(board.column("JUDGE").classes.has("kanban-column--available"), true);
-  board.emit("drop", board.column("JUDGE"));
-  assert.deepEqual(board.moves, [["experiment-1", "JUDGE"]]);
 });
 
 test("the own column, the space between columns, and a busy board never move", () => {
@@ -284,7 +266,7 @@ test("a move keeps the optional message and its id", async () => {
   const payload = { column: "DEVELOP", message: "Fix the reorder point.", message_id: "message-1" };
   const harness = actionHarness({
     status: "JUDGE",
-    move: async (_experiment, _column, submit) => { await submit(payload); return true; },
+    move: (_experiment, _column, submit) => submit(payload),
   });
 
   await harness.context.moveExperiment(harness.experiment.id, "DEVELOP");
@@ -293,7 +275,7 @@ test("a move keeps the optional message and its id", async () => {
 });
 
 test("a declined move and unsupported drops perform no mutation", async () => {
-  const harness = actionHarness({ move: async () => false });
+  const harness = actionHarness({ move: async () => null });
   await harness.context.moveExperiment(harness.experiment.id, "FAIL");
   assert.equal(harness.context.boardFeedback.textContent, "Move cancelled.");
   for (const column of ["DEVELOP", undefined]) {
@@ -314,8 +296,7 @@ test("one pending board move blocks duplicate moves", async () => {
   const harness = actionHarness({
     move: async (_experiment, column, submit) => {
       await pending;
-      await submit({ column });
-      return true;
+      return submit({ column });
     },
   });
 
@@ -327,6 +308,20 @@ test("one pending board move blocks duplicate moves", async () => {
   await first;
 
   assert.equal(harness.requests.length, 1);
+  assert.equal(harness.context.state.movingExperimentId, null);
+});
+
+test("a move into a column whose run cannot start reports the block and its reason", async () => {
+  const reason = "The developer run could not start: developer agent is not connected.";
+  const harness = actionHarness({
+    status: "DRAFT",
+    receipt: { experiment: { status: "DEVELOP", is_blocked: true, block: { stage: "DEVELOP", reason } }, job: null },
+  });
+
+  await harness.context.moveExperiment(harness.experiment.id, "DEVELOP");
+
+  assert.equal(harness.context.boardFeedback.textContent, `Experiment moved. Blocked in Develop: ${reason}`);
+  assert.equal(harness.refreshes(), 1);
   assert.equal(harness.context.state.movingExperimentId, null);
 });
 
@@ -379,7 +374,7 @@ test("Retry ignores experiments that are not blocked or not shown, and reports a
   assert.equal(button.feedback.textContent, "Arena is shutting down.");
   assert.equal(rejected.refreshes(), 0);
 
-  const declined = actionHarness({ status: "DEVELOP", blocked: true, move: async () => false });
+  const declined = actionHarness({ status: "DEVELOP", blocked: true, move: async () => null });
   await declined.context.retryExperiment(retryButton(declined.experiment.id));
   assert.equal(declined.refreshes(), 0);
 });
