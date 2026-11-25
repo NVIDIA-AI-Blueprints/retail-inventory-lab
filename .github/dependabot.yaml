@@ -5,6 +5,12 @@ updates:
     schedule:
       interval: "weekly"
 
+  # The examples project has its own lockfile, outside the root uv workspace.
+  - package-ecosystem: "uv"
+    directory: "/examples"
+    schedule:
+      interval: "weekly"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
