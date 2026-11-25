@@ -155,61 +155,69 @@ The first is a safety stock policy
 that reorders whenever inventory falls below a set level.
 
 40
-00:02:03,618 --> 00:02:06,962
-It costs about 25 million a year in simulation.
+00:02:03,618 --> 00:02:06,597
+It costs about 25 million a year in simulation,
 
 41
-00:02:06,962 --> 00:02:09,073
-An agent tuned those reorder levels
+00:02:06,597 --> 00:02:09,397
+counting holding stock, placing orders, shipping,
 
 42
-00:02:09,073 --> 00:02:13,010
-for each echelon and product class, cutting cost 12%.
+00:02:09,397 --> 00:02:12,161
+and a penalty for every lost sale.
 
 43
-00:02:13,010 --> 00:02:16,015
-The next used NVIDIA cuOpt to solve a daily linear program
+00:02:12,161 --> 00:02:14,272
+An agent tuned those reorder levels
 
 44
-00:02:16,015 --> 00:02:20,148
-that coordinates shipments and shared capacity across the network.
+00:02:14,272 --> 00:02:18,209
+for each echelon and product class, cutting cost 12%.
 
 45
-00:02:20,148 --> 00:02:22,067
-Cost fell to about 19 million,
+00:02:18,209 --> 00:02:21,214
+The next used NVIDIA cuOpt to solve a daily linear program
 
 46
-00:02:22,067 --> 00:02:25,331
-and fill rate rose from 85% to 96%.
+00:02:21,214 --> 00:02:25,347
+that coordinates shipments and shared capacity across the network.
 
 47
-00:02:26,340 --> 00:02:29,087
-A reinforcement learning policy refined that further,
+00:02:25,347 --> 00:02:27,267
+Cost fell to about 19 million,
 
 48
-00:02:29,087 --> 00:02:32,957
-to about 18.6 million, 24% below the start.
+00:02:27,267 --> 00:02:30,530
+and fill rate rose from 85% to 96%.
 
 49
-00:02:35,050 --> 00:02:38,510
-Agents can also branch out from the best result so far,
+00:02:31,539 --> 00:02:34,287
+A reinforcement learning policy refined that further,
 
 50
-00:02:38,510 --> 00:02:42,610
-and the manager runs and supervises many experiments at once.
+00:02:34,287 --> 00:02:38,157
+to about 18.6 million, 24% below the start.
 
 51
-00:02:42,610 --> 00:02:45,080
-These results come from a benchmark scenario,
+00:02:40,250 --> 00:02:43,710
+Agents can also branch out from the best result so far,
 
 52
-00:02:45,080 --> 00:02:47,641
-and your own network will give different results.
+00:02:43,710 --> 00:02:47,810
+and the manager runs and supervises many experiments at once.
 
 53
-00:02:49,430 --> 00:02:51,894
-You can run the blueprint on your own supply chain.
+00:02:47,810 --> 00:02:50,280
+These results come from a benchmark scenario,
 
 54
-00:02:51,894 --> 00:02:53,443
+00:02:50,280 --> 00:02:52,841
+and your own network will give different results.
+
+55
+00:02:54,630 --> 00:02:57,094
+You can run the blueprint on your own supply chain.
+
+56
+00:02:57,094 --> 00:02:58,643
 It's available on GitHub.

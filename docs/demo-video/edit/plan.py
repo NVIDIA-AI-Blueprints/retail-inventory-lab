@@ -67,17 +67,19 @@ SEGMENTS = [
                   ("S6+3.2", 8.8), (22.63, 12.2), (23.78, 15.2), ("S7-0.65", 16.7), ("S7", 17.35),
                   ("S7+1.4", 19.45), ("end", 24.0)]),
     # The example solutions in the Dashboard. Lineage: the cursor reaches the first solution on
-    # "example solutions" and runs down the chain on "each one building on the last" (4.26). The
+    # "example solutions" and runs down the chain on "each one building on the last" (S1+4.26). The
     # Leaderboard tab opens in the pause and each row lights up as its solution is described; the
-    # cursor moves to the cost on "25 million", "cutting cost" (18.45) and "Cost fell", and to the fill
-    # rate on "and fill rate" (29.30). The Metrics tab opens in the pause before the last sentence, the
-    # RL row is hovered until "24% below the start" (37.20), then the whole cost curve shows.
+    # cursor moves to the cost on "25 million", "cutting cost" (S4+3.705) and "Cost fell", and to the
+    # fill rate on "and fill rate" (S6+1.869). The Metrics tab opens in the pause before the last
+    # sentence, the RL row is hovered until "24% below the start" (S7+4.577), then the whole cost
+    # curve shows.
     dict(id="section-4", kind="dashboard", clip="section4", section=4, sentences=(1, 7), lead=0.8, hold=1.6,
-         anchors=[("start", 0.0), ("S1+2.5", 3.6), ("S1+3.4", 4.6), (4.26, 5.1), ("E1-0.1", 6.5),
+         anchors=[("start", 0.0), ("S1+2.5", 3.6), ("S1+3.4", 4.6), ("S1+4.26", 5.1), ("E1-0.1", 6.5),
                   ("S2-0.6", 7.35), ("S2+0.35", 8.6), ("S3", 13.6), ("S3+0.7", 14.3), ("S4-0.1", 16.6),
-                  ("S4+0.5", 17.2), (18.45, 20.0), (18.95, 20.6), ("S5-0.1", 22.7), ("S5+0.5", 23.3),
-                  ("S6", 29.9), ("S6+0.5", 30.4), (29.30, 31.7), (29.85, 32.3), ("E6+0.1", 34.5),
-                  ("S7-0.55", 35.25), ("S7+0.3", 36.2), (37.20, 40.6), ("end", 44.5)]),
+                  ("S4+0.5", 17.2), ("S4+3.705", 20.0), ("S4+4.205", 20.6), ("S5-0.1", 22.7),
+                  ("S5+0.5", 23.3), ("S6", 29.9), ("S6+0.5", 30.4), ("S6+1.869", 31.7), ("S6+2.419", 32.3),
+                  ("E6+0.1", 34.5), ("S7-0.55", 35.25), ("S7+0.3", 36.2), ("S7+4.577", 40.6),
+                  ("end", 44.5)]),
     # Drafts appear on "branch out", runs start on "the manager runs and supervises", the lineage
     # opens as the disclaimer sentence starts, and the drawer shows the manager's branch message.
     dict(id="section-5", kind="dashboard", clip="section5", section=5, sentences=(1, 2), lead=0.9, hold=1.2,
@@ -122,7 +124,8 @@ CAPTIONS = {
         ["The blueprint comes with an example supply chain",
          "and a few example solutions, each one building on the last."],
         ["The first is a safety stock policy", "that reorders whenever inventory falls below a set level."],
-        ["It costs about 25 million a year in simulation."],
+        ["It costs about 25 million a year in simulation,", "counting holding stock, placing orders, shipping,",
+         "and a penalty for every lost sale."],
         ["An agent tuned those reorder levels", "for each echelon and product class, cutting cost 12%."],
         ["The next used NVIDIA cuOpt to solve a daily linear program",
          "that coordinates shipments and shared capacity across the network."],
@@ -137,6 +140,22 @@ CAPTIONS = {
         ["It's available on GitHub."],
     ],
 }
+# Callouts for the callout cut (final/demo-video-callouts-*.mp4): the template's video overlay, a
+# white box over a green bar, emphasizing key details. They go over full-screen footage only (the
+# slide sections already carry talking points, and a white box would sit on their white panel).
+# (section, from, to, text); "S3+0.3" is 0.3 s after sentence 3 starts, "E3" when it ends.
+CALLOUTS = [
+    (1, "S5+0.3", "E5+0.3", "Goal: policies that hold up when forecasts miss"),
+    (3, "S7+1.6", "E7+0.3", "Agentic algorithm discovery"),          # once the leaderboard has scrolled
+    (4, "S1+0.3", "E1+0.2", "Example network: 10 locations, 2,000 SKUs"),
+    (4, "S3+0.3", "E3+0.2", "Total cost: holding · orders · shipping · lost sales"),
+    (4, "S4+0.3", "E4+0.2", "Tuned reorder points: \u221212% total cost"),
+    (4, "S6+0.2", "E6+0.3", "NVIDIA cuOpt daily LP: \u221221% cost, 96% fill rate"),
+    (4, "S7+0.3", "E7+0.3", "Reinforcement learning: \u221224% total cost"),
+    (5, "S1+0.3", "E1+0.3", "Branch from the best · run many in parallel"),
+]
+CALLOUT_SEGMENTS = {"section-1", "section-3b", "section-4", "section-5"}   # full-screen footage
+
 NUMBERS = {"25": "twenty five", "12%": "twelve percent", "19": "nineteen", "85%": "eighty five",
            "96%": "ninety six percent", "18.6": "eighteen point six", "24%": "twenty four percent"}
 
@@ -317,10 +336,26 @@ for s in segments:
     else:
         disclaimer.append(span)
 
+# Callouts: absolute times from sentence anchors; each must sit inside one full-screen segment,
+# clear of its crossfades, and must not overlap the next.
+def sentence_time(sec, key):
+    m = re.fullmatch(r"([SE])(\d+)([+-]\d+(?:\.\d+)?)?", key)
+    return ABS[sec][0 if m.group(1) == "S" else 1][int(m.group(2)) - 1] + float(m.group(3) or 0)
+
+
+callouts = []
+for sec, a, b, text in CALLOUTS:
+    t0, t1 = round(sentence_time(sec, a), 3), round(sentence_time(sec, b), 3)
+    host = [g for g in segments if g["start"] + XF <= t0 and t1 <= g["end"] - XF]
+    assert host and host[0]["id"] in CALLOUT_SEGMENTS, f"callout {text!r} is not over full-screen footage"
+    callouts.append(dict(start=t0, end=t1, text=text, segment=host[0]["id"]))
+for cur, nxt in zip(callouts, callouts[1:]):
+    assert cur["end"] + 0.3 <= nxt["start"], f"callouts overlap: {cur['text']!r}"
+
 end_seg = segments[-1]
 plan = dict(
     fps=FPS, xf=XF, title_xf=TITLE_XF, duration=TOTAL, fade_out=FADE_OUT, disclaimer_text=DISCLAIMER,
-    segments=segments, audio=audio, captions=captions, disclaimer=disclaimer,
+    segments=segments, audio=audio, captions=captions, disclaimer=disclaimer, callouts=callouts,
     # The end card's URL line fades in just before "It's available on GitHub."
     end_card=dict(url_in=round(ABS[5][0][3] - 0.3 - end_seg["start"], 3)),
     sentences={sec: [dict(start=round(s, 3), end=round(e, 3)) for s, e in zip(*ABS[sec])] for sec in ABS},

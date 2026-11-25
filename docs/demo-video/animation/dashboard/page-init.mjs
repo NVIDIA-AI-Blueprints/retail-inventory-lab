@@ -41,6 +41,8 @@ export const INIT = `(() => {
       .metric-evolution-ranking th:first-child { width: 3.25rem; }
       .metric-evolution-ranking th:last-child { width: 7.5rem; }
       #metric-evolution-chart text.axis-label[transform] { display: none; }
+      /* Keep the Metrics chart above the callout box and the captions (lowest point at about 60%). */
+      .metric-evolution-view-layout { height: 470px !important; }
     \`;
     document.head.appendChild(style);
     const cursor = document.createElement('div');
