@@ -3,7 +3,7 @@
 Target: about 3:00, 4K 30fps, calm and authoritative voice (cloned, ElevenLabs), burned-in captions.
 Template: Google Slides "Demo Video Template" (S1 title card, S2 image + talking points, S4 full-bleed video + lower-third).
 
-Final cut: [final/demo-video-4k.mp4](final/demo-video-4k.mp4) (2:57), a [1080p copy](final/demo-video-1080p.mp4), and [captions as SRT](final/demo-video.srt). Every timing is in `edit/plan.py`; see [ASSETS.md](ASSETS.md#final-cut) to rebuild.
+Final cut: [final/demo-video-4k.mp4](final/demo-video-4k.mp4) (3:02), a [1080p copy](final/demo-video-1080p.mp4), and [captions as SRT](final/demo-video.srt). A second cut, [final/demo-video-callouts-4k.mp4](final/demo-video-callouts-4k.mp4) ([1080p](final/demo-video-callouts-1080p.mp4)), drops the captions and calls out key details with the template's white-box overlay; the callouts are listed in `CALLOUTS` in `edit/plan.py`. Every timing is in `edit/plan.py`; see [ASSETS.md](ASSETS.md#final-cut) to rebuild.
 
 ## Structure
 
@@ -13,9 +13,9 @@ Final cut: [final/demo-video-4k.mp4](final/demo-video-4k.mp4) (2:57), a [1080p c
 | 1 | [The problem](#1-the-problem-target-30s) | 30s | 0:04–0:29 | [Supply chain animation](clips/section-1.mp4) | Code animation in `animation/section1` |
 | 2 | [The simulator](#2-the-simulator-target-60s) | 60s | 0:29–1:16 | [Simulator slide](clips/section-2.mp4) with the [simulator diagram](visuals/lucid-simulator.png) | Slide text (`slides/build_text.mjs`) + Lucid stages, `animation/section2` |
 | 3 | [Agents and verifiers](#3-agents-and-verifiers-target-60s) | 60s | 1:15–1:50 | [Workflow slide](clips/section-3a.mp4) with the [workflow diagram](visuals/workflow-video.png) <br /> Then, [Dashboard clip](clips/section-3b.mp4) | Slide text (`slides/build_text.mjs`) + Lucid, `animation/section3`; Playwright, `animation/dashboard` |
-| 4 | [Sample results](#4-sample-results-target-40s) | 40s | 1:50–2:35 | [Dashboard clip](clips/section-4.mp4) | Playwright, `animation/dashboard` |
-| 5 | [Scale](#5-scale-target-20s) | 20s | 2:34–2:49 | [Dashboard clip](clips/section-5.mp4) | Playwright, `animation/dashboard` |
-| 6 | End card | ~8s | 2:49–2:57 | [End card](slides/end-card-4k.png) | `slides/build_text.mjs` |
+| 4 | [Sample results](#4-sample-results-target-40s) | 40s | 1:50–2:40 | [Dashboard clip](clips/section-4.mp4) | Playwright, `animation/dashboard` |
+| 5 | [Scale](#5-scale-target-20s) | 20s | 2:39–2:54 | [Dashboard clip](clips/section-5.mp4) | Playwright, `animation/dashboard` |
+| 6 | End card | ~8s | 2:54–3:02 | [End card](slides/end-card-4k.png) | `slides/build_text.mjs` |
 
 ## Key topics and ideas
 
@@ -61,7 +61,7 @@ This is agentic algorithm discovery and can be applied well beyond inventory man
 ### 4. Sample Results (target 40s)
 
 The blueprint comes with an example supply chain and a few example solutions, each one building on the last.
-The first is a safety stock policy that reorders whenever inventory falls below a set level. It costs about twenty-five million a year in simulation.
+The first is a safety stock policy that reorders whenever inventory falls below a set level. It costs about twenty-five million a year in simulation, counting holding stock, placing orders, shipping, and a penalty for every lost sale.
 An agent tuned those reorder levels for each echelon and product class, cutting cost twelve percent.
 The next used NVIDIA cuOpt to solve a daily linear program that coordinates shipments and shared capacity across the network. Cost fell to about nineteen million, and fill rate rose from eighty-five to ninety-six percent.
 A reinforcement learning policy refined that further, to about eighteen point six million, twenty-four percent below the start.

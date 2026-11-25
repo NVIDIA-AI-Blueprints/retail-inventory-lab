@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-// Renders the burned-in captions and the on-screen disclaimer from edit/plan.json.
+// Renders the burned-in captions, the on-screen disclaimer and the callouts from edit/plan.json.
 //
 //   node edit/captions.mjs        (from demo-video/)
 //
 // Writes transparent 3840x400 PNG bands (the bottom 200 CSS px of the 1920x1080 frame) to
 // edit/out/captions/, an ffconcat list that plays them on the video timeline, and an SRT file.
-// Captions use NVIDIA Sans when it is installed, falling back to Helvetica Neue.
+// Callouts (the callout cut's white box over a green bar) go to edit/out/callouts/ as 3840x250
+// bands for y = 1580..1830 of the 4K frame. Text uses NVIDIA Sans when it is installed, falling
+// back to Helvetica Neue.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -108,7 +110,41 @@ for (const [i, c] of plan.captions.entries()) {
   if (info.lines > 1) console.log(`wraps to ${info.lines} lines: ${c.text}`);
   entries.push({ ...c, file, width: info.width });
 }
+
+// Callouts: the template's video overlay (slide 4 of the video template), sized to each text. In
+// 1080p px the box spans y 801.8..897.8 with a 24.25 px text inset and the bar 903.9..912.4,
+// centered; the band starts at y = 790.
+const callouts = plan.callouts ?? [];
+const CALLOUT_DIR = path.join(HERE, 'out', 'callouts');
+fs.rmSync(CALLOUT_DIR, { recursive: true, force: true });
+fs.mkdirSync(CALLOUT_DIR, { recursive: true });
+const cpage = await browser.newPage({ viewport: { width: 1920, height: 125 }, deviceScaleFactor: 2 });
+await cpage.setContent(`<!doctype html><html><head><meta charset="utf-8"><style>
+  ${fontFace('Caption', regular, 'normal')}
+  html, body { margin: 0; background: transparent; }
+  #box { position: absolute; top: 11.8px; left: 50%; transform: translateX(-50%); height: 96px;
+    box-sizing: border-box; padding: 0 24.25px; background: #ffffff; color: #000000; white-space: nowrap;
+    font: 500 43.35px/96px Caption, 'Helvetica Neue', sans-serif; }
+  #bar { position: absolute; top: 113.9px; height: 8.5px; background: #76b900; }
+</style></head><body><div id="box"></div><div id="bar"></div></body></html>`);
+await cpage.evaluate(async () => { await document.fonts.load('500 43px Caption'); });
+const widths = [];
+for (const [i, c] of callouts.entries()) {
+  widths.push(await cpage.evaluate((text) => {
+    const box = document.getElementById('box');
+    const bar = document.getElementById('bar');
+    box.textContent = text;
+    const r = box.getBoundingClientRect();
+    bar.style.left = `${r.left}px`;
+    bar.style.width = `${r.width}px`;
+    return Math.round(r.width);
+  }, c.text));
+  await cpage.screenshot({ path: path.join(CALLOUT_DIR, `callout-${String(i).padStart(2, '0')}.png`), omitBackground: true });
+}
+if (widths.some((w) => w > 1700)) console.warn(`a callout is wider than 1700 px of 1920: ${widths}`);
+
 await browser.close();
+console.log(`rendered ${callouts.length} callouts; widest ${Math.max(0, ...widths)} px of 1920`);
 console.log(`rendered ${entries.length} captions; widest ${Math.max(...entries.map((e) => e.width))} px of 1500`);
 
 // ffconcat timeline: a blank band between captions, so the stream covers 0..duration.

@@ -4,8 +4,13 @@ A three-minute overview of the Inventory Simulation and Optimization blueprint: 
 supply chain problem, the simulator, agents with deterministic verifiers, results from the
 example solutions, and running many experiments at once.
 
-- [final/demo-video-4k.mp4](final/demo-video-4k.mp4): 3840x2160, 30 fps, 2:57, burned-in captions
-- [final/demo-video-1080p.mp4](final/demo-video-1080p.mp4): a smaller copy for sharing
+Two cuts share the same narration and footage:
+
+- **Main cut**: [final/demo-video-4k.mp4](final/demo-video-4k.mp4) (3840x2160, 30 fps, 3:02) with
+  burned-in captions, and a [1080p copy](final/demo-video-1080p.mp4) for sharing
+- **Callout cut**: [final/demo-video-callouts-4k.mp4](final/demo-video-callouts-4k.mp4) and its
+  [1080p copy](final/demo-video-callouts-1080p.mp4), without captions, with key details called out in
+  a white box over a green bar (the video template's overlay)
 - [final/demo-video.srt](final/demo-video.srt): the captions as a separate file
 
 Everything in the video is built from the files in this folder: the narration audio, the
@@ -35,12 +40,13 @@ network access (the Dashboard loads its web libraries from a CDN).
 | `animation/` | The scenes for sections 1 to 3, and the Dashboard recorder for sections 3 to 5 |
 | `edit/` | The edit: timing plan, captions, and final assembly |
 | `clips/` | Each scene rendered on its own (`clips/`) and fitted to the narration (`clips/timed/`) |
-| `final/` | The finished video |
+| `final/` | The finished videos (both cuts) |
 
 ## Common changes
 
 - **Slide text** (titles, headings, talking points): edit `TEXT` in `slides/build_text.mjs`.
-- **Captions or the on-screen disclaimer**: edit `CAPTIONS` or `DISCLAIMER` in `edit/plan.py`.
+- **Captions, callouts or the on-screen disclaimer**: edit `CAPTIONS`, `CALLOUTS` or `DISCLAIMER` in
+  `edit/plan.py`.
 - **Timing** (pauses between sentences, when a visual beat lands): edit `PAUSES` or the
   segment anchors in `edit/plan.py`.
 - **Narration**: re-voice the section, replace its file in `audio/takes/`, and update its
