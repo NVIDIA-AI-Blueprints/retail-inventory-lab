@@ -34,7 +34,7 @@ dev = [
     "types-PyYAML>=6.0.12.20260906,<7",
 ]
 torchrl = [
-    "torchrl>=0.14.1,<0.15",
+    "torchrl>=0.15.0,<0.16",
 ]
 
 [tool.setuptools.packages.find]
