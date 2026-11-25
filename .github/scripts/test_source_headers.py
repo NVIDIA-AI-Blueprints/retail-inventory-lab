@@ -25,7 +25,7 @@ def _header(suffix: str) -> str:
     )
     if suffix == ".html":
         return f"<!--\n{text}\n-->\n"
-    prefix = "//" if suffix in {".js", ".cjs"} else "#"
+    prefix = "//" if suffix in {".js", ".cjs", ".mjs"} else "#"
     return "\n".join(f"{prefix} {line}" for line in text.splitlines()) + "\n"
 
 
@@ -70,7 +70,7 @@ class SourceHeaderTests(unittest.TestCase):
     def test_headers(self) -> None:
         """Validate SPDX notices for every supported source language."""
         with tempfile.TemporaryDirectory() as directory:
-            for suffix in (".py", ".sh", ".js", ".cjs", ".html"):
+            for suffix in (".py", ".sh", ".js", ".cjs", ".mjs", ".html"):
                 header = _header(suffix)
                 cases = {
                     "valid": (header + "\n", True),
@@ -93,12 +93,10 @@ class SourceHeaderTests(unittest.TestCase):
                     "wrong-copyright": (header.replace("NVIDIA CORPORATION", "Someone Else"), False),
                     "misplaced": ("some source\n" + header, False),
                 }
-                if suffix in {".py", ".sh"}:
-                    cases["shebang"] = ("#!/usr/bin/env python3\n" + header, True)
-                    cases["shebang-single-year"] = (
-                        "#!/usr/bin/env python3\n" + header.replace("2026-2026", "2026"),
-                        True,
-                    )
+                if suffix in {".py", ".sh", ".mjs"}:
+                    shebang = "#!/usr/bin/env node\n" if suffix == ".mjs" else "#!/usr/bin/env python3\n"
+                    cases["shebang"] = (shebang + header, True)
+                    cases["shebang-single-year"] = (shebang + header.replace("2026-2026", "2026"), True)
                 for name, (source, expected) in cases.items():
                     with self.subTest(suffix=suffix, case=name):
                         path = Path(directory) / f"source{suffix}"

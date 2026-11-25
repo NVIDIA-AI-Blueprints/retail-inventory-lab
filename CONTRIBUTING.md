@@ -1,6 +1,6 @@
 # Contributing
 
-All maintained Python, shell, JavaScript (`.js` and `.cjs`), and HTML source
+All maintained Python, shell, JavaScript (`.js`, `.cjs`, and `.mjs`), and HTML source
 files, including tests and `examples/src/`, must start with the two-line SPDX header from
 [NVIDIA's Apache2 guidance](https://nvidia.atlassian.net/wiki/spaces/OSS/pages/3205043483/Apache2+License):
 
@@ -15,7 +15,7 @@ the last copyrightable modification (for example, `2026-2028`). Preserve the
 first year and extend the range when substantive changes occur; do not update
 unchanged files annually. The header check accepts a four-digit year or an
 ordered range, including an equal-year range such as `2026-2026`.
-The complete license text belongs in `LICENSE`. Keep shell and Python
+The complete license text belongs in `LICENSE`. Keep shell, Python, and Node
 shebangs on the first line, before the header. PR CI checks tracked source
 files. Imported skill assets in `examples/.agents/` and immutable evidence in
 `examples/runs/` are excluded from automated header insertion. Run the check locally with:
