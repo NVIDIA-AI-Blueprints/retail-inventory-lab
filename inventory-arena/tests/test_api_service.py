@@ -370,7 +370,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         )
 
         assert dashboard.status_code == 200
-        assert "Inventory Lab Experiments" in dashboard.text
+        assert "Arena Experiments" in dashboard.text
         assert "kanban-board" in dashboard.text
         assert 'href="./metric-evolution"' in dashboard.text
         assert '<script src="./metrics.js"></script>' in dashboard.text
@@ -380,7 +380,7 @@ def test_api_serves_dashboard_experiment_queries_and_checks(tmp_path: Path, monk
         assert "cytoscape@3.34.0" in dashboard.text
         assert "cytoscape-dagre@4.0.0" in dashboard.text
         assert all(page.status_code == 200 for page in dashboard_pages)
-        assert all("Inventory Lab Experiments" in page.text for page in dashboard_pages)
+        assert all("Arena Experiments" in page.text for page in dashboard_pages)
         dashboard_script = client.get("/dashboard.js")
         metrics_script = client.get("/metrics.js")
         confirmation_script = client.get("/confirmation.js")

@@ -1,0 +1,215 @@
+1
+00:00:05,350 --> 00:00:07,801
+Every day, a supply chain has to decide
+
+2
+00:00:07,801 --> 00:00:10,527
+how much to order, and where to send it.
+
+3
+00:00:10,527 --> 00:00:13,341
+Order too little, and shelves go empty.
+
+4
+00:00:13,341 --> 00:00:16,482
+Order too much, and cash sits in a warehouse.
+
+5
+00:00:16,482 --> 00:00:18,660
+Demand and lead times are uncertain,
+
+6
+00:00:18,660 --> 00:00:22,574
+and standard reordering rules break down when conditions shift.
+
+7
+00:00:22,574 --> 00:00:25,200
+Supply chains need policies that stay robust
+
+8
+00:00:25,200 --> 00:00:27,730
+when the future doesn't match the forecast.
+
+9
+00:00:29,417 --> 00:00:32,491
+The Inventory Simulation and Optimization blueprint
+
+10
+00:00:32,491 --> 00:00:35,872
+includes a simulator built for exactly this problem.
+
+11
+00:00:35,872 --> 00:00:39,397
+It models a multi-echelon, multi-SKU supply chain:
+
+12
+00:00:39,397 --> 00:00:42,563
+factories, distribution centers, and stores.
+
+13
+00:00:42,563 --> 00:00:45,177
+You describe your network, products, demand,
+
+14
+00:00:45,177 --> 00:00:47,056
+lead times, and costs.
+
+15
+00:00:47,056 --> 00:00:50,567
+A decision-making policy places orders every simulated day,
+
+16
+00:00:50,567 --> 00:00:52,263
+and the simulator responds.
+
+17
+00:00:52,954 --> 00:00:56,089
+Forecasts will be wrong, so we don't rely on them.
+
+18
+00:00:56,089 --> 00:00:59,487
+Instead, we randomly simulate many potential futures:
+
+19
+00:00:59,487 --> 00:01:03,308
+demand spikes, late shipments, quiet seasons, and more.
+
+20
+00:01:03,308 --> 00:01:06,357
+Every policy is judged across all of them.
+
+21
+00:01:06,357 --> 00:01:10,007
+That makes the simulator a safe place to test and train new ideas,
+
+22
+00:01:10,007 --> 00:01:11,649
+and to validate them with evidence
+
+23
+00:01:11,649 --> 00:01:14,317
+before anything touches a real warehouse.
+
+24
+00:01:16,217 --> 00:01:18,061
+Now add agents.
+
+25
+00:01:18,061 --> 00:01:21,917
+A manager agent takes your goal and dispatches developer agents,
+
+26
+00:01:21,917 --> 00:01:24,556
+and each one builds a candidate policy.
+
+27
+00:01:24,556 --> 00:01:27,550
+But how do you know a policy is any good?
+
+28
+00:01:27,550 --> 00:01:30,165
+You need a deterministic verifier.
+
+29
+00:01:30,165 --> 00:01:33,107
+In the simulator, the verifier scores every candidate
+
+30
+00:01:33,107 --> 00:01:35,137
+the same way, every time.
+
+31
+00:01:36,097 --> 00:01:37,707
+Because the check is repeatable,
+
+32
+00:01:37,707 --> 00:01:40,847
+agents can iterate quickly with minimal human guidance,
+
+33
+00:01:40,847 --> 00:01:42,894
+and you know when the goal has been met.
+
+34
+00:01:43,865 --> 00:01:46,207
+This is agentic algorithm discovery
+
+35
+00:01:46,207 --> 00:01:49,028
+and can be applied well beyond inventory management.
+
+36
+00:01:50,717 --> 00:01:53,315
+The blueprint comes with an example supply chain
+
+37
+00:01:53,315 --> 00:01:56,914
+and a few example solutions, each one building on the last.
+
+38
+00:01:57,988 --> 00:01:59,972
+The first is a safety stock policy
+
+39
+00:01:59,972 --> 00:02:03,618
+that reorders whenever inventory falls below a set level.
+
+40
+00:02:03,618 --> 00:02:06,962
+It costs about 25 million a year in simulation.
+
+41
+00:02:06,962 --> 00:02:09,073
+An agent tuned those reorder levels
+
+42
+00:02:09,073 --> 00:02:13,010
+for each echelon and product class, cutting cost 12%.
+
+43
+00:02:13,010 --> 00:02:16,015
+The next used NVIDIA cuOpt to solve a daily linear program
+
+44
+00:02:16,015 --> 00:02:20,148
+that coordinates shipments and shared capacity across the network.
+
+45
+00:02:20,148 --> 00:02:22,067
+Cost fell to about 19 million,
+
+46
+00:02:22,067 --> 00:02:25,331
+and fill rate rose from 85% to 96%.
+
+47
+00:02:26,340 --> 00:02:29,087
+A reinforcement learning policy refined that further,
+
+48
+00:02:29,087 --> 00:02:32,957
+to about 18.6 million, 24% below the start.
+
+49
+00:02:35,050 --> 00:02:38,510
+Agents can also branch out from the best result so far,
+
+50
+00:02:38,510 --> 00:02:42,610
+and the manager runs and supervises many experiments at once.
+
+51
+00:02:42,610 --> 00:02:45,080
+These results come from a benchmark scenario,
+
+52
+00:02:45,080 --> 00:02:47,641
+and your own network will give different results.
+
+53
+00:02:49,430 --> 00:02:51,894
+You can run the blueprint on your own supply chain.
+
+54
+00:02:51,894 --> 00:02:53,443
+It's available on GitHub.
