@@ -7,12 +7,29 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
+import tomllib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parents[1]
+
+
+def torchrl_endpoints() -> list[str]:
+    """The declared TorchRL floor and the newest release in its minor series.
+
+    Read from the package's own ``torchrl`` extra, so a dependency bump moves the checked
+    endpoints with it instead of leaving them on the previous range.
+    """
+    extra = tomllib.loads((PACKAGE / "pyproject.toml").read_text())["project"]["optional-dependencies"]["torchrl"]
+    spec = next(item for item in extra if re.match(r"torchrl\s*[<>=!~]", item))
+    floor = re.search(r">=\s*([0-9]+)\.([0-9]+)\.([0-9]+)", spec)
+    if floor is None:
+        raise RuntimeError(f"torchrl requirement has no x.y.z floor: {spec!r}")
+    major, minor, patch = floor.groups()
+    return [f"{major}.{minor}.{patch}", f"{major}.{minor}.*"]
 
 MINIMAL_PROBE = '''
 import importlib.util
@@ -92,7 +109,7 @@ def main() -> None:
     wheels = list((run / "dist").glob("*.whl"))
     if len(wheels) != 1:
         raise RuntimeError(f"expected exactly one checkout wheel, found {wheels}")
-    endpoints = [None] if args.mode == "minimal" else ["0.14.1", "0.14.*"]
+    endpoints = [None] if args.mode == "minimal" else torchrl_endpoints()
     for endpoint in endpoints:
         label = endpoint or "minimal"
         python = run / label / "bin" / "python"
