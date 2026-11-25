@@ -7950,12 +7950,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cauthlib%7C1.9.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fauthlib%2F1.9.1%2F sha256=235a0885a1e02cd4896ed34318781919adf249bc721dbe369134aae8514929da -->
-## authlib 1.9.1 (BSD-3-Clause)
+<!-- notice:start Python%7Cauthlib%7C1.9.10%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fauthlib%2F1.9.10%2F sha256=ed42c7a7bf57b348feb00db0aad83b81122d4924dbb6dcf29ac402158e69c726 -->
+## authlib 1.9.10 (BSD-3-Clause)
 
-Package: https://pypi.org/project/authlib/1.9.1/
+Package: https://pypi.org/project/authlib/1.9.10/
 
-License reference: https://pypi.org/pypi/authlib/1.9.1/json
+License reference: https://pypi.org/pypi/authlib/1.9.10/json
 
 ### Attribution Statements
 
@@ -7969,9 +7969,9 @@ Copyright (c) 2017, Hsiaoming Yang
 
 ### License Text
 
-#### authlib-1.9.1.dist-info/licenses/LICENSE
+#### authlib-1.9.10.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/authlib/1.9.1/ (authlib-1.9.1.dist-info/licenses/LICENSE)
+Source: https://pypi.org/project/authlib/1.9.10/ (authlib-1.9.10.dist-info/licenses/LICENSE)
 
 ````text
 BSD 3-Clause License
@@ -10442,12 +10442,12 @@ THE SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfastmcp%7C4.1.6%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp%2F4.1.6%2F sha256=280a75434cbc367b921cd315099b344456f0f3cb7de43e6e1f15b584f5ddd8b1 -->
-## fastmcp 4.1.6 (Apache-2.0)
+<!-- notice:start Python%7Cfastmcp%7C4.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp%2F4.2.4%2F sha256=1f919022ad9f286fce4ef255c24de243e1b95710c355ade82c77316cc5a4ac84 -->
+## fastmcp 4.2.4 (Apache-2.0)
 
-Package: https://pypi.org/project/fastmcp/4.1.6/
+Package: https://pypi.org/project/fastmcp/4.2.4/
 
-License reference: https://pypi.org/pypi/fastmcp/4.1.6/json
+License reference: https://pypi.org/pypi/fastmcp/4.2.4/json
 
 ### Attribution Statements
 
@@ -10459,9 +10459,9 @@ NA
 
 ### License Text
 
-#### fastmcp-4.1.6.dist-info/licenses/LICENSE
+#### fastmcp-4.2.4.dist-info/licenses/LICENSE
 
-Source: https://files.pythonhosted.org/packages/ed/66/c9281ada4033818d800870dbbd865a629ee871cdf0b8e74ffc598027689a/fastmcp-4.1.6-py3-none-any.whl#fastmcp-4.1.6.dist-info/licenses/LICENSE
+Source: https://pypi.org/project/fastmcp/4.2.4/ (fastmcp-4.2.4.dist-info/licenses/LICENSE)
 
 ````text
                                  Apache License
@@ -10669,12 +10669,12 @@ Source: https://files.pythonhosted.org/packages/ed/66/c9281ada4033818d800870dbbd
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfastmcp-slim%7C4.1.6%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp-slim%2F4.1.6%2F sha256=4474373fdc557179b0abf54ed7c9c95d87da57fcba7e3f364a7086d867ab63db -->
-## fastmcp-slim 4.1.6 (Apache-2.0)
+<!-- notice:start Python%7Cfastmcp-slim%7C4.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp-slim%2F4.2.4%2F sha256=75c81f6e751a808e7f6b14df972958583a9150979a7e0d857a3303b74c71a16e -->
+## fastmcp-slim 4.2.4 (Apache-2.0)
 
-Package: https://pypi.org/project/fastmcp-slim/4.1.6/
+Package: https://pypi.org/project/fastmcp-slim/4.2.4/
 
-License reference: https://pypi.org/pypi/fastmcp-slim/4.1.6/json
+License reference: https://pypi.org/pypi/fastmcp-slim/4.2.4/json
 
 ### Attribution Statements
 
@@ -10688,7 +10688,7 @@ NA
 
 #### LICENSE
 
-Source: https://raw.githubusercontent.com/jlowin/fastmcp/v4.1.6/LICENSE
+Source: https://raw.githubusercontent.com/jlowin/fastmcp/v4.2.4/LICENSE
 
 ````text
                                  Apache License
@@ -13168,12 +13168,12 @@ THE SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Clangchain%7C1.4.9%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain%2F1.4.9%2F sha256=37e9d7caa5a11ff9a28dcf932952d4113fb5727886ad19fce633c2232abcca68 -->
-## langchain 1.4.9 (MIT)
+<!-- notice:start Python%7Clangchain%7C1.5.2%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain%2F1.5.2%2F sha256=401cd156e935f59caf33223b822168cbfa621d64f695d4374fbb72aed070f752 -->
+## langchain 1.5.2 (MIT)
 
-Package: https://pypi.org/project/langchain/1.4.9/
+Package: https://pypi.org/project/langchain/1.5.2/
 
-License reference: https://pypi.org/pypi/langchain/1.4.9/json
+License reference: https://pypi.org/pypi/langchain/1.5.2/json
 
 ### Attribution Statements
 
@@ -13187,9 +13187,9 @@ Copyright (c) LangChain, Inc.
 
 ### License Text
 
-#### langchain-1.4.9.dist-info/licenses/LICENSE
+#### langchain-1.5.2.dist-info/licenses/LICENSE
 
-Source: https://files.pythonhosted.org/packages/39/35/d7af5ed4e82f8bb43b36460e72b6d43f4ac16626d79e31d25c49e6bee697/langchain-1.4.9-py3-none-any.whl#langchain-1.4.9.dist-info/licenses/LICENSE
+Source: https://pypi.org/project/langchain/1.5.2/ (langchain-1.5.2.dist-info/licenses/LICENSE)
 
 ````text
 MIT License
@@ -13266,12 +13266,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Clangchain-core%7C1.7.7%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain-core%2F1.7.7%2F sha256=6a28a75689b4b8b46011665c8e5e801ee522e48739e671d2517c9063fc7dc1cc -->
-## langchain-core 1.7.7 (MIT)
+<!-- notice:start Python%7Clangchain-core%7C1.8.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain-core%2F1.8.4%2F sha256=445824a96b250cc07976f4188d6aacff4d8ccaefdcfb66c0ef766cdf47e033e0 -->
+## langchain-core 1.8.4 (MIT)
 
-Package: https://pypi.org/project/langchain-core/1.7.7/
+Package: https://pypi.org/project/langchain-core/1.8.4/
 
-License reference: https://pypi.org/pypi/langchain-core/1.7.7/json
+License reference: https://pypi.org/pypi/langchain-core/1.8.4/json
 
 ### Attribution Statements
 
@@ -13285,9 +13285,9 @@ Copyright (c) LangChain, Inc.
 
 ### License Text
 
-#### langchain_core-1.7.7.dist-info/licenses/LICENSE
+#### langchain_core-1.8.4.dist-info/licenses/LICENSE
 
-Source: https://files.pythonhosted.org/packages/6b/f3/7a5831e2820239848e64cc0571adb3c0eba7010364fe3c2043cf630e4691/langchain_core-1.7.7-py3-none-any.whl#langchain_core-1.7.7.dist-info/licenses/LICENSE
+Source: https://pypi.org/project/langchain-core/1.8.4/ (langchain_core-1.8.4.dist-info/licenses/LICENSE)
 
 ````text
 MIT License
@@ -13413,12 +13413,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Clangchain-protocol%7C0.0.20%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain-protocol%2F0.0.20%2F sha256=6551a5c630686908a643910f33250ad157ed97db7a7fda386dcbbe8ea46db5d3 -->
-## langchain-protocol 0.0.20 (MIT)
+<!-- notice:start Python%7Clangchain-protocol%7C0.0.22%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Flangchain-protocol%2F0.0.22%2F sha256=a3234136e0078f1f7566b910ef4ec74b7531ff55c3c8c03961a36a51feb093dc -->
+## langchain-protocol 0.0.22 (MIT)
 
-Package: https://pypi.org/project/langchain-protocol/0.0.20/
+Package: https://pypi.org/project/langchain-protocol/0.0.22/
 
-License reference: https://pypi.org/pypi/langchain-protocol/0.0.20/json
+License reference: https://pypi.org/pypi/langchain-protocol/0.0.22/json
 
 ### Attribution Statements
 
@@ -13432,9 +13432,9 @@ Copyright (c) 2026 LangChain, Inc.
 
 ### License Text
 
-#### langchain_protocol-0.0.20.dist-info/licenses/LICENSE
+#### langchain_protocol-0.0.22.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/langchain-protocol/0.0.20/ (langchain_protocol-0.0.20.dist-info/licenses/LICENSE)
+Source: https://pypi.org/project/langchain-protocol/0.0.22/ (langchain_protocol-0.0.22.dist-info/licenses/LICENSE)
 
 ````text
 MIT License
@@ -36624,6 +36624,55 @@ SOFTWARE.
 
 <!-- notice:end -->
 
+<!-- notice:start Python%7Cpyyaml%7C6.0.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fpyyaml%2F6.0.4%2F sha256=5f7e3742cc1bfe2c3794cdfca72ea7c17148055f101e1e7509c280acc1ab8363 -->
+## pyyaml 6.0.4 (MIT)
+
+Package: https://pypi.org/project/pyyaml/6.0.4/
+
+License reference: https://pypi.org/pypi/pyyaml/6.0.4/json
+
+### Attribution Statements
+
+Registry author/contact: Kirill Simonov
+
+### Copyright Statements
+
+````text
+Copyright (c) 2017-2021 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+````
+
+### License Text
+
+#### pyyaml-6.0.4.dist-info/licenses/LICENSE
+
+Source: https://pypi.org/project/pyyaml/6.0.4/ (pyyaml-6.0.4.dist-info/licenses/LICENSE)
+
+````text
+Copyright (c) 2017-2021 Ingy döt Net
+Copyright (c) 2006-2016 Kirill Simonov
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is furnished to do
+so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+````
+
+<!-- notice:end -->
+
 <!-- notice:start Python%7Creferencing%7C0.37.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Freferencing%2F0.37.0%2F sha256=b91f5e50bd4ce3f28815a58bdd153e120401bb7581ce7dbfd30e77b4d156a37a -->
 ## referencing 0.37.0 (MIT)
 
@@ -37639,6 +37688,485 @@ Copyright (c) 2020 RustPython Team
 #### ruff-0.17.1.dist-info/licenses/LICENSE
 
 Source: https://pypi.org/project/ruff/0.17.1/ (ruff-0.17.1.dist-info/licenses/LICENSE)
+
+````text
+MIT License
+
+Copyright (c) 2022 Charles Marsh
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+end of terms and conditions
+
+The externally maintained libraries from which parts of the Software is derived
+are:
+
+- autoflake, licensed as follows:
+  """
+    Copyright (C) 2012-2018 Steven Myint
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of
+    this software and associated documentation files (the "Software"), to deal in
+    the Software without restriction, including without limitation the rights to
+    use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+    of the Software, and to permit persons to whom the Software is furnished to do
+    so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- autotyping, licensed as follows:
+  """
+    MIT License
+
+    Copyright (c) 2023 Jelle Zijlstra
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- Flake8, licensed as follows:
+  """
+    == Flake8 License (MIT) ==
+
+    Copyright (C) 2011-2013 Tarek Ziade <tarek@ziade.org>
+    Copyright (C) 2012-2016 Ian Cordasco <graffatcolmingov@gmail.com>
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of
+    this software and associated documentation files (the "Software"), to deal in
+    the Software without restriction, including without limitation the rights to
+    use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+    of the Software, and to permit persons to whom the Software is furnished to do
+    so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- flake8-eradicate, licensed as follows:
+  """
+    MIT License
+
+    Copyright (c) 2018 Nikita Sobolev
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- flake8-pyi, licensed as follows:
+  """
+    The MIT License (MIT)
+
+    Copyright (c) 2016 Łukasz Langa
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- flake8-simplify, licensed as follows:
+  """
+    MIT License
+
+    Copyright (c) 2020 Martin Thoma
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- isort, licensed as follows:
+  """
+    The MIT License (MIT)
+
+    Copyright (c) 2013 Timothy Edmund Crosley
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+  """
+
+- pygrep-hooks, licensed as follows:
+  """
+    Copyright (c) 2018 Anthony Sottile
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+  """
+
+- pycodestyle, licensed as follows:
+  """
+    Copyright © 2006-2009 Johann C. Rocholl <johann@rocholl.net>
+    Copyright © 2009-2014 Florent Xicluna <florent.xicluna@gmail.com>
+    Copyright © 2014-2020 Ian Lee <IanLee1521@gmail.com>
+
+    Licensed under the terms of the Expat License
+
+    Permission is hereby granted, free of charge, to any person
+    obtaining a copy of this software and associated documentation files
+    (the "Software"), to deal in the Software without restriction,
+    including without limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of the Software,
+    and to permit persons to whom the Software is furnished to do so,
+    subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+    BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+    ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- pydocstyle, licensed as follows:
+  """
+    Copyright (c) 2012 GreenSteam, <http://greensteam.dk/>
+
+    Copyright (c) 2014-2020 Amir Rachum, <http://amir.rachum.com/>
+
+    Copyright (c) 2020 Sambhav Kothari, <https://github.com/samj1912>
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of
+    this software and associated documentation files (the "Software"), to deal in
+    the Software without restriction, including without limitation the rights to
+    use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+    of the Software, and to permit persons to whom the Software is furnished to do
+    so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- Pyflakes, licensed as follows:
+  """
+    Copyright 2005-2011 Divmod, Inc.
+    Copyright 2013-2014 Florent Xicluna
+
+    Permission is hereby granted, free of charge, to any person obtaining
+    a copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be
+    included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+    NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+    LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+    WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+  """
+
+- Pyright, licensed as follows:
+  """
+    MIT License
+
+    Pyright - A static type checker for the Python language
+    Copyright (c) Microsoft Corporation. All rights reserved.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE
+  """
+
+- pyupgrade, licensed as follows:
+  """
+    Copyright (c) 2017 Anthony Sottile
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+  """
+
+- rome/tools, licensed under the MIT license:
+  """
+    MIT License
+
+    Copyright (c) Rome Tools, Inc. and its affiliates.
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- RustPython, licensed as follows:
+  """
+    MIT License
+
+    Copyright (c) 2020 RustPython Team
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
+  """
+
+- rust-analyzer/text-size, licensed under the MIT license:
+  """
+    Permission is hereby granted, free of charge, to any
+    person obtaining a copy of this software and associated
+    documentation files (the "Software"), to deal in the
+    Software without restriction, including without
+    limitation the rights to use, copy, modify, merge,
+    publish, distribute, sublicense, and/or sell copies of
+    the Software, and to permit persons to whom the Software
+    is furnished to do so, subject to the following
+    conditions:
+
+    The above copyright notice and this permission notice
+    shall be included in all copies or substantial portions
+    of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+    ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+    TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+    PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+    SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+    OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+    IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+  """
+````
+
+<!-- notice:end -->
+
+<!-- notice:start Python%7Cruff%7C0.17.6%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fruff%2F0.17.6%2F sha256=a1c17c8620cb05a58469d1fbe19bd2c5b93a2d659453121295d91729ea3b2197 -->
+## ruff 0.17.6 (MIT)
+
+Package: https://pypi.org/project/ruff/0.17.6/
+
+License reference: https://pypi.org/pypi/ruff/0.17.6/json
+
+### Attribution Statements
+
+Registry author/contact: "Astral Software Inc." <hey@astral.sh>
+
+### Copyright Statements
+
+````text
+Copyright (c) 2022 Charles Marsh
+Copyright (C) 2012-2018 Steven Myint
+Copyright (c) 2023 Jelle Zijlstra
+Copyright (C) 2011-2013 Tarek Ziade <tarek@ziade.org>
+Copyright (C) 2012-2016 Ian Cordasco <graffatcolmingov@gmail.com>
+Copyright (c) 2018 Nikita Sobolev
+Copyright (c) 2016 Łukasz Langa
+Copyright (c) 2020 Martin Thoma
+Copyright (c) 2013 Timothy Edmund Crosley
+Copyright (c) 2018 Anthony Sottile
+Copyright © 2006-2009 Johann C. Rocholl <johann@rocholl.net>
+Copyright © 2009-2014 Florent Xicluna <florent.xicluna@gmail.com>
+Copyright © 2014-2020 Ian Lee <IanLee1521@gmail.com>
+Copyright (c) 2012 GreenSteam, <http://greensteam.dk/>
+Copyright (c) 2014-2020 Amir Rachum, <http://amir.rachum.com/>
+Copyright (c) 2020 Sambhav Kothari, <https://github.com/samj1912>
+Copyright 2005-2011 Divmod, Inc.
+Copyright 2013-2014 Florent Xicluna
+Copyright (c) Microsoft Corporation. All rights reserved.
+Copyright (c) 2017 Anthony Sottile
+Copyright (c) Rome Tools, Inc. and its affiliates.
+Copyright (c) 2020 RustPython Team
+````
+
+### License Text
+
+#### ruff-0.17.6/LICENSE
+
+Source: https://files.pythonhosted.org/packages/df/8e/6929d337aa5380aafc7355f3149f3ccfe55cba5fdd34a045697ebaceb5a0/ruff-0.17.6.tar.gz#ruff-0.17.6/LICENSE
 
 ````text
 MIT License
@@ -50932,12 +51460,12 @@ Source: https://pypi.org/project/tzdata/2026.5/ (tzdata-2026.5.dist-info/license
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cuncalled-for%7C0.4.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Funcalled-for%2F0.4.1%2F sha256=0f2a031f52004eb1e2b3df255e08de16413a6ae0152c5039f483b7093b52beb0 -->
-## uncalled-for 0.4.1 (MIT)
+<!-- notice:start Python%7Cuncalled-for%7C0.6.2%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Funcalled-for%2F0.6.2%2F sha256=67c62e5415fae3e2520613ca1ef703098eab328859ecdaa375ecd045418c4605 -->
+## uncalled-for 0.6.2 (MIT)
 
-Package: https://pypi.org/project/uncalled-for/0.4.1/
+Package: https://pypi.org/project/uncalled-for/0.6.2/
 
-License reference: https://pypi.org/pypi/uncalled-for/0.4.1/json
+License reference: https://pypi.org/pypi/uncalled-for/0.6.2/json
 
 ### Attribution Statements
 
@@ -50951,9 +51479,9 @@ Copyright (c) 2025 Chris Guidry.
 
 ### License Text
 
-#### uncalled_for-0.4.1.dist-info/licenses/LICENSE
+#### uncalled_for-0.6.2.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/uncalled-for/0.4.1/ (uncalled_for-0.4.1.dist-info/licenses/LICENSE)
+Source: https://pypi.org/project/uncalled-for/0.6.2/ (uncalled_for-0.6.2.dist-info/licenses/LICENSE)
 
 ````text
 # Released under MIT License
