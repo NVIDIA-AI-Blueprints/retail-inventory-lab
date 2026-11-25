@@ -63,7 +63,7 @@ SPDX-License-Identifier: Apache-2.0
         gap: 0.75rem;
         pointer-events: none;
       }
-      .judge-blocked-toast {
+      .blocked-toast {
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto;
         gap: 0.25rem;
@@ -77,7 +77,7 @@ SPDX-License-Identifier: Apache-2.0
         pointer-events: auto;
         animation: toast-enter 160ms ease-out;
       }
-      .judge-blocked-toast__open {
+      .blocked-toast__open {
         display: grid;
         width: 100%;
         min-width: 0;
@@ -85,19 +85,21 @@ SPDX-License-Identifier: Apache-2.0
         gap: 0.75rem;
         padding: 0.5rem;
         border-radius: 0.5rem;
+        height: auto !important;
         color: inherit;
         text-align: left;
+        white-space: normal;
       }
-      .judge-blocked-toast__open:hover { background: #fff1f2; }
-      .judge-blocked-toast__open:disabled { cursor: default; }
-      .judge-blocked-toast__open:disabled:hover { background: transparent; }
-      .dark .judge-blocked-toast__open:hover { background: rgb(239 68 68 / 0.1); }
-      .dark .judge-blocked-toast {
+      .blocked-toast__open:hover { background: #fff1f2; }
+      .blocked-toast__open:disabled { cursor: default; }
+      .blocked-toast__open:disabled:hover { background: transparent; }
+      .dark .blocked-toast__open:hover { background: rgb(239 68 68 / 0.1); }
+      .dark .blocked-toast {
         border-color: rgb(239 68 68 / 0.35);
         background: #272020;
         color: #f8fafc;
       }
-      .judge-blocked-toast__indicator {
+      .blocked-toast__indicator {
         width: 0.75rem;
         height: 0.75rem;
         margin-top: 0.2rem;
@@ -105,10 +107,10 @@ SPDX-License-Identifier: Apache-2.0
         background: #ef4444;
         box-shadow: 0 0 6px rgb(239 68 68 / 0.5);
       }
-      .judge-blocked-toast__title { display: block; margin: 0; font-size: 0.875rem; font-weight: 700; }
-      .judge-blocked-toast__message { display: block; margin: 0.25rem 0 0; color: #64748b; font-size: 0.75rem; line-height: 1.25rem; }
-      .dark .judge-blocked-toast__message { color: #cbd5e1; }
-      .judge-blocked-toast__close {
+      .blocked-toast__title { display: block; margin: 0; font-size: 0.875rem; font-weight: 700; }
+      .blocked-toast__message { display: block; margin: 0.25rem 0 0; overflow-wrap: anywhere; color: #64748b; font-size: 0.75rem; line-height: 1.25rem; }
+      .dark .blocked-toast__message { color: #cbd5e1; }
+      .blocked-toast__close {
         margin: 0.25rem 0.25rem 0 0;
         padding: 0.125rem 0.375rem;
         border-radius: 0.25rem;
@@ -116,14 +118,14 @@ SPDX-License-Identifier: Apache-2.0
         font-size: 1.125rem;
         line-height: 1;
       }
-      .judge-blocked-toast__close:hover { background: #f1f5f9; color: #1e1e1e; }
-      .dark .judge-blocked-toast__close:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
+      .blocked-toast__close:hover { background: #f1f5f9; color: #1e1e1e; }
+      .dark .blocked-toast__close:hover { background: rgb(255 255 255 / 0.1); color: #fff; }
       @keyframes toast-enter {
         from { opacity: 0; transform: translateY(-0.5rem); }
         to { opacity: 1; transform: translateY(0); }
       }
       @media (prefers-reduced-motion: reduce) {
-        .judge-blocked-toast { animation: none; }
+        .blocked-toast { animation: none; }
       }
       body.kanban-active,
       body.lineage-active {
@@ -181,9 +183,9 @@ SPDX-License-Identifier: Apache-2.0
       #kanban-board button[data-experiment-id]:focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
       #board-feedback { flex: 0 0 auto; min-height: 1.5rem; color: #475569; font-size: 0.75rem; }
       .dark #board-feedback { color: #94a3b8; }
-      #experiment-dispatch [hidden] { display: none; }
-      #experiment-dispatch form { width: 100%; }
-      #experiment-dispatch textarea,
+      #experiment-move [hidden] { display: none; }
+      #experiment-move form { width: 100%; }
+      #experiment-move textarea,
       .conversation-composer textarea {
         width: 100%;
         min-width: 0;
@@ -193,8 +195,8 @@ SPDX-License-Identifier: Apache-2.0
         background: transparent;
         font-size: 0.875rem;
       }
-      #experiment-dispatch :disabled { cursor: wait; opacity: 0.6; }
-      #experiment-dispatch :focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
+      #experiment-move :disabled { cursor: wait; opacity: 0.6; }
+      #experiment-move :focus-visible { outline: 2px solid #76b900; outline-offset: 2px; }
       .dark #kanban-board > section { background: rgb(255 255 255 / 0.035); }
       #kanban-board > section > header { flex: 0 0 auto; margin-bottom: 0.75rem; padding: 0 0.25rem 0.25rem; }
       #kanban-board > section > header h2 { flex: 1; font-size: 0.875rem; font-weight: 600; }
@@ -333,11 +335,6 @@ SPDX-License-Identifier: Apache-2.0
         background: #f59e0b;
         animation: activity-led-approval-flash 1s ease-in-out infinite;
       }
-      .activity-led.activity-led--judging {
-        border-color: #2563eb;
-        background: #3b82f6;
-        box-shadow: 0 0 6px rgb(59 130 246 / 0.45);
-      }
       .activity-led.activity-led--blocked {
         border-color: #dc2626;
         background: #ef4444;
@@ -361,6 +358,19 @@ SPDX-License-Identifier: Apache-2.0
         color: #94a3b8;
         font-size: 0.75rem;
       }
+      #kanban-board button[data-experiment-id] > span.experiment-card__blocked {
+        display: -webkit-box;
+        margin-top: 0.5rem;
+        overflow: hidden;
+        color: #b91c1c;
+        font-size: 0.75rem;
+        font-weight: 600;
+        line-height: 1rem;
+        overflow-wrap: anywhere;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+      }
+      .dark #kanban-board button[data-experiment-id] > span.experiment-card__blocked { color: #f87171; }
       #leaderboard-view > div:first-child {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -433,15 +443,8 @@ SPDX-License-Identifier: Apache-2.0
       .metric-evolution-chart .experiment-point:focus circle:last-of-type { stroke: #76b900; stroke-width: 4; }
       .metric-evolution-chart .point-label { fill: #334155; font-size: 0.6875rem; font-weight: 600; pointer-events: none; }
       .dark .metric-evolution-chart .point-label { fill: #cbd5e1; }
-      .metric-evolution-chart .running-halo { fill: none; stroke: #76b900; stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: cost-pulse 1.8s ease-out infinite; }
-      .metric-evolution-chart .judging-halo { fill: none; stroke: #3b82f6; stroke-width: 3; }
-      .metric-evolution-chart .blocked-halo { fill: none; stroke: #ef4444; stroke-width: 3; }
       .metric-evolution-chart .axis-label { fill: #64748b; font-size: 0.75rem; font-weight: 600; }
       .dark .metric-evolution-chart .axis-label { fill: #94a3b8; }
-      @keyframes cost-pulse {
-        0% { opacity: 0.9; transform: scale(0.72); }
-        80%, 100% { opacity: 0; transform: scale(1.25); }
-      }
       .metric-evolution-ranking { display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: rgb(255 255 255 / 0.92); }
       .dark .metric-evolution-ranking { border-color: rgb(255 255 255 / 0.1); background: rgb(30 30 30 / 0.92); }
       .metric-evolution-ranking__header { flex: 0 0 auto; padding: 1rem; border-bottom: 1px solid #e2e8f0; }
@@ -554,6 +557,7 @@ SPDX-License-Identifier: Apache-2.0
       .conversation-message[data-author="developer"] { --message-color: #2563eb; --message-rgb: 37 99 235; }
       .conversation-message[data-author="evaluator"] { --message-color: #7c3aed; --message-rgb: 124 58 237; }
       .conversation-message[data-author="judge"] { --message-color: #b45309; --message-rgb: 180 83 9; }
+      .conversation-message[data-author="arena"] { --message-color: #0f766e; --message-rgb: 15 118 110; }
       .conversation-message--user { flex-direction: row-reverse; }
       .conversation-message__avatar { width: 2.25rem; height: 2.25rem; flex-shrink: 0; border-radius: 50%; }
       .conversation-message__author { color: var(--message-color); }
@@ -620,6 +624,7 @@ SPDX-License-Identifier: Apache-2.0
       .dark .conversation-message[data-author="developer"] { --message-color: #93c5fd; }
       .dark .conversation-message[data-author="evaluator"] { --message-color: #c4b5fd; }
       .dark .conversation-message[data-author="judge"] { --message-color: #fcd34d; }
+      .dark .conversation-message[data-author="arena"] { --message-color: #5eead4; }
       .dark .conversation-message__bubble { border-color: rgb(var(--message-rgb) / 0.35); background: rgb(var(--message-rgb) / 0.08); }
       .dark .conversation-message--user .conversation-message__bubble { border-color: rgb(118 185 0 / 0.3); background: rgb(118 185 0 / 0.1); }
       @media (prefers-reduced-motion: reduce) { .conversation-message__spinner { animation: none; } }
@@ -719,19 +724,19 @@ SPDX-License-Identifier: Apache-2.0
       </div>
     </dialog>
 
-    <dialog id="experiment-dispatch" aria-labelledby="dispatch-title" aria-describedby="dispatch-experiment"
+    <dialog id="experiment-move" aria-labelledby="move-title" aria-describedby="move-experiment"
       class="m-auto w-[calc(100vw-2rem)] max-w-xl rounded-2xl border border-slate-200 bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-black/50 dark:border-white/10 dark:bg-[#1e1e1e] dark:text-slate-100">
       <form>
-        <h2 id="dispatch-title" class="text-lg font-semibold"></h2>
-        <p id="dispatch-experiment" data-dispatch-experiment class="mt-2 text-sm text-slate-500 dark:text-slate-400"></p>
+        <h2 id="move-title" class="text-lg font-semibold"></h2>
+        <p id="move-experiment" data-move-experiment class="mt-2 text-sm text-slate-500 dark:text-slate-400"></p>
         <div class="mt-5">
-          <label for="dispatch-message" class="mb-2 block text-sm font-medium">Message <span class="font-normal text-slate-400">(optional)</span></label>
-          <textarea id="dispatch-message" name="message" rows="5" placeholder="Add to the experiment conversation."></textarea>
+          <label for="move-message" class="mb-2 block text-sm font-medium">Message <span class="font-normal text-slate-400">(optional)</span></label>
+          <textarea id="move-message" name="message" rows="5" placeholder="Add to the experiment conversation."></textarea>
         </div>
-        <p data-evaluation-policy class="mt-5 break-words text-sm text-slate-500 dark:text-slate-400" hidden></p>
-        <p data-dispatch-feedback class="mt-3 min-h-5 text-sm text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
+        <p data-move-note class="mt-5 break-words text-sm text-slate-500 dark:text-slate-400" hidden></p>
+        <p data-move-feedback class="mt-3 min-h-5 text-sm text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
         <div class="mt-5 flex flex-wrap justify-end gap-3">
-          <button type="button" data-cancel-dispatch class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10">Cancel</button>
+          <button type="button" data-cancel-move class="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10">Cancel</button>
           <button type="submit" class="rounded-lg bg-nvidia px-4 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"></button>
         </div>
       </form>

@@ -5,21 +5,26 @@
 
 from __future__ import annotations
 
-from ....config import SubagentConfig
+from ....config import EvaluationConfig, SubagentConfig
 from .acp import ACPSubagentBackend
+from .evaluation import EvaluationProcessBackend
 from .protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentBackend,
+    SubagentMcpServer,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
 )
 
 
 def build_subagent_backend(name: str, config: SubagentConfig, description: str) -> SubagentBackend:
-    """Create a backend object for one configured subagent."""
+    """Create the backend that a subagent's configuration type selects."""
+    if isinstance(config, EvaluationConfig):
+        return EvaluationProcessBackend(name=name, config=config, description=description)
     return ACPSubagentBackend(name=name, config=config, description=description)
 
 
@@ -33,11 +38,14 @@ def build_subagent_backends(
 
 __all__ = [
     "ACPSubagentBackend",
+    "EvaluationProcessBackend",
     "SubagentActivitySink",
     "SubagentActivityUpdate",
     "SubagentBackend",
+    "SubagentMcpServer",
     "SubagentReconciliation",
     "SubagentReconciliationAction",
+    "SubagentSessionContext",
     "SubagentStatus",
     "SubagentTurnResult",
     "build_subagent_backend",

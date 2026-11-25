@@ -48,7 +48,10 @@
     return compareIds(left, right);
   }
 
-  const eligible = (experiment, definitions) => rankedDefinitions(definitions)
+  // Only experiments that finished in Success are ranked and plotted.
+  const isSuccessful = (experiment) => experiment.status === "SUCCESS";
+
+  const eligible = (experiment, definitions) => isSuccessful(experiment) && rankedDefinitions(definitions)
     .some((definition) => hasValue(experiment, definition.key));
 
   function metricMarkup(experiment, definitions) {
@@ -65,7 +68,8 @@
 
   function preparePlot(nodes, links, definitions) {
     const definition = primaryDefinition(definitions);
-    const points = definition ? nodes.filter((node) => hasValue(node.data, definition.key)) : [];
+    const successful = nodes.filter((node) => isSuccessful(node.data));
+    const points = definition ? successful.filter((node) => hasValue(node.data, definition.key)) : [];
     const ids = new Set(points.map((node) => node.data.id));
     const ranked = definition
       ? [...points].sort((left, right) => compareMetric(left.data, right.data, definition) || compareIds(left.data, right.data))
@@ -78,6 +82,8 @@
     return {
       definition,
       points,
+      // Successful experiments without the primary metric.
+      omitted: successful.length - points.length,
       ranked,
       winner: ranked[0] ?? null,
       links: links.filter((link) => ids.has(link.source.data.id) && ids.has(link.target.data.id)),
@@ -87,9 +93,9 @@
       accessibleName: definition
         ? `${axisLabel(definition)} by experiment generation. ${directionHint(definition)}.`
         : "Unranked metric evolution",
-      emptyTitle: definition ? `No ${definition.label} results yet` : "No primary metric configured",
+      emptyTitle: definition ? `No successful ${definition.label} results yet` : "No primary metric configured",
       emptyDescription: definition
-        ? `Record ${definition.label} on an experiment to place it on the evolution plot.`
+        ? `Experiments appear on the evolution plot once they finish in Success with ${definition.label} recorded.`
         : "Experiments are unranked while the metric catalog is empty.",
     };
   }

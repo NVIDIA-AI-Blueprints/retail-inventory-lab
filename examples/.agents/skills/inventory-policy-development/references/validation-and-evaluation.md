@@ -87,13 +87,11 @@ sufficient; legacy manifests remain supported. Export a real directory of
 regular files and real subdirectories, with no symlinks in the handoff path or
 contents. Verify the copied/exported candidate reloads with its nested assets.
 Leave official metrics pending.
-The judge then calls
-`dispatch_experiment(experiment_id=..., subagent="evaluator")` without selecting
-input paths. Developer jobs use that same tool with `subagent="developer"` and
-optional `message` and `thread_id`. Messages become part of the experiment
-conversation shared with workers and the judge; evaluation ignores its prose.
-Dispatch and finalization remain
-manager/judge work.
+Arena then runs official evaluation without selecting input paths. Developer
+work starts when the manager moves the experiment to `DEVELOP` with an optional
+`message`. Messages become part of the experiment conversation shared with
+workers and the judge; evaluation ignores its prose. Moving and finishing
+experiments remain manager and judge work.
 
 The official worker is a deterministic process. The default adapter hashes the root
 `evaluation/` directory and fixed policy folder, excluding prior `eval/` outputs

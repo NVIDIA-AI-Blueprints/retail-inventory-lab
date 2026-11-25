@@ -11,15 +11,19 @@ from dataclasses import dataclass
 
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
 from .models import SubagentJob, SubagentJobStatus
-from .runner import (
-    BackendObserved,
-    GetSubagentJob,
-    SubagentJobRunner,
-    UpdateSubagentLifecycle,
-)
+from .runner import BackendObserved, SubagentJobRunner, UpdateSubagentLifecycle
 from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
+_UNSAVED_DISPATCH_REASON = (
+    "Experiment dispatch may have stopped before its board state was saved. "
+    "Retry this work by moving the experiment."
+)
+_ACTION_STATUSES = {
+    SubagentReconciliationAction.INTERRUPT: SubagentJobStatus.INTERRUPTED,
+    SubagentReconciliationAction.CANCEL: SubagentJobStatus.CANCELLED,
+    SubagentReconciliationAction.FAIL: SubagentJobStatus.FAIL,
+}
 
 
 @dataclass(slots=True)
@@ -28,7 +32,6 @@ class SubagentServiceReconciler:
 
     backends: dict[str, SubagentBackend]
     list_jobs: Callable[[bool], list[SubagentJob]]
-    get_job: GetSubagentJob
     update_lifecycle: UpdateSubagentLifecycle
     task_manager: RunTaskManager
     runner: SubagentJobRunner
@@ -46,10 +49,7 @@ class SubagentServiceReconciler:
             backend = self.backends.get(job.subagent)
             if backend is None:
                 reason = f"Configured backend '{job.subagent}' no longer exists; recovery is impossible."
-                self.update_lifecycle(
-                    job.run_id,
-                    BackendObserved(status=SubagentJobStatus.FAIL, response=reason),
-                )
+                self.update_lifecycle(job.run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=reason))
                 stats["unrecoverable"] += 1
                 stats["fail"] += 1
                 _LOGGER.error(
@@ -64,7 +64,6 @@ class SubagentServiceReconciler:
                 if (
                     job.status is SubagentJobStatus.PENDING
                     and not job.submission_started
-                    and job.remote_job_id is None
                     and isinstance(experiment_id, str)
                     and experiment_id.strip()
                 ):
@@ -72,10 +71,7 @@ class SubagentServiceReconciler:
                     # update. A restart cannot prove that dispatch finished.
                     outcome = SubagentReconciliation(
                         action=SubagentReconciliationAction.INTERRUPT,
-                        reason=(
-                            "Experiment dispatch may have stopped before its board state was saved. "
-                            "The judge must retry this work through experiment dispatch."
-                        ),
+                        reason=_UNSAVED_DISPATCH_REASON,
                     )
                 else:
                     # Backends own recovery for submitted and standalone work.
@@ -83,25 +79,17 @@ class SubagentServiceReconciler:
             except Exception as exc:
                 _LOGGER.exception("Backend reconciliation failed for subagent job %s.", job.run_id)
                 reason = f"backend reconciliation failed: {exc}"
-                self.update_lifecycle(
-                    job.run_id,
-                    BackendObserved(status=SubagentJobStatus.FAIL, response=reason),
-                )
+                self.update_lifecycle(job.run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=reason))
                 stats["fail"] += 1
                 continue
 
-            # Perform the outcome requested by the backend
             await self._apply_outcome(job, backend, outcome)
-            _LOGGER.info(
-                "Reconciled subagent job %s with action %s.",
-                job.run_id,
-                outcome.action.value,
-            )
+            _LOGGER.info("Reconciled subagent job %s with action %s.", job.run_id, outcome.action.value)
 
             # Keep aggregate startup diagnostics separate from each job's durable result.
             stats[outcome.action.value.lower()] += 1
             stats["reconciled"] += 1
-            if outcome.action in {SubagentReconciliationAction.MONITOR, SubagentReconciliationAction.REDISPATCH}:
+            if outcome.action is SubagentReconciliationAction.REDISPATCH:
                 stats["scheduled"] += 1
         return stats
 
@@ -113,105 +101,26 @@ class SubagentServiceReconciler:
     ) -> None:
         """Route a typed reconciliation decision to its action handler."""
         match outcome.action:
-            case SubagentReconciliationAction.INTERRUPT:
-                self._apply_interrupt(job, outcome)
-            case SubagentReconciliationAction.CANCEL:
-                self._apply_cancel(job, outcome)
-            case SubagentReconciliationAction.FAIL:
-                self._apply_fail(job, outcome)
             case SubagentReconciliationAction.COMPLETE:
-                self._apply_complete(job, backend, outcome)
+                if outcome.result is None:
+                    self.update_lifecycle(
+                        job.run_id,
+                        BackendObserved(
+                            status=SubagentJobStatus.FAIL,
+                            response="Backend returned COMPLETE without a result.",
+                        ),
+                    )
+                    return
+                self.runner.finish_job(job.run_id, backend, outcome.result)
             case SubagentReconciliationAction.REDISPATCH:
-                await self._apply_redispatch(job, backend, outcome)
-            case SubagentReconciliationAction.MONITOR:
-                self._apply_monitor(job, backend, outcome)
-
-    def _apply_interrupt(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.update_lifecycle(
-            job.run_id,
-            BackendObserved(status=SubagentJobStatus.INTERRUPTED, response=outcome.reason),
-        )
-
-    def _apply_cancel(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.update_lifecycle(
-            job.run_id,
-            BackendObserved(status=SubagentJobStatus.CANCELLED, response=outcome.reason),
-        )
-
-    def _apply_fail(self, job: SubagentJob, outcome: SubagentReconciliation) -> None:
-        self.update_lifecycle(
-            job.run_id,
-            BackendObserved(status=SubagentJobStatus.FAIL, response=outcome.reason),
-        )
-
-    def _apply_complete(
-        self,
-        job: SubagentJob,
-        backend: SubagentBackend,
-        outcome: SubagentReconciliation,
-    ) -> None:
-        if outcome.result is None:
-            self.update_lifecycle(
-                job.run_id,
-                BackendObserved(
-                    status=SubagentJobStatus.FAIL,
-                    response="Backend returned COMPLETE without a result.",
-                ),
-            )
-            return
-        self.runner.finish_job(job.run_id, backend, outcome.result)
-
-    async def _apply_redispatch(
-        self,
-        job: SubagentJob,
-        backend: SubagentBackend,
-        outcome: SubagentReconciliation,
-    ) -> None:
-        thread_id = outcome.thread_id or job.thread_id
-        if thread_id is None:
-            thread_id = await backend.new()
-        if job.thread_id != thread_id:
-            self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
-        self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend, thread_id))
-
-    def _apply_monitor(
-        self,
-        job: SubagentJob,
-        backend: SubagentBackend,
-        outcome: SubagentReconciliation,
-    ) -> None:
-        if not outcome.thread_id or not outcome.remote_job_id:
-            self.update_lifecycle(
-                job.run_id,
-                BackendObserved(
-                    status=SubagentJobStatus.FAIL,
-                    response="Backend returned MONITOR without durable identifiers.",
-                ),
-            )
-            return
-        current_job = self.get_job(job.run_id)
-        status = (
-            SubagentJobStatus.RUNNING
-            if current_job.status is SubagentJobStatus.PENDING
-            and outcome.backend_status == SubagentJobStatus.RUNNING.value
-            else None
-        )
-        recovered_job = self.update_lifecycle(
-            job.run_id,
-            BackendObserved(
-                thread_id=outcome.thread_id,
-                remote_job_id=outcome.remote_job_id,
-                status=status,
-            ),
-        )
-        self.task_manager.schedule(job.run_id, self._monitor_job(recovered_job, backend))
-
-    async def _monitor_job(self, job: SubagentJob, backend: SubagentBackend) -> None:
-        if job.thread_id is None or job.remote_job_id is None:
-            raise ValueError(f"Recovered job lacks durable identifiers: {job.run_id}")
-        await self.runner.watch_job(
-            job.run_id,
-            backend,
-            backend.remote_job_result(job.thread_id, job.remote_job_id),
-            acquire_capacity=True,
-        )
+                thread_id = outcome.thread_id or job.thread_id
+                if thread_id is None:
+                    thread_id = await backend.new()
+                if job.thread_id != thread_id:
+                    self.update_lifecycle(job.run_id, BackendObserved(thread_id=thread_id))
+                self.task_manager.schedule(job.run_id, self.runner.run_job(job.run_id, backend))
+            case _:
+                self.update_lifecycle(
+                    job.run_id,
+                    BackendObserved(status=_ACTION_STATUSES[outcome.action], response=outcome.reason),
+                )

@@ -35,7 +35,7 @@ def test_acp_invoke_builds_developer_context_once(monkeypatch: pytest.MonkeyPatc
         thread_id="session-1",
         prompt="Train a simple policy.",
         launch_metadata={
-            "experiment_job_role": "developer",
+            "experiment_stage": "DEVELOP",
             "experiment_id": "experiment-1",
             "run_dir": "runs/simple-policy",
             "src_dir": "src/simple-policy",
@@ -107,15 +107,17 @@ def test_acp_invoke_receives_ordered_conversation_with_authors(monkeypatch: pyte
     assert job.prompt == ""
 
 
-@pytest.mark.parametrize("role", ["reviewer", "developer"])
-def test_acp_invoke_uses_job_role_for_custom_backend(role: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Role instructions follow the job even when the configured name differs."""
+@pytest.mark.parametrize("stage", ["DEVELOP", "EVALUATE", None])
+def test_acp_invoke_follows_the_job_stage_for_any_backend_name(
+    stage: str | None, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stage instructions follow the job's saved stage, never the configured backend name."""
     backend = _acp_backend(name="policy-worker")
     job = SubagentJob(
         subagent="policy-worker",
         thread_id="session-1",
         prompt="Inspect this project.",
-        launch_metadata={"experiment_job_role": role, "run_dir": "runs/candidate"},
+        launch_metadata={"run_dir": "runs/candidate", **({} if stage is None else {"experiment_stage": stage})},
     )
     prompt = AsyncMock()
     monkeypatch.setattr(ACPSubagentBackend, "prompt", prompt)
@@ -123,8 +125,8 @@ def test_acp_invoke_uses_job_role_for_custom_backend(role: str, monkeypatch: pyt
     asyncio.run(backend.invoke(job))
 
     message = prompt.await_args.args[1]
-    assert message.startswith(f"You are a {role} agent")
-    assert ("Publish the final model" in message) == (role == "developer")
+    assert message.startswith("You are a policy-worker agent")
+    assert ("Publish the final model" in message) == (stage == "DEVELOP")
     assert "runs/candidate" in message
 
 

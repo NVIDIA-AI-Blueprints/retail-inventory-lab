@@ -5,9 +5,8 @@
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..experiments import Experiment, ExperimentSubagent
+from ..experiments import Experiment, ExperimentStatus
 from ..experiments.conversation import ConversationMessage
-from ..inbox import JudgeInboxItem
 from ..subagents import SubagentActivity, SubagentJob
 
 
@@ -18,7 +17,7 @@ class ServiceStatus(BaseModel):
 
 
 class ExperimentSummary(Experiment):
-    """Experiment record with current worker and judge activity."""
+    """Experiment record with its live work, review, block, and approval state."""
 
     is_running: bool = False
     is_judging: bool = False
@@ -27,26 +26,25 @@ class ExperimentSummary(Experiment):
 
 
 class ExperimentActivity(BaseModel):
-    """Experiment conversation, artifacts, and linked worker executions."""
+    """Experiment conversation, artifacts, and the runs of each agent stage."""
 
     experiment: ExperimentSummary
     messages: list[ConversationMessage] = Field(default_factory=list)
-    developer_jobs: list[SubagentJob]
+    developer_jobs: list[SubagentJob] = Field(default_factory=list)
     evaluator_jobs: list[SubagentJob] = Field(default_factory=list)
-    blocked_judge_items: list[JudgeInboxItem]
+    judge_jobs: list[SubagentJob] = Field(default_factory=list)
     plan_markdown: str | None = None
     report_markdown: str | None = None
 
 
-class ExperimentDispatch(BaseModel):
-    """Select a worker and optionally add instructions to the conversation."""
+class ExperimentMove(BaseModel):
+    """Move an experiment to a column, optionally adding a message for its next run."""
 
     model_config = ConfigDict(extra="forbid")
 
-    subagent: ExperimentSubagent
+    column: ExperimentStatus
     message: str | None = None
     message_id: str | None = None
-    thread_id: str | None = None
 
 
 class ExperimentMessageCreate(BaseModel):
@@ -58,19 +56,17 @@ class ExperimentMessageCreate(BaseModel):
     message_id: str | None = None
 
 
-class ExperimentDispatchReceipt(BaseModel):
-    """Acknowledge asynchronous work with the persisted experiment and job."""
+class ExperimentMoveReceipt(BaseModel):
+    """The moved experiment and the run its new column started, if any."""
 
-    experiment: Experiment
-    job: SubagentJob
-    message: str
+    experiment: ExperimentSummary
+    job: SubagentJob | None = None
 
 
 class SubagentJobDetail(BaseModel):
-    """Persisted subagent execution and its judge lifecycle state."""
+    """Persisted subagent execution and its activity."""
 
     job: SubagentJob
-    judge: JudgeInboxItem | None = None
     activity: list[SubagentActivity] = Field(default_factory=list)
     # Unanswered requests can be older than the latest activity page.
     pending_permissions: list[SubagentActivity] = Field(default_factory=list)

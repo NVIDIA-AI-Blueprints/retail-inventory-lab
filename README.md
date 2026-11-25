@@ -15,9 +15,9 @@ before real-world deployment.
 
 The blueprint consists of two components:
 
-- **[Arena](inventory-arena/README.md)** orchestrates AI-agent experiments,
-  developer workers, and an automated judge, with a Dashboard for tracking
-  progress and results.
+- **[Arena](inventory-arena/README.md)** orchestrates AI-agent experiments
+  through development, official evaluation, and a read-only judge review, with
+  a Dashboard for tracking progress and results.
 - **[Inventory Lab](inventory-lab/README.md)** provides GPU-native inventory
   simulation, policy training interfaces, and Monte Carlo evaluation.
 
@@ -39,7 +39,7 @@ and copyright attributions.
 curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
 ```
 
-**Configure its judge and developer credentials:**
+**Configure its developer and judge agents and their credentials:**
 
 ```bash
 inventory-arena edit config
@@ -102,20 +102,22 @@ Exact replay also requires a fixed execution topology and runtime; see
 ![A manager plans an inventory policy experiment, developer agents build candidate policies, a judge reviews results, and Monte Carlo evaluation measures performance in the supply chain simulator.](docs/assets/agent-architecture.png)
 
 An external manager agent turns your inventory strategy into an experiment plan
-and dispatches a developer through Arena’s Model Context Protocol (MCP) tools.
+and starts a developer through Arena’s Model Context Protocol (MCP) tools.
 Developer agents implement policy code, validate it, and train models when
 needed. Official evaluation runs the project's `evaluation/run.sh` against the
 final candidate in `runs/<slug>/policy-bundle/`, with settings shared across the
 project. See [evaluation runners](docs/arena/evaluation-runners.md) to customize
 the tool or run locally, through SSH, or on Slurm.
-Arena manages experiment state, worker execution,
-permissions, and artifacts. An automated judge reviews completed jobs and
-requests follow-up work, records success or failure, or pauses for human
-intervention.
+Arena manages experiment state, worker execution, permissions, and artifacts,
+and moves each experiment from development to evaluation to review on its own.
+A read-only judge agent checks each evaluated candidate's integrity, then
+finishes the experiment, sends it back for more development, fails it, or
+pauses it for human intervention.
 
 Hosted models support agent reasoning, while simulation and training jobs can
 run locally, remotely, or on a Slurm cluster. Model labels in the diagram are
-illustrative; configure the judge and external agents for your chosen endpoints.
+illustrative; configure the developer, judge, and manager agents for your
+chosen models.
 See [architecture](docs/development/architecture.md) for service boundaries.
 
 ## Arena Dashboard
@@ -129,15 +131,16 @@ algorithmic discovery in inventory optimization. Track parallel experiments,
 monitor subagent activity, compare outcomes, and identify work that needs human
 intervention.
 
-The **Board** organizes experiments across **Draft**, **Develop**, **Evaluation**,
-**Success**, and **Fail** states. Each card shows activity and evaluation metrics,
+The **Board** organizes experiments across **Draft**, **Develop**, **Evaluate**,
+**Judge**, **Success**, and **Fail** columns. Each card shows activity and evaluation metrics,
 including mean total cost, fill rate, service level, cost variability, and conditional
-value at risk (CVaR). Use the **Leaderboard** to compare results and the
+value at risk (CVaR). Use the **Leaderboard** to compare successful experiments and the
 **Lineage** and **Metrics** views to explore experiment history and performance.
 Open an experiment to inspect its plan, linked jobs, and reports.
 
-Move cards between columns to dispatch or restart work, run evaluation, or
-cancel an experiment. **Success** follows successful evaluation and review.
+Move a card to another column to start that stage's work, pause it in Draft, or
+finish the experiment, and move a blocked card onto its own column to retry.
+**Success** normally follows a valid evaluation and the judge's review.
 
 Each experiment retains policy code, evaluation reports, reproduction scripts,
 and trained weights when applicable. Follow the [experiment guide](docs/arena/experiments.md)

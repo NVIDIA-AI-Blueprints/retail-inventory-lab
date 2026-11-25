@@ -12,8 +12,20 @@ const source = fs.readFileSync(
   path.join(__dirname, "../inventory_arena/services/api/static/dashboard.js"),
   "utf8",
 );
-const boardSource = source.slice(
+const statusLabelSource = source.slice(
+  source.indexOf("function statusLabel("),
+  source.indexOf("function jobStatusTone("),
+);
+const blockSource = source.slice(
+  source.indexOf("function blockedSummary("),
   source.indexOf("function renderExperimentCard("),
+);
+const toastSource = source.slice(
+  source.indexOf("function showBlockedToast("),
+  source.indexOf("function showSubagentActivity("),
+);
+const boardSource = source.slice(
+  source.indexOf("function blockedSummary("),
   source.indexOf("function overallLeaderboardSort("),
 );
 const detailSource = source.slice(
@@ -24,9 +36,9 @@ const markdownSource = source.slice(
   source.indexOf("function renderMarkdown("),
   source.indexOf("function renderArtifactActions("),
 );
-const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "SUCCESS", "FAIL"].map((status) => ({
+const statuses = ["DRAFT", "DEVELOP", "EVALUATE", "JUDGE", "SUCCESS", "FAIL"].map((status) => ({
   status,
-  label: status === "EVALUATE" ? "Evaluation" : status,
+  label: status.charAt(0) + status.slice(1).toLowerCase(),
   description: `Experiments in ${status}`,
   tone: "info",
 }));
@@ -38,15 +50,10 @@ const experiment = {
   updated_at: "2026-11-18T00:01:00Z",
 };
 
-test("evaluation has its own column and retains cards when terminal columns are collapsed", () => {
+function boardHarness(experiments, collapsedStatuses = new Set()) {
   const board = { innerHTML: "" };
   const context = vm.createContext({
-    state: {
-      statuses,
-      experiments: [experiment],
-      collapsedStatuses: new Set(["SUCCESS", "FAIL"]),
-      movingExperimentId: null,
-    },
+    state: { statuses, experiments, collapsedStatuses, movingExperimentId: null },
     board,
     boardControls: null,
     escapeHtml: metrics.escapeHtml,
@@ -56,23 +63,28 @@ test("evaluation has its own column and retains cards when terminal columns are 
     formatDate: (value) => value,
     relativeTime: () => "just now",
   });
+  vm.runInContext(statusLabelSource, context);
   vm.runInContext(boardSource, context);
-
   context.renderKanban();
+  return { board, context, sections: board.innerHTML.split("<section ").slice(1) };
+}
 
-  assert.equal((board.innerHTML.match(/<section /g) ?? []).length, 5);
-  const sections = board.innerHTML.split("<section ");
+test("every column, including Judge and Success, is a drop target and keeps cards when collapsed", () => {
+  const { board, context, sections } = boardHarness([experiment], new Set(["SUCCESS", "FAIL"]));
+
+  assert.equal(sections.length, 6);
+  assert.deepEqual(sections.map((section) => /data-drop-status="([A-Z]+)"/.exec(section)?.[1]), statuses.map(({ status }) => status));
+  const judge = sections[3];
+  assert.match(judge, /id="JUDGE-heading"[^>]*>Judge</);
+  assert.match(judge, /data-drop-label="Judge"/);
   const evaluation = sections.find((section) => section.includes('aria-labelledby="EVALUATE-heading"'));
-  assert.match(evaluation, /id="EVALUATE-heading"[^>]*>Evaluation</);
+  assert.match(evaluation, /id="EVALUATE-heading"[^>]*>Evaluate</);
   assert.match(evaluation, /data-kanban-toggle="EVALUATE" aria-expanded="true"/);
   assert.match(evaluation, /data-experiment-id="experiment-1"/);
   assert.match(evaluation, /draggable="true"/);
   assert.match(evaluation, /Frozen policy evaluation/);
   assert.equal(evaluation.includes("kanban-column--collapsed"), false);
-  for (const status of ["DRAFT", "DEVELOP", "EVALUATE", "FAIL"]) {
-    assert.match(board.innerHTML, new RegExp(`data-drop-status="${status}"`));
-  }
-  assert.doesNotMatch(board.innerHTML, /data-drop-status="SUCCESS"/);
+  assert.doesNotMatch(evaluation, /experiment-card__blocked/);
 
   context.toggleKanbanColumn("EVALUATE");
   assert.equal(context.state.collapsedStatuses.has("EVALUATE"), true);
@@ -80,6 +92,78 @@ test("evaluation has its own column and retains cards when terminal columns are 
   context.toggleKanbanColumn("EVALUATE");
   assert.equal(context.state.collapsedStatuses.has("EVALUATE"), false);
   assert.match(board.innerHTML, /data-kanban-toggle="EVALUATE" aria-expanded="true"/);
+});
+
+test("a blocked card names its stage and previews the escaped reason", () => {
+  const reason = `Seeds <leaked> into the policy.\n${"Long evidence. ".repeat(20)}`;
+  const blocked = {
+    ...experiment, status: "JUDGE", is_blocked: true,
+    block: { stage: "JUDGE", reason, created_at: "2026-11-18T00:02:00Z" },
+  };
+  const { sections } = boardHarness([blocked]);
+  const judge = sections[3];
+
+  const card = /<span class="experiment-card__blocked" title="([^"]*)">([^<]*)<\/span>/.exec(judge);
+  assert.ok(card, "the card shows the block");
+  assert.equal(card[1], metrics.escapeHtml(`Blocked in Judge: ${reason}`));
+  assert.ok(card[2].startsWith("Blocked in Judge: Seeds &lt;leaked&gt; into the policy. Long evidence."));
+  assert.ok(card[2].endsWith("…"));
+  assert.doesNotMatch(card[2], /\n/);
+  assert.doesNotMatch(judge, /<leaked>/);
+
+  const { sections: withoutReason } = boardHarness([{ ...blocked, block: { stage: "JUDGE", reason: "" } }]);
+  assert.match(withoutReason[3], /<span class="experiment-card__blocked" title="Blocked in Judge">Blocked in Judge<\/span>/);
+});
+
+test("a blocked notification names the stage, previews the reason, and opens the experiment", () => {
+  const toasts = [];
+  const opened = [];
+  const toastRegion = {
+    children: toasts,
+    prepend(toast) { toasts.unshift(toast); },
+    get lastElementChild() { return toasts.at(-1); },
+  };
+  const createElement = () => {
+    const toast = {
+      attributes: {},
+      listeners: {},
+      setAttribute(name, value) { this.attributes[name] = value; },
+      querySelector: (selector) => ({ addEventListener: (_type, handler) => { toast.listeners[selector] = handler; } }),
+      remove() { toasts.splice(toasts.indexOf(toast), 1); },
+    };
+    return toast;
+  };
+  // Statuses have not loaded yet, so the label comes from the status itself.
+  const context = vm.createContext({
+    state: { statuses: [] },
+    toastRegion,
+    escapeHtml: metrics.escapeHtml,
+    showExperimentDetail: (id) => { opened.push(id); },
+    window: { setTimeout: () => {} },
+    document: { createElement },
+  });
+  vm.runInContext(statusLabelSource, context);
+  vm.runInContext(blockSource, context);
+  vm.runInContext(toastSource, context);
+  const record = { id: "experiment-1", name: "Seeded <policy>", block: { stage: "JUDGE", reason: `Leaked\nseeds ${"x".repeat(200)}` } };
+
+  context.showBlockedToast({ data: JSON.stringify({ topic: "experiments.blocked", payload: record }) });
+
+  const [toast] = toasts;
+  assert.equal(toast.className, "blocked-toast");
+  assert.equal(toast.attributes.role, "alert");
+  assert.match(toast.innerHTML, /blocked-toast__title">Blocked in Judge</);
+  assert.match(toast.innerHTML, /<strong>Seeded &lt;policy&gt;<\/strong>: Leaked seeds x+…</);
+  assert.match(toast.innerHTML, /aria-label="Open blocked experiment Seeded &lt;policy&gt;"/);
+  assert.doesNotMatch(toast.innerHTML, /disabled/);
+  toast.listeners[".blocked-toast__open"]();
+  assert.deepEqual(opened, ["experiment-1"]);
+  assert.equal(toasts.length, 0);
+
+  context.showBlockedToast({ data: "not json" });
+  assert.match(toasts[0].innerHTML, /blocked-toast__title">Experiment blocked</);
+  assert.match(toasts[0].innerHTML, /Unknown experiment<\/strong>: Retry the stage or move the experiment\./);
+  assert.match(toasts[0].innerHTML, /class="blocked-toast__open" disabled/);
 });
 
 function detailHarness(activity, jobDetail) {
@@ -101,7 +185,7 @@ function detailHarness(activity, jobDetail) {
     formatDate: (value) => value,
     statusPill: (status) => `<span>${metrics.escapeHtml(status.label)}</span>`,
     jobStatusTone: () => "done",
-    ACTIVITY_TONE_CLASSES: { done: "done", failed: "failed", judging: "judging" },
+    LIVE_JOB_STATUSES: ["PENDING", "RUNNING", "WAITING"],
     renderArtifactActions: () => "",
     mergeJobActivity: (_existing, activityItems) => activityItems,
     renderJobActivity: () => "",
@@ -111,6 +195,8 @@ function detailHarness(activity, jobDetail) {
     window: {},
   });
   vm.runInContext(markdownSource, context);
+  vm.runInContext(statusLabelSource, context);
+  vm.runInContext(blockSource, context);
   vm.runInContext(detailSource, context);
   return { context, requests };
 }
@@ -150,7 +236,7 @@ test("conversation shows active evaluation and preserves run details", async () 
     experiment,
     developer_jobs: [developerJob],
     evaluator_jobs: [evaluationJob],
-  }, { job: evaluationJob, activity: [], judge: null });
+  }, { job: evaluationJob, activity: [] });
 
   await context.showExperimentDetail(experiment.id);
 
@@ -166,7 +252,6 @@ test("conversation shows active evaluation and preserves run details", async () 
   await context.showJobDetail(evaluationJob.run_id);
 
   assert.equal(context.jobDialog.label, "Evaluation job");
-  assert.match(context.jobContent.innerHTML, /Stage<\/dt><dd[^>]*>Evaluation<\/dd>/);
   assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>evaluator<\/dd>/);
   assert.match(context.jobContent.innerHTML, />Execution request<\/p>/);
   assert.match(context.jobContent.innerHTML, /evaluation_path/);
@@ -195,7 +280,7 @@ test("older evaluator agent jobs preserve their original prompt and backend", as
     created_at: experiment.created_at,
     launch_metadata: { experiment_job_role: "evaluator" },
   };
-  const { context } = detailHarness({}, { job: legacyJob, activity: [], judge: null });
+  const { context } = detailHarness({}, { job: legacyJob, activity: [] });
 
   await context.showJobDetail(legacyJob.run_id);
 
@@ -250,7 +335,7 @@ test("evaluation replies use the sanitized Markdown renderer for JSON code block
 
 test("conversation participants have distinct local avatars and safe role styling", () => {
   const { context } = detailHarness({ experiment });
-  for (const author of ["user", "developer", "evaluator", "judge"]) {
+  for (const author of ["user", "developer", "evaluator", "judge", "arena"]) {
     const html = context.renderConversationMessage({ author, content: "Ready." });
     assert.ok(html.includes(`src="/proxy/8081/avatar-${author}.svg"`));
     assert.ok(html.includes(`data-author="${author}"`));
@@ -274,23 +359,103 @@ test("evaluation failures escape stderr when Markdown dependencies are unavailab
   assert.doesNotMatch(html, /<script\b/i);
 });
 
-test("judge activity appears in the conversation and a draft survives refresh", async () => {
+test("a running judge appears in the conversation like other workers, and a draft survives refresh", async () => {
+  const judgeJob = {
+    run_id: "judge/run 1",
+    subagent: "judge",
+    status: "RUNNING",
+    prompt: "Review the experiment.",
+    created_at: "2026-11-18T00:02:00Z",
+    started_at: "2026-11-18T00:02:01Z",
+    launch_metadata: { experiment_id: experiment.id, experiment_job_role: "judge" },
+  };
   const { context } = detailHarness({
-    experiment: { ...experiment, is_judging: true },
+    experiment: { ...experiment, status: "JUDGE", is_judging: true },
     developer_jobs: [],
+    evaluator_jobs: [],
+    judge_jobs: [judgeJob],
     messages: [],
   });
   context.state.conversationDrafts = { [experiment.id]: { content: "Review the service level." } };
 
   await context.showExperimentDetail(experiment.id);
 
-  assert.match(context.detailContent.innerHTML, /Judge<\/span>/);
-  assert.match(context.detailContent.innerHTML, /Reviewing…/);
-  assert.match(context.detailContent.innerHTML, /conversation-message__spinner/);
-  assert.match(context.detailContent.innerHTML, /Review the service level\.<\/textarea>/);
-  assert.match(context.detailContent.innerHTML, /New messages are saved for the next run/);
-  assert.match(context.detailContent.innerHTML, /data-send-developer[^>]* disabled/);
-  assert.doesNotMatch(context.detailContent.innerHTML, /data-save-message[^>]* disabled/);
+  const html = context.detailContent.innerHTML;
+  assert.match(html, /data-author="judge"/);
+  assert.match(html, /Judge<\/span>/);
+  assert.match(html, /Working…/);
+  assert.match(html, /conversation-message__spinner/);
+  assert.match(html, /data-job-run-id="judge\/run 1"/);
+  assert.match(html, /View Judge run details/);
+  assert.doesNotMatch(html, /Reviewing…/);
+  assert.match(html, />Running<\/span>/);
+  assert.match(html, /Review the service level\.<\/textarea>/);
+  assert.match(html, /New messages are saved for the next run/);
+  assert.match(html, /data-send-developer[^>]* disabled/);
+  assert.doesNotMatch(html, /data-save-message[^>]* disabled/);
+  assert.doesNotMatch(html, /data-delete-experiment-id/);
+});
+
+test("a judge job's details render like other worker jobs", async () => {
+  const judgeJob = {
+    run_id: "judge-run", subagent: "judge", status: "DONE", prompt: "Review the experiment.",
+    created_at: experiment.created_at, response: "Moved the experiment to Success.",
+    launch_metadata: { experiment_id: experiment.id, experiment_job_role: "judge" },
+  };
+  const { context } = detailHarness({}, { job: judgeJob, activity: [], pending_permissions: [] });
+
+  await context.showJobDetail(judgeJob.run_id);
+
+  assert.equal(context.jobDialog.label, "Judge job");
+  assert.match(context.jobContent.innerHTML, /Backend<\/dt><dd[^>]*>judge<\/dd>/);
+  assert.match(context.jobContent.innerHTML, />Prompt<\/p>/);
+  assert.match(context.jobContent.innerHTML, /Moved the experiment to Success\./);
+  assert.doesNotMatch(context.jobContent.innerHTML, /Judge lifecycle|Judge:|judge evaluation has been queued/);
+});
+
+test("Arena notices have their own label, avatar, and related run link", async () => {
+  const { context } = detailHarness({
+    experiment,
+    developer_jobs: [],
+    messages: [{
+      id: "arena-1", author: "arena", content: "The evaluation failed <stderr>; returning to Develop.",
+      created_at: "2026-11-18T00:03:00Z", run_id: "evaluation-run",
+    }],
+  });
+
+  await context.showExperimentDetail(experiment.id);
+
+  const html = context.detailContent.innerHTML;
+  assert.match(html, /data-author="arena"/);
+  assert.match(html, /avatar-arena\.svg/);
+  assert.match(html, /conversation-message__author[^>]*>Arena<\/span>/);
+  assert.match(html, /aria-label="View related run details"/);
+  assert.match(html, /&lt;stderr&gt;/);
+});
+
+test("a blocked experiment explains its stage and offers to retry it", async () => {
+  const blocked = {
+    ...experiment,
+    status: "EVALUATE",
+    is_blocked: true,
+    block: { stage: "EVALUATE", reason: "The runner exited <1>.\nSee the log.", created_at: "2026-11-18T00:04:00Z" },
+  };
+  const { context } = detailHarness({ experiment: blocked, developer_jobs: [], messages: [] });
+
+  await context.showExperimentDetail(experiment.id);
+
+  const banner = /<section[^>]*data-experiment-block[\s\S]*?<\/section>/.exec(context.detailContent.innerHTML)?.[0];
+  assert.ok(banner, "the block is shown");
+  assert.match(banner, /Blocked in Evaluate: The runner exited &lt;1&gt;\.\nSee the log\./);
+  assert.match(banner, /<time datetime="2026-11-18T00:04:00Z">/);
+  assert.match(banner, /data-retry-experiment-id="experiment-1"[^>]*>Retry</);
+  assert.match(banner, /data-retry-feedback/);
+  assert.match(context.detailContent.innerHTML, />Blocked<\/span>/);
+  assert.doesNotMatch(context.detailContent.innerHTML, /Rerun judge|data-resume-judge/);
+
+  const unblocked = detailHarness({ experiment, developer_jobs: [], messages: [] });
+  await unblocked.context.showExperimentDetail(experiment.id);
+  assert.doesNotMatch(unblocked.context.detailContent.innerHTML, /data-experiment-block|data-retry-experiment-id/);
 });
 
 test("developer job details omit the sidebar conversation and retain execution output", async () => {
@@ -299,7 +464,7 @@ test("developer job details omit the sidebar conversation and retain execution o
     created_at: experiment.created_at, launch_metadata: {}, response: "Policy exported.",
     messages: [{ id: "user-1", author: "user", content: "Train this policy.", created_at: experiment.created_at }],
   };
-  const { context } = detailHarness({}, { job, activity: [], judge: null });
+  const { context } = detailHarness({}, { job, activity: [] });
 
   await context.showJobDetail(job.run_id);
 
@@ -379,7 +544,7 @@ function composerHarness(content, { running = false } = {}) {
   return { context, form, field, feedback, sendButton, requests };
 }
 
-test("saving during an active run records a message without dispatch or steering", async () => {
+test("saving during an active run records a message without moving the experiment", async () => {
   const view = composerHarness("  Check the validation split.  ", { running: true });
 
   await view.context.sendConversationMessage(view.form);
@@ -393,16 +558,16 @@ test("saving during an active run records a message without dispatch or steering
   assert.equal(view.sendButton.disabled, true);
 });
 
-test("sending to development submits a new message or uses the saved conversation", async () => {
+test("sending to the developer moves the experiment to Develop with a new message or the saved conversation", async () => {
   for (const content of ["  Improve the policy.  ", ""]) {
     const view = composerHarness(content);
 
     await view.context.sendConversationMessage(view.form, true);
 
-    assert.equal(view.requests[0].url, "/proxy/8081/api/experiments/experiment-1/dispatch");
+    assert.equal(view.requests[0].url, "/proxy/8081/api/experiments/experiment-1/move");
     assert.deepEqual(view.requests[0].payload, content
-      ? { subagent: "developer", message: "  Improve the policy.  ", message_id: "user-message-1" }
-      : { subagent: "developer" });
+      ? { column: "DEVELOP", message: "  Improve the policy.  ", message_id: "user-message-1" }
+      : { column: "DEVELOP" });
   }
 });
 
@@ -424,7 +589,7 @@ test("a rejected send retains the draft and reuses its message id on retry", asy
   assert.deepEqual(payloads[0], payloads[1]);
 });
 
-test("empty saves do not submit and a pending send prevents double dispatch", async () => {
+test("empty saves do not submit and a pending send prevents a second send", async () => {
   const empty = composerHarness("   ");
   await empty.context.sendConversationMessage(empty.form);
   assert.equal(empty.requests.length, 0);

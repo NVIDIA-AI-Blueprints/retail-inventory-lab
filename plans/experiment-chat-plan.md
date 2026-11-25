@@ -6,18 +6,18 @@ fresh and resumed sessions, and durable run activity are implemented. Run
 activity is saved per run under `.arena/subagents/activity/`, excludes raw
 agent thoughts, and is paged in the existing job Activity panel with honest
 retention labels. Messages added during a run currently reach the next
-invocation; live delivery is still pending. The existing judge still chooses
-transitions through its inbox service.
+invocation; live delivery is still pending. The judge is a read-only ACP
+subagent in the stage pipeline, and Arena notices join the conversation.
 
 ## Remaining work and order
 
-1. Finish the [managed judge migration](judge-subagent-plan.md). Preserve shared public
-   history while keeping unrelated manager conversations and private run
-   activity separate. The judge will review evaluated policies for reward
-   hacking before promoting successful results.
-2. Add capability-gated live steering after the judge migration. Retain the
-   target run, delivery outcome, and original user text without changing the
-   dispatch snapshot or creating an unowned turn.
+1. Done: the [managed judge migration](judge-subagent-plan.md) is implemented.
+   It preserves shared public history while keeping unrelated manager
+   conversations and private run activity separate, and the judge reviews
+   evaluated policies for reward hacking before they reach Success.
+2. Add capability-gated live steering on the stage pipeline's interfaces.
+   Retain the target run, delivery outcome, and original user text without
+   changing the dispatch snapshot or creating an unowned turn.
 
 ## Live steering through ACP (planned)
 

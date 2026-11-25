@@ -16,11 +16,6 @@ from inventory_arena.cli import editors
 from inventory_arena.cli import runtime as cli
 
 _VALID_CONFIG = """\
-judge:
-  model:
-    url: https://openrouter.ai/api/v1
-    name: nvidia/nemotron-3-super-120b-a12b:free
-    api_key_var: OPENROUTER_API_KEY
 api:
   port: {port}
 subagents:
@@ -80,11 +75,11 @@ def test_config_command_creates_private_default(
 
     assert result.exit_code == 0, result.output
     assert drafts and "type: codex" in drafts[0]
-    assert "temperature: 0" in drafts[0]
+    assert not drafts[0].startswith("judge:")
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
-    assert runtime_config.judge.model.url == "https://openrouter.ai/api/v1"
-    assert runtime_config.judge.model.name == "nvidia/nemotron-3-super-120b-a12b:free"
-    assert set(runtime_config.subagents.backend_configs()) == {"developer"}
+    assert set(runtime_config.subagents.backend_configs()) == {"developer", "evaluator", "judge"}
+    assert runtime_config.subagents.evaluator.type == "process"
+    assert runtime_config.subagents.judge.session_mode == "read-only"
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
 
@@ -92,7 +87,7 @@ def test_edit_secrets_creates_private_default(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Secret editing bootstraps the judge API key placeholder when missing."""
+    """Secret editing bootstraps a commented API key placeholder when missing."""
     env_path = tmp_path / "assistant" / ".env"
     monkeypatch.setattr(config, "ENV_FILE", env_path)
     drafts: list[str] = []
@@ -101,7 +96,8 @@ def test_edit_secrets_creates_private_default(
     result = CliRunner().invoke(cli.main, ["edit", "secrets"])
 
     assert result.exit_code == 0, result.output
-    assert drafts and "OPENROUTER_API_KEY=\n" in drafts[0]
+    assert drafts and "# OPENAI_API_KEY=\n" in drafts[0]
+    assert "OPENROUTER_API_KEY" not in drafts[0]
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
 
 

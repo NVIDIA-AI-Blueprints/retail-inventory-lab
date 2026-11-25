@@ -24,46 +24,43 @@ flowchart LR
 
     subgraph ArenaApplication["Arena Application"]
         APIService["API Service<br>Dashboard · REST · MCP"]
-        ExperimentService["Experiment Service"] --> ExperimentRegistry[("Experiment Registry")]
+        ExperimentService["Experiment Service<br>Stage Pipeline"] --> ExperimentRegistry[("Experiment Registry")]
         SubAgentService["Subagent Service"] --> SubAgentRegistry[("Subagent Registry")]
         SubAgentService --> ActivityLog[("Run Activity Log")]
-        JudgeInbox["Judge Inbox Service"]
-        InboxRegistry[("Judge State Registry")]
-        JudgeAgent(("Judge Agent"))
         EventBus@{ shape: das, label: "Event Bus" }
     end
 
     subgraph ExternalSubAgents["External Subagents"]
         Developers(("Developer<br>Agents"))
+        Judge(("Judge<br>Agent"))
+        Evaluation["Evaluation<br>Process"]
     end
 
     User --> ManagerAgent
     User -->|Dashboard| APIService
-    ManagerAgent -->|MCP| APIService
+    ManagerAgent -->|MCP /mcp| APIService
 
-    APIService --> JudgeInbox & ExperimentService & SubAgentService
+    APIService --> ExperimentService & SubAgentService
     ExperimentService --> SubAgentService
 
     ExperimentService & SubAgentService -. publish .-> EventBus
-    EventBus -. completed jobs .-> JudgeInbox
+    EventBus -. ended runs .-> ExperimentService
     EventBus -. activity updates .-> APIService
 
-    JudgeInbox --> InboxRegistry
-    JudgeInbox -->|Invoke| JudgeAgent
-    JudgeAgent -->|MCP| APIService
-
     Developers <-->|ACP| SubAgentService
+    Judge <-->|ACP| SubAgentService
+    Judge -->|MCP /mcp-judge/| APIService
+    SubAgentService -->|launches| Evaluation
 ```
 
-The diagram shows service and registry ownership, durable judge processing, and
-the MCP and ACP connections between agents and Arena.
+The diagram shows service and registry ownership, the stage pipeline that
+reacts to ended runs, and the MCP and ACP connections between agents and Arena.
 
 ### Code Organization
 
 | Package area | Responsibility |
 | --- | --- |
-| `inventory-arena/inventory_arena/services/` | Experiments, workers, judge inbox, API, MCP, registries, and events |
-| `inventory-arena/inventory_arena/agent/` | Embedded judge, model, prompt, and middleware |
+| `inventory-arena/inventory_arena/services/` | Experiments and the stage pipeline, subagents and their backends, API, MCP, registries, and events |
 | `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
 | `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
@@ -80,34 +77,80 @@ workflows without duplicating those instructions.
 ### Runtime Ownership
 
 `Application` constructs and owns the event bus, experiment service, subagent
-service, judge inbox, and API service. `inventory-arena run` serves that
-application in the foreground; `inventory-arena start`, `restart`, `logs`, and
-`stop` manage the project-scoped detached process. `inventory-arena status`
-checks the running API's health and readiness.
+service, and API service. `inventory-arena run` serves that application in the
+foreground; `inventory-arena start`, `restart`, `logs`, and `stop` manage the
+project-scoped detached process. `inventory-arena status` checks the running
+API's health and readiness.
+
+`Application` starts services in dependency order: the subagent service, which
+reconciles runs left by an earlier process, the experiment service, and the API.
+Only once the API serves both MCP endpoints does it enable the stage pipeline,
+so every agent session the pipeline starts can reach its tools, and schedule a
+scan for experiments whose current run already ended. On shutdown it stops the
+pipeline first; runs that end during shutdown start no new work, and the next
+startup scan continues them.
 
 The API service serves the Dashboard, REST views, health and readiness checks,
-server-sent events, permission decisions, and the Streamable HTTP MCP endpoint
-at `/mcp`. MCP receives constructed services and never opens registries or
-worker backends directly.
+server-sent events, permission decisions, the manager MCP endpoint at `/mcp`,
+and the credential-gated judge MCP endpoint at `/mcp-judge/`. MCP receives
+constructed services and never opens registries or worker backends directly.
 
-The experiment service owns experiment state and artifact paths. The subagent
-service owns worker launch, reconciliation, permissions, results, and job
-state. Each service is the only runtime owner of its private registry.
-
+The experiment service owns experiment state, artifact paths, the shared
+conversation, and the stage pipeline. The subagent service owns worker launch,
+isolated sessions and their credentials, reconciliation, permissions, results,
+and job state. Each service is the only runtime owner of its private registry.
 The event bus carries lifecycle notifications without becoming durable state.
-The judge inbox consumes completed experiment-job events, persists work FIFO by
-experiment, and invokes the judge. The judge discovers and calls lifecycle tools
-through Arena's restricted `/mcp-judge/` endpoint. Manager and judge tools share
-the same owning services; the judge endpoint permits one successful lifecycle
-action per active review. Durable blocks wait for explicit manager recovery
-through Arena.
+
+### Stage Pipeline
+
+Every Board column is a stage in one ordered table, `STAGES` in
+`services/experiments/service.py`. Each agent stage names the `subagents`
+configuration entry it runs, and one completion handler applies the stage's
+rule when the experiment's current run ends:
+
+| Stage | Subagent | On success | On failure |
+| --- | --- | --- | --- |
+| Draft | none | — | — |
+| Develop | `developer` | Move to Evaluate | Block |
+| Evaluate | `evaluator` | Record metrics, move to Judge | Return to Develop with the error |
+| Judge | `judge` | Wait for the judge's move | Block |
+| Success | none (terminal) | — | — |
+| Fail | none (terminal) | — | — |
+
+The handler runs under the per-experiment lock after re-reading the record and
+acts only on the run named by `current_run_id`, so completions of any other run,
+manual moves, restarts, and duplicate events need no extra bookkeeping. A
+successful run records its metrics, if any, and applies the success rule; a
+failed, cancelled, or interrupted run applies the failure rule. Automatic
+returns to Develop share one counter per experiment run, limited to 3. A judge
+run that ends successfully while still current made no move, so Arena reruns
+the judge once per experiment run, then blocks. A block records the stage and
+reason and stops automatic progression.
+
+`ExperimentService.move` is the only way to change columns. Manager tools, the
+judge endpoint, the REST API, and Dashboard drops all call it. It stops the
+experiment's running work, applies the target stage's entry rules (Draft starts
+a new experiment run; Develop and Evaluate clear metrics; Judge requires this
+run's evaluation), and starts the stage's subagent. A run that cannot start
+blocks its stage. Subagent dispatch returns without yielding after scheduling,
+so the experiment saves the new run as current before the backend starts; if
+that save fails, Arena stops the run. A dispatch stopped by shutdown saves
+nothing, and the next startup scan handles the ended run again.
 
 ### Subagent Execution
+
+Every subagent is dispatched the same way: it receives the experiment ID,
+paths, conversation, and stage, and its backend prepares the saved prompt.
+Agent backends keep the task and build instructions from the saved job; the
+evaluation backend saves a request built from the run and source directories.
+Each backend's `invoke(job)` returns a turn result with its state, response,
+and metrics, which only the evaluation process backend returns. Isolation and
+MCP injection come from each subagent's configuration, never from its name.
 
 The service selects a backend from its dictionary and passes it into the
 scheduled runner coroutine. The three runner boxes below are concurrent calls
 on one `SubagentJobRunner` instance. Each ACP backend instance has its own
-client and server subprocess.
+client and one adapter subprocess that serves all of its sessions.
 
 ```mermaid
 flowchart TB
@@ -121,14 +164,14 @@ flowchart TB
     Runner2["runner.SubagentJobRunner<br/>task 2"]
     Runner3["runner.SubagentJobRunner<br/>task 3"]
 
-    ACP1["acp.backend.ACPSubagentBackend<br/>#1"]
-    ACP2["acp.backend.ACPSubagentBackend<br/>#2"]
-    Eval["evaluation.backend.EvaluationProcessBackend"]
+    ACP1["acp.backend.ACPSubagentBackend<br/>developer"]
+    ACP2["acp.backend.ACPSubagentBackend<br/>judge"]
+    Eval["evaluation.backend.EvaluationProcessBackend<br/>evaluator"]
 
-    Client1["acp.client._ACPBackendClient<br/>#1"]
-    Client2["acp.client._ACPBackendClient<br/>#2"]
-    Server1["ACP server subprocess #1"]
-    Server2["ACP server subprocess #2"]
+    Client1["acp.client._ACPBackendClient<br/>developer"]
+    Client2["acp.client._ACPBackendClient<br/>judge"]
+    Server1["ACP adapter subprocess<br/>developer"]
+    Server2["ACP adapter subprocess<br/>judge"]
     EvalProcess["External subprocess<br/>evaluation/run.sh"]
 
     Service -->|reads and saves jobs| Registry
@@ -158,28 +201,30 @@ flowchart TB
 ### Manager and Worker Boundary
 
 Project initialization installs an Arena MCP configuration plus repository
-instructions and skills. The external manager plans with the user, dispatches
-one initial worker through Arena, and returns control. The judge and services
-advance subsequent work. The manager contract lives in
+instructions and skills. The external manager plans with the user, moves the
+experiment to Develop once, and returns control. The stage pipeline advances
+subsequent work. The manager contract lives in
 `.agents/skills/inventory-agent-manager/`, not in this package's runtime.
 
-Developer workers are ACP-compatible subprocesses such as Codex or Claude
-Code. Evaluation jobs use a built-in process backend to launch the configured
-runner with explicit arguments from a persisted, typed request. The default is
-`bash evaluation/run.sh` with the experiment's absolute run and source
-directories. Project scripts own input validation, hashing, settings, and result
-files. Stdout becomes the final job response; stderr is retained in the log.
-Inventory Lab is the default adapter, using the `policy-bundle/` convention. See
-the [runner contract](../arena/reference.md#evaluation-runner).
+Developer and judge workers are ACP-compatible subprocesses such as Codex or
+Claude Code. Evaluation jobs use a built-in process backend to launch the
+configured runner with explicit arguments from a persisted, typed request. The
+default is `bash evaluation/run.sh` with the experiment's absolute run and
+source directories. Project scripts own input validation, hashing, settings,
+and result files. Stdout becomes the final job response; stderr is retained in
+the log. Inventory Lab is the default adapter, using the `policy-bundle/`
+convention. See the [runner contract](../arena/reference.md#evaluation-runner).
 
 The implementation lives in `services/subagents/backends/evaluation/`:
 `backend.py` manages execution, while `contract.py` defines the saved invocation
-request. Agent prompt builders live in `services/subagents/prompts.py`. Experiment
-models validate only the response's `status`, `request_id`, and finite numeric
-`metrics`; other JSON fields remain project-owned.
+request and the result fields Arena reads: `status`, `request_id`, and finite
+numeric `metrics`. Other JSON fields remain project-owned. The experiment
+service checks metric keys and bounds against the configured catalog. Agent
+prompt builders, including each stage's instructions, live in
+`services/subagents/prompts.py`.
 
 Evaluation uses no model or ACP session. The subagent service owns execution,
-logs, cancellation, and recovery for both kinds of jobs. The runner starts
+logs, cancellation, and recovery for every kind of job. The runner starts
 locally and owns any SSH/Slurm execution, remote cleanup, and result collection;
 developer ACP execution settings do not apply to it.
 Pending ACP permissions appear in the Dashboard and through MCP; jobs report
@@ -187,26 +232,36 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 ### Judge Boundary
 
-The judge is the only embedded agent. It uses DeepAgents for one lifecycle tool
-call at a time, has no checkpointer or subagents, and does not share manager
-history. Its filesystem backend supplies repository access, while tool-boundary
-middleware limits the model to read-only filesystem tools (`read_file`, `ls`,
-`glob`, and `grep`), metric definitions, and lifecycle tools discovered from
-the restricted Arena MCP catalog. The judge inbox owns the per-review action
-allowance, enforced by MCP middleware for both developer and evaluator dispatch.
-Failed actions remain retryable; a second successful action is rejected. The
-MCP client and judge graph are created when the application starts so their
-sessions remain on Arena's serving event loop.
+The judge is an external ACP agent configured under `subagents.judge`. The
+default runs the Codex adapter in its read-only mode with the `deny`
+permission policy. Its configuration enables two generic ACP options:
+
+- `isolated`: each run starts a fresh session in a new directory under
+  `$AGENT_ROOT/judge-sessions/`, outside the project and developer sandboxes,
+  so project guidance and agent configuration do not load. Arena releases the
+  session and deletes the directory when the run ends, and never resumes it.
+- `arena_mcp: judge`: Arena adds `/mcp-judge/` to the session as
+  `arena_judge`, with a per-run credential kept only as a hash in memory and
+  revoked when the run ends.
+
+The endpoint's HTTP gate rejects requests without a live credential, and
+FastMCP middleware binds the run and its experiment for the tool handlers. The
+experiment service accepts a judge's move or block only while its run is the
+experiment's current run, so the first one ends its authority. Under `deny`,
+the ACP client approves calls to tools of MCP servers that Arena injected,
+identified from the approval request's metadata and the reported tool call. It
+declines other requests and re-prompts the agent up to twice when a decline
+ends its turn.
 
 ### Persistence
 
-Global configuration, secrets, and logs live under `$AGENT_ROOT`, which
-defaults to `~/.inventory-agent`. Repository-specific state lives under:
+Global configuration, secrets, logs, and isolated session directories live
+under `$AGENT_ROOT`, which defaults to `~/.inventory-agent`.
+Repository-specific state lives under:
 
 ```text
 <repo-root>/.arena/
 ├── experiments/
-├── judge_inbox/
 └── subagents/
     └── activity/
 ```
@@ -230,8 +285,7 @@ commands.
 ### Experiment Progression
 
 The manager creates a `DRAFT`, develops a falsifiable plan with the user, and
-dispatches one initial developer after approval with `dispatch_experiment` and
-`subagent="developer"`, moving to `DEVELOP`. That job must run its own native
+moves it to `DEVELOP` after approval. That job must run its own native
 development evaluation, including smoke checks and, where applicable, a matched
 baseline comparison at an appropriate budget, on seeds separate from the
 official protocol. It labels bounded checks, publishes a portable final
@@ -241,27 +295,24 @@ the handoff's project-relative path and contents. Project adapters define
 candidate contents; the [Inventory Lab contract](../lab/evaluation.md#bundle-contract)
 uses `policy.py`.
 
-After development completes, the judge dispatches `subagent="evaluator"`,
-moving to `EVALUATE`. Arena persists the request and collects a generic receipt
-without editing the developer's report. Each Inventory Lab attempt has a
-separate directory under `policy-bundle/eval/<request-id>/`, retaining metrics,
-input hashes, effective settings, and native results.
-Previous attempt artifacts remain available.
+When the developer run completes, Arena moves the experiment to `EVALUATE` and
+launches the project runner. Arena persists the request and collects a generic
+receipt without editing the developer's report. Each Inventory Lab attempt has
+a separate directory under `policy-bundle/eval/<request-id>/`, retaining
+metrics, input hashes, effective settings, and native results. Previous attempt
+artifacts remain available.
 
-Each completed job enters the judge inbox. The judge may request development or
-evaluation work, finish the experiment successfully once the evaluation receipt
-and report are complete, cancel it as failed, or block for human intervention.
-Finalization validates submitted metrics against the receipt. The judge reads
-the developer's report independently; copying final metrics into it is optional.
-Arena owns the request, lifecycle, and generic receipt validation. Project
-adapters own tool-specific commands and schemas; Inventory Lab owns policy
-loading, simulation, and metric calculation for its adapter. Each lifecycle action
-is performed directly through Arena MCP.
+A valid result records the experiment's metrics and moves it to `JUDGE`. The
+judge reviews the candidate's integrity and the evidence the plan requests, then
+moves the experiment to `SUCCESS`, back to `DEVELOP` with feedback, or to
+`FAIL`, or blocks it. Only `SUCCESS` experiments appear on the leaderboard and
+in metric evolution. Arena owns the request, lifecycle, and generic result
+validation. Project adapters own tool-specific commands and schemas; Inventory
+Lab owns policy loading, simulation, and metric calculation for its adapter.
 
 Services publish lifecycle events, expose typed models, and reconcile owned
 external state before accepting new work. Startup and shutdown remain
-centralized in `Application`; callers never depend on service startup order or
-bypass service ownership.
+centralized in `Application`; callers never bypass service ownership.
 
 ## Simulator Architecture
 

@@ -3,7 +3,7 @@
 
 import { confirmAction } from "./confirmation.js";
 import { attachExperimentBoard, canMoveExperiment } from "./board.js";
-import { requestDispatch } from "./dispatch.js";
+import { requestMove } from "./move.js";
 
 const metrics = window.DashboardMetrics;
 
@@ -17,7 +17,6 @@ const TONE_CLASSES = {
 
 const ACTIVITY_TONE_CLASSES = {
   running: "bg-nvidia/15 text-nvidia-dark dark:bg-nvidia/15 dark:text-nvidia",
-  judging: TONE_CLASSES.info,
   done: TONE_CLASSES.neutral,
   failed: TONE_CLASSES.danger,
 };
@@ -34,9 +33,9 @@ const TONE_COLORS = {
 
 const VIEW_COPY = {
   kanban: ["Experiment board", "Current work across the experiment lifecycle."],
-  leaderboard: ["Leaderboard", "Compare experiments with recorded evaluation results."],
+  leaderboard: ["Leaderboard", "Compare successful experiments by their recorded evaluation results."],
   lineage: ["Experiment lineage", "Trace the decisions and descendants behind every experiment."],
-  evolution: ["Metric evolution", "Compare the primary metric across experiment generations and branches."],
+  evolution: ["Metric evolution", "Compare the primary metric of successful experiments across generations and branches."],
 };
 
 const ROUTE_VIEWS = {
@@ -53,8 +52,7 @@ const REFRESH_EVENTS = [
   "experiments.updated",
   "experiments.status-changed",
   "experiments.results-changed",
-  "experiments.judge-blocked",
-  "experiments.judge-resumed",
+  "experiments.blocked",
   "subagents.job-scheduled",
   "subagents.job-start",
   "subagents.job-end",
@@ -144,6 +142,12 @@ function toneClass(tone) {
 
 function statusPill(status) {
   return `<span class="status-pill ${toneClass(status.tone)}">${escapeHtml(status.label)}</span>`;
+}
+
+/** Return a column's label, such as "Judge" for JUDGE, also before the statuses have loaded. */
+function statusLabel(status) {
+  return state.statuses.find((item) => item.status === status)?.label
+    ?? `${status.charAt(0)}${status.slice(1).toLowerCase()}`;
 }
 
 function jobStatusTone(status) {
@@ -440,16 +444,31 @@ function metricMarkup(experiment) {
 }
 
 function experimentActivity(experiment) {
-  if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Judge action blocked" };
+  if (experiment.is_blocked) return { className: "activity-led--blocked", label: "Blocked" };
   if (experiment.is_awaiting_approval) return { className: "activity-led--approval", label: "User approval required" };
-  if (experiment.is_running) return { className: "activity-led--active", label: "Active work" };
-  if (experiment.is_judging) return { className: "activity-led--judging", label: "Judge evaluating" };
+  if (isActive(experiment)) return { className: "activity-led--active", label: "Active work" };
   return { className: "", label: "No active work" };
+}
+
+/** Describe a blocked stage, such as "Blocked in Judge: The evaluation was altered." */
+function blockedSummary(experiment) {
+  const block = experiment.block ?? {};
+  const summary = `Blocked in ${statusLabel(block.stage ?? experiment.status)}`;
+  return block.reason ? `${summary}: ${block.reason}` : summary;
+}
+
+/** Shorten text to one line for cards and notifications; the experiment details show it in full. */
+function previewText(text, limit = 160) {
+  const line = String(text ?? "").replace(/\s+/g, " ").trim();
+  return line.length > limit ? `${line.slice(0, limit - 1)}…` : line;
 }
 
 function renderExperimentCard(experiment, status) {
   const activity = experimentActivity(experiment);
   const activityLed = `<span class="activity-led ${activity.className}" role="img" aria-label="${activity.label}" title="${activity.label}"></span>`;
+  const blocked = experiment.is_blocked
+    ? `<span class="experiment-card__blocked" title="${escapeHtml(blockedSummary(experiment))}">${escapeHtml(previewText(blockedSummary(experiment)))}</span>`
+    : "";
   return `
     <button
       type="button"
@@ -467,6 +486,7 @@ function renderExperimentCard(experiment, status) {
       <span class="mt-2 block truncate font-mono text-[11px] text-slate-400" title="${escapeHtml(experiment.id)}">
         ${escapeHtml(experiment.id)}
       </span>
+      ${blocked}
       ${metricMarkup(experiment)}
       <span class="mt-3 block text-xs text-slate-400" title="${escapeHtml(formatDate(experiment.updated_at))}">
         Updated ${escapeHtml(relativeTime(experiment.updated_at))}
@@ -492,7 +512,7 @@ function renderKanban() {
       ? experiments.map((experiment) => renderExperimentCard(experiment, status)).join("")
       : '<p class="rounded-lg border border-dashed border-slate-300 px-4 py-8 text-center text-xs text-slate-400 dark:border-white/10 dark:text-slate-500">No experiments</p>';
     return `
-      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" ${status.status === "SUCCESS" ? "" : `data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}"`} aria-labelledby="${escapeHtml(status.status)}-heading">
+      <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}" aria-labelledby="${escapeHtml(status.status)}-heading">
         <header class="mb-3 px-1 pb-1">
           <div class="flex items-center justify-between gap-2">
             <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
@@ -524,9 +544,7 @@ function leaderboardSort(left, right) {
     const reverse = direction !== (definition.direction === "maximize" ? "desc" : "asc");
     return metrics.compareMetric(left, right, definition, reverse) || overallLeaderboardSort(left, right);
   }
-  const result = key === "name" ? left.name.localeCompare(right.name)
-    : state.statuses.findIndex((item) => item.status === left.status)
-      - state.statuses.findIndex((item) => item.status === right.status);
+  const result = left.name.localeCompare(right.name);
   return (direction === "asc" ? result : -result) || overallLeaderboardSort(left, right);
 }
 
@@ -562,7 +580,7 @@ function renderLeaderboard() {
   if (!ranked.length) {
     leaderboardView.innerHTML = emptyState(
       state.definitions.length ? "No ranked results yet" : "No metrics configured",
-      "Experiments are unranked until a configured ranking metric has a recorded value.",
+      "Experiments are ranked once they finish in Success with a recorded ranking metric.",
     );
     return;
   }
@@ -578,12 +596,10 @@ function renderLeaderboard() {
 
   const rows = ranked.map((experiment) => {
     const rank = ranks.get(experiment.id);
-    const status = state.statuses.find((item) => item.status === experiment.status);
     return `
       <tr data-experiment-id="${escapeHtml(experiment.id)}" tabindex="0" class="cursor-pointer border-t border-slate-100 transition hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5">
         <td class="px-5 py-4 text-right tabular-nums text-sm font-semibold text-slate-400">${rank === 1 ? '<span aria-label="Winner">🏆</span> ' : ""}${rank}</td>
         <td class="px-5 py-4"><span class="block text-sm font-medium">${escapeHtml(experiment.name)}</span><span class="mt-1 block font-mono text-[11px] text-slate-400">${escapeHtml(experiment.id)}</span></td>
-        <td class="px-5 py-4">${status ? statusPill(status) : escapeHtml(experiment.status)}</td>
         ${state.definitions.map((definition) => `<td class="px-5 py-4 text-right tabular-nums text-sm font-medium">${escapeHtml(metrics.formatMetric(experiment.metrics[definition.key], definition))}</td>`).join("")}
       </tr>`;
   }).join("");
@@ -597,7 +613,6 @@ function renderLeaderboard() {
             <tr>
               ${leaderboardSortHeader("Rank", "rank", "right")}
               ${leaderboardSortHeader("Experiment", "name")}
-              ${leaderboardSortHeader("Status", "status")}
               ${state.definitions.map((definition) => definition.leaderboard_priority == null
                 ? `<th class="px-5 py-3 text-right">${escapeHtml(definition.label)}</th>`
                 : leaderboardSortHeader(definition.label, `metric:${definition.key}`, "right")).join("")}
@@ -763,9 +778,8 @@ function renderMetricEvolution(hierarchy) {
   const plot = metrics.preparePlot(nodes, hierarchy.links(), state.definitions);
   const definition = plot.definition;
   const metricNodes = plot.points;
-  const omitted = nodes.length - metricNodes.length;
   lineageSummary.textContent = definition
-    ? `${metricNodes.length} plotted${omitted ? ` · ${omitted} without ${definition.label}` : ""} · ${metrics.directionHint(definition)}`
+    ? `${metricNodes.length} plotted${plot.omitted ? ` · ${plot.omitted} without ${definition.label}` : ""} · ${metrics.directionHint(definition)}`
     : "Unranked";
   if (!metricNodes.length) {
     lineageContent.innerHTML = emptyState(plot.emptyTitle, plot.emptyDescription);
@@ -868,25 +882,11 @@ function renderMetricEvolution(hierarchy) {
     .attr("aria-label", (node) => metrics.pointLabel(node, definition))
     .attr("transform", (node) => `translate(${xScale(node.depth - 1)},${yScale(node.data.metrics[definition.key])})`);
 
-  points.filter((node) => node.data.is_running && !node.data.is_blocked)
-    .append("circle")
-    .attr("class", "running-halo")
-    .attr("r", 15);
-  points.filter((node) => node.data.is_judging && !node.data.is_running && !node.data.is_blocked)
-    .append("circle")
-    .attr("class", "judging-halo")
-    .attr("r", 15);
-  points.filter((node) => node.data.is_blocked)
-    .append("circle")
-    .attr("class", "blocked-halo")
-    .attr("r", 15);
+  // Only successful experiments are plotted, so points share one color and have no active work to show.
   points.append("circle")
     .attr("class", "point-core")
     .attr("r", 8)
-    .attr("fill", (node) => {
-      const status = state.statuses.find((item) => item.status === node.data.status);
-      return TONE_COLORS[status?.tone] ?? TONE_COLORS.neutral;
-    });
+    .attr("fill", TONE_COLORS.success);
   points.append("text")
     .attr("class", "point-label")
     .attr("x", (node) => node.depth - 1 === maximumGeneration ? -13 : 13)
@@ -913,21 +913,6 @@ function renderMetricEvolution(hierarchy) {
     row.addEventListener("focus", () => highlightExperiment(row.dataset.metricEvolutionExperimentId));
     row.addEventListener("blur", () => highlightExperiment(null));
   }
-
-  const presentStatuses = state.statuses.filter((status) => metricNodes.some((node) => node.data.status === status.status));
-  const legend = svg.append("g").attr("transform", `translate(${margin.left},24)`);
-  const legendItems = legend.selectAll("g")
-    .data(presentStatuses)
-    .join("g")
-    .attr("transform", (_, index) => `translate(${index * 104},0)`);
-  legendItems.append("circle")
-    .attr("r", 4)
-    .attr("fill", (status) => TONE_COLORS[status.tone] ?? TONE_COLORS.neutral);
-  legendItems.append("text")
-    .attr("class", "axis-label")
-    .attr("x", 9)
-    .attr("y", 4)
-    .text((status) => status.label);
 }
 
 function emptyState(title, description) {
@@ -970,26 +955,28 @@ async function showArtifact(kind) {
 
 function jobRoleLabel(job) {
   // Persisted jobs retain their lifecycle role across backend changes.
-  return job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : job.subagent;
+  return conversationAuthorLabel(job.launch_metadata?.experiment_job_role ?? job.subagent);
 }
 
 function conversationAuthorLabel(author) {
-  return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge" }[author]
+  return { user: "User", developer: "Developer", evaluator: "Evaluation", judge: "Judge", arena: "Arena" }[author]
     ?? author.charAt(0).toUpperCase() + author.slice(1);
 }
 
 /** Render final messages and active-worker placeholders in the same conversation. */
 function renderConversationMessage(message, pending = false) {
   const label = conversationAuthorLabel(message.author);
-  const avatar = ["user", "developer", "evaluator", "judge"].includes(message.author) ? message.author : "agent";
+  // Arena authors automatic notices, such as a failed evaluation sent back to development.
+  const avatar = ["user", "developer", "evaluator", "judge", "arena"].includes(message.author) ? message.author : "agent";
   const messageKey = `${state.selectedExperimentId ?? ""}:${message.id ?? message.run_id ?? `pending:${message.author}`}`;
   const contentId = `message-content-${encodeURIComponent(messageKey)}`;
   const expanded = state.expandedConversationMessages?.has(messageKey) ?? false;
   const content = message.author === "evaluator" && !pending
     ? renderMarkdown(message.content) : escapeHtml(message.content);
   const tag = message.run_id ? "button" : "div";
+  const runLabel = message.author === "arena" ? "View related run details" : `View ${label} run details`;
   const attributes = message.run_id
-    ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="View ${escapeHtml(label)} run details"`
+    ? `type="button" data-job-run-id="${escapeHtml(message.run_id)}" aria-label="${escapeHtml(runLabel)}"`
     : "";
   return `
     <li class="conversation-message${message.author === "user" ? " conversation-message--user" : ""}" data-author="${avatar}">
@@ -1030,11 +1017,16 @@ function toggleConversationMessage(button) {
   button.textContent = expanded ? "Less" : "More";
 }
 
+/** Report whether any agent works on the experiment, including a judge review. */
+function isActive(experiment) {
+  return Boolean(experiment?.is_running || experiment?.is_judging);
+}
+
 function renderConversation(activity) {
   const messages = [...(activity.messages ?? [])]
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
-  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? [])];
-  const activeJobs = jobs.filter((job) => ["PENDING", "RUNNING", "WAITING"].includes(job.status))
+  const jobs = [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? []), ...(activity.judge_jobs ?? [])];
+  const activeJobs = jobs.filter((job) => LIVE_JOB_STATUSES.includes(job.status))
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
   const rendered = messages.map((message) => renderConversationMessage(message));
   for (const job of activeJobs) {
@@ -1044,9 +1036,6 @@ function renderConversation(activity) {
       created_at: job.started_at ?? job.created_at,
       run_id: job.run_id,
     }, true));
-  }
-  if (activity.experiment.is_judging && !activity.experiment.is_blocked) {
-    rendered.push(renderConversationMessage({ author: "judge", content: "Reviewing…" }, true));
   }
   return `
     <section class="mt-6" aria-labelledby="conversation-heading">
@@ -1059,65 +1048,40 @@ function renderConversation(activity) {
 function renderConversationComposer(experiment) {
   const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
   const submitting = state.submittingMessageFor === experiment.id;
-  const canDispatch = !experiment.is_running && !experiment.is_judging;
+  // Sending moves the experiment to Develop, which would stop active work, so it waits for that work to end.
+  const canSend = !isActive(experiment);
   return `
     <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>
       <label for="experiment-message" class="mb-2 block text-sm font-medium">Message</label>
       <textarea id="experiment-message" data-experiment-message rows="4" placeholder="Add instructions, feedback, or a question."${submitting ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
       <div class="mt-3 flex flex-wrap justify-end gap-2">
         <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
-        <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canDispatch ? " disabled" : ""}>Send to developer</button>
+        <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canSend ? " disabled" : ""}>Send to developer</button>
       </div>
-      ${canDispatch ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.</p>'}
+      ${canSend ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.</p>'}
       <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
     </form>`;
 }
 
-function judgeState(judge) {
-  if (!judge) return { label: "Not queued", tone: ACTIVITY_TONE_CLASSES.done };
-  if (judge.block) return { label: "Blocked", tone: ACTIVITY_TONE_CLASSES.failed };
-  if (judge.consumed_at) return { label: "Completed", tone: ACTIVITY_TONE_CLASSES.done };
-  return { label: "Queued", tone: ACTIVITY_TONE_CLASSES.judging };
-}
-
-function renderBlockedJudgeItems(items) {
-  if (!items.length) return "";
-  const blockedItem = items[0];
-  const kindLabels = {
-    judge_requested: "Judge requested human attention",
-    judge_error: "Judge execution failed",
-  };
-  const recoveryLabel = "Rerun judge";
+/** Explain why automatic progression stopped and offer to retry the stage by moving into its own column. */
+function renderBlock(experiment) {
+  if (!experiment.is_blocked) return "";
+  const blockedAt = experiment.block?.created_at;
   return `
-    <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10">
+    <section class="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-500/25 dark:bg-red-500/10" data-experiment-block>
       <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div class="flex items-start gap-3">
+        <div class="flex min-w-0 items-start gap-3">
           <span class="mt-1 h-3 w-3 shrink-0 rounded-full bg-red-500 shadow-[0_0_7px_rgb(239_68_68/0.55)]" aria-hidden="true"></span>
-          <div>
-            <h2 class="font-semibold text-red-800 dark:text-red-300">Experiment blocked</h2>
-            <p class="mt-1 text-sm text-red-700 dark:text-red-300/80">Progress is paused. Resolve the underlying issue, then rerun the judge.</p>
+          <div class="min-w-0">
+            <p class="whitespace-pre-wrap break-words text-sm font-semibold text-red-800 dark:text-red-200">${escapeHtml(blockedSummary(experiment))}</p>
+            <p class="mt-1 text-xs text-red-700 dark:text-red-300/80">Automatic progression is paused until the stage is retried or the experiment is moved.${blockedAt ? ` Blocked <time datetime="${escapeHtml(blockedAt)}">${escapeHtml(formatDate(blockedAt))}</time>.` : ""}</p>
           </div>
         </div>
         <div class="shrink-0 sm:text-right">
-          <wa-button type="button" variant="danger" size="small" data-resume-judge-event-id="${escapeHtml(blockedItem.event_id)}">${recoveryLabel}</wa-button>
-          <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-resume-judge-feedback role="status" aria-live="polite"></p>
+          <wa-button type="button" variant="danger" size="small" data-retry-experiment-id="${escapeHtml(experiment.id)}">Retry</wa-button>
+          <p class="mt-1 min-h-4 text-xs text-red-700 dark:text-red-300" data-retry-feedback role="status" aria-live="polite"></p>
         </div>
       </div>
-      <div class="mt-4 space-y-3">${items.map((item) => {
-        const block = item.block;
-        const subagent = item.payload?.subagent ?? "subagent";
-        return `
-          <article class="rounded-lg border border-red-200 bg-white p-3 dark:border-red-500/20 dark:bg-[#1e1e1e]">
-            <p class="text-xs font-semibold uppercase tracking-wide text-red-600 dark:text-red-400">${escapeHtml(kindLabels[block.kind] ?? "Manual recovery required")}</p>
-            <p class="mt-2 text-sm font-medium text-slate-900 dark:text-white">${escapeHtml(block.message)}</p>
-            <dl class="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2 dark:text-slate-400">
-              <div><dt class="font-medium text-slate-400">Affected job</dt><dd class="mt-0.5">${escapeHtml(subagent)}</dd></div>
-              <div><dt class="font-medium text-slate-400">Blocked at</dt><dd class="mt-0.5">${escapeHtml(formatDate(block.blocked_at))}</dd></div>
-              ${block.error_type ? `<div><dt class="font-medium text-slate-400">Error</dt><dd class="mt-0.5 font-mono">${escapeHtml(block.error_type)}</dd></div>` : ""}
-            </dl>
-            <button type="button" data-job-run-id="${escapeHtml(item.event_id)}" class="mt-3 text-xs font-semibold text-red-700 underline underline-offset-2 hover:text-red-900 dark:text-red-300 dark:hover:text-red-200">View affected job · ${escapeHtml(item.event_id)}</button>
-          </article>`;
-      }).join("")}</div>
     </section>`;
 }
 
@@ -1232,23 +1196,18 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
     if (refreshInPlace && !retentionChanged && JSON.stringify(normalizedDetail) === JSON.stringify(previousDetail)) return;
     const scrollTop = refreshInPlace ? jobContent.scrollTop : 0;
     const activityView = refreshInPlace ? captureJobActivityView() : null;
-    const { job, judge, activity } = normalizedDetail;
+    const { job, activity } = normalizedDetail;
     state.selectedJobDetail = normalizedDetail;
     state.selectedJobActivity = activity;
     activityHistory.pendingPermissions = detail.pending_permissions ?? [];
-    const judgeStatus = judgeState(judge);
     jobDialog.label = `${jobRoleLabel(job)} job`;
     jobContent.innerHTML = `
       <article class="space-y-7 pb-2">
         <header>
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
-            <span class="status-pill ${judgeStatus.tone}">Judge: ${escapeHtml(judgeStatus.label)}</span>
-          </div>
+          <span class="status-pill ${jobStatusTone(job.status)}">${escapeHtml(job.status)}</span>
           <p class="mt-3 break-all font-mono text-xs text-slate-400">${escapeHtml(job.run_id)}</p>
         </header>
         <dl class="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
-          <div><dt class="text-xs text-slate-400">Stage</dt><dd class="mt-1">${job.launch_metadata?.experiment_job_role === "evaluator" ? "Evaluation" : "Development"}</dd></div>
           <div><dt class="text-xs text-slate-400">Backend</dt><dd class="mt-1">${escapeHtml(job.subagent)}</dd></div>
           <div><dt class="text-xs text-slate-400">Thread</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.thread_id ?? "None")}</dd></div>
           <div><dt class="text-xs text-slate-400">Remote job</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.remote_job_id ?? "None")}</dd></div>
@@ -1270,27 +1229,6 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
             <div><dt class="text-xs text-slate-400">Response path</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.response_path ?? "None")}</dd></div>
             <div><dt class="text-xs text-slate-400">Parent / resolution run</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.parent_run_id ?? "None")} / ${escapeHtml(job.resolution_run_id ?? "None")}</dd></div>
           </dl>
-        </section>
-        <section>
-          <h3 class="text-sm font-semibold">Judge lifecycle</h3>
-          ${judge ? `
-            <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-              <div><dt class="text-xs text-slate-400">Queued</dt><dd class="mt-1">${escapeHtml(formatDate(judge.queued_at))}</dd></div>
-              <div><dt class="text-xs text-slate-400">Consumed</dt><dd class="mt-1">${judge.consumed_at ? escapeHtml(formatDate(judge.consumed_at)) : "—"}</dd></div>
-            </dl>
-            ${judge.block ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Blocked reason</p>
-              ${jsonDetailBlock(judge.block)}` : ""}
-            ${judge.output != null ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-slate-400">Judge output</p>
-              ${detailBlock(judge.output, "No output text returned")}` : ""}
-            ${judge.error != null ? `
-              <p class="mt-4 text-xs font-medium uppercase tracking-wide text-red-500">Judge error</p>
-              ${detailBlock(judge.error)}` : ""}
-            <details class="mt-4 rounded-lg border border-slate-200 p-3 dark:border-white/10">
-              <summary class="cursor-pointer text-sm font-medium">Completion event input</summary>
-              ${jsonDetailBlock(judge.payload)}
-            </details>` : '<p class="mt-3 rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-white/15 dark:text-slate-400">No judge evaluation has been queued for this job.</p>'}
         </section>
       </article>`;
     if (refreshInPlace) jobContent.scrollTop = scrollTop;
@@ -1330,12 +1268,12 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
     state.selectedActivity = activity;
     const experiment = activity.experiment;
     const status = state.statuses.find((item) => item.status === experiment.status);
-    const canDelete = !experiment.is_running && !experiment.is_judging;
+    const canDelete = !isActive(experiment);
     detailDrawer.label = experiment.name;
     detailContent.innerHTML = `
       <article class="pb-8">
         <div class="flex flex-wrap items-start justify-between gap-3">
-          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : experiment.is_running ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : experiment.is_judging ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400"><span class="h-2 w-2 rounded-full bg-blue-500"></span>Judging</span>' : ""}</div>
+          <div class="flex flex-wrap items-center gap-2">${status ? statusPill(status) : ""}${experiment.is_blocked ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Blocked</span>' : isActive(experiment) ? '<span class="inline-flex items-center gap-1.5 text-xs font-medium text-nvidia-dark dark:text-nvidia"><span class="h-2 w-2 animate-pulse rounded-full bg-nvidia"></span>Running</span>' : ""}</div>
           <div class="text-right">
             <div class="flex flex-wrap justify-end gap-2">
               ${renderArtifactActions(activity)}
@@ -1345,7 +1283,7 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
           </div>
         </div>
         <p class="mt-3 font-mono text-xs text-slate-400">${escapeHtml(experiment.id)}</p>
-        ${renderBlockedJudgeItems(activity.blocked_judge_items ?? [])}
+        ${renderBlock(experiment)}
         ${renderConversation(activity)}
         ${renderConversationComposer(experiment)}
         <div class="mt-6 grid grid-cols-2 gap-3">${metrics.metricMarkup(experiment, state.definitions)}</div>
@@ -1365,15 +1303,15 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
   }
 }
 
-/** Save a user entry, optionally using the updated conversation for development. */
-async function sendConversationMessage(form, dispatchDeveloper = false) {
+/** Save a user entry, or move the experiment to Develop so the developer receives the updated conversation. */
+async function sendConversationMessage(form, sendToDeveloper = false) {
   const experimentId = form.dataset.experimentConversation;
   if (state.submittingMessageFor) return;
   const field = form.querySelector("[data-experiment-message]");
   const feedback = form.querySelector("[data-conversation-feedback]");
   const content = field.value;
   const hasMessage = Boolean(content.trim());
-  if (!hasMessage && !dispatchDeveloper) {
+  if (!hasMessage && !sendToDeveloper) {
     feedback.textContent = "Enter a message to save.";
     field.focus();
     return;
@@ -1385,18 +1323,18 @@ async function sendConversationMessage(form, dispatchDeveloper = false) {
     state.conversationDrafts[experimentId] = draft;
   }
   draft.messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const payload = dispatchDeveloper ? { subagent: "developer" } : { content };
+  const payload = sendToDeveloper ? { column: "DEVELOP" } : { content };
   if (hasMessage) {
-    if (dispatchDeveloper) payload.message = content;
+    if (sendToDeveloper) payload.message = content;
     payload.message_id = draft.messageId;
   }
   state.submittingMessageFor = experimentId;
   form.setAttribute("aria-busy", "true");
   for (const control of form.elements) control.disabled = true;
-  feedback.textContent = dispatchDeveloper ? "Dispatching…" : "Saving…";
+  feedback.textContent = sendToDeveloper ? "Sending…" : "Saving…";
   let failureMessage = "";
   try {
-    const action = dispatchDeveloper ? "dispatch" : "messages";
+    const action = sendToDeveloper ? "move" : "messages";
     await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/${action}`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1416,7 +1354,7 @@ async function sendConversationMessage(form, dispatchDeveloper = false) {
       currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
       const experiment = state.selectedActivity?.experiment;
       const sendButton = currentForm.querySelector("[data-send-developer]");
-      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running || experiment?.is_judging);
+      if (sendButton) sendButton.disabled = isActive(experiment);
     }
   }
 }
@@ -1457,9 +1395,9 @@ detailContent.addEventListener("click", (event) => {
     deleteExperiment(deleteTarget);
     return;
   }
-  const resumeTarget = event.target.closest("[data-resume-judge-event-id]");
-  if (resumeTarget) {
-    resumeJudgeItem(resumeTarget);
+  const retryTarget = event.target.closest("[data-retry-experiment-id]");
+  if (retryTarget) {
+    retryExperiment(retryTarget);
     return;
   }
   const artifactTarget = event.target.closest("[data-artifact-kind]");
@@ -1505,65 +1443,17 @@ async function fetchJson(url, options = undefined) {
   return response.json();
 }
 
-async function resumeJudgeItem(button) {
-  const eventId = button.dataset.resumeJudgeEventId;
-  const feedback = button.parentElement?.querySelector("[data-resume-judge-feedback]");
-  button.disabled = true;
-  button.setAttribute("loading", "");
-  if (feedback) feedback.textContent = "Requeueing…";
-  try {
-    await fetchJson(appUrl(`api/judge-inbox/${encodeURIComponent(eventId)}/resume`), { method: "POST" });
-    if (feedback) feedback.textContent = "Requeued.";
-    await refresh();
-  } catch (requestError) {
-    button.disabled = false;
-    if (feedback) feedback.textContent = requestError.message;
-  } finally {
-    button.removeAttribute("loading");
-  }
-}
-
-/** Apply a board move through Arena's lifecycle and worker dispatch operations. */
-async function moveExperiment(experimentId, targetStatus) {
+/** Apply a board drop or keyboard move. */
+async function moveExperiment(experimentId, column) {
   const experiment = state.experiments.find((item) => item.id === experimentId);
-  if (state.movingExperimentId || !canMoveExperiment(experiment, targetStatus)) return;
+  if (state.movingExperimentId || !canMoveExperiment(experiment, column)) return;
   state.movingExperimentId = experimentId;
   renderKanban();
   boardFeedback.textContent = "";
   try {
-    if (targetStatus === "DEVELOP" || targetStatus === "EVALUATE") {
-      const dispatched = await requestDispatch(
-        experiment,
-        targetStatus === "DEVELOP" ? "developer" : "evaluator",
-        (payload) => fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/dispatch`), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        }),
-      );
-      if (!dispatched) {
-        boardFeedback.textContent = "Move cancelled.";
-        return;
-      }
-    } else {
-      const restarting = targetStatus === "DRAFT";
-      const confirmed = await confirmAction(
-        restarting ? "Restart experiment?" : "Cancel experiment?",
-        restarting
-          ? "Active jobs will stop, recorded metrics and evaluation will be cleared, and the experiment will move to Draft. Associated files will be kept."
-          : "All active development and evaluation jobs will be cancelled and the experiment will move to Failed.",
-        restarting ? "Restart experiment" : "Cancel experiment",
-      );
-      if (!confirmed) {
-        boardFeedback.textContent = "Move cancelled.";
-        return;
-      }
-      boardFeedback.textContent = restarting ? "Restarting…" : "Cancelling…";
-      const action = restarting ? "restart" : "cancel";
-      await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/${action}`), { method: "POST" });
-    }
-    boardFeedback.textContent = "Experiment moved.";
-    await refresh();
+    const moved = await promptMove(experiment, column);
+    boardFeedback.textContent = moved ? "Experiment moved." : "Move cancelled.";
+    if (moved) await refresh();
   } catch (requestError) {
     boardFeedback.textContent = requestError.message;
   } finally {
@@ -1571,6 +1461,31 @@ async function moveExperiment(experimentId, targetStatus) {
     renderKanban();
     board.querySelector(`[data-experiment-id="${CSS.escape(experimentId)}"]`)?.focus();
   }
+}
+
+/** Retry a blocked stage by moving the experiment into its own column. */
+async function retryExperiment(button) {
+  const experiment = state.selectedActivity?.experiment;
+  if (!experiment?.is_blocked || experiment.id !== button.dataset.retryExperimentId) return;
+  const feedback = button.parentElement?.querySelector("[data-retry-feedback]");
+  if (feedback) feedback.textContent = "";
+  try {
+    if (await promptMove(experiment, experiment.status)) await refresh();
+  } catch (requestError) {
+    if (feedback) feedback.textContent = requestError.message;
+  }
+}
+
+/**
+ * Ask for the column's confirmation or optional message, then move the experiment and resolve whether it moved.
+ *
+ * Arena stops the experiment's active work and starts the column's agent, if it has one.
+ */
+function promptMove(experiment, column) {
+  return requestMove(experiment, column, statusLabel(column), (payload) => fetchJson(
+    appUrl(`api/experiments/${encodeURIComponent(experiment.id)}/move`),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
+  ));
 }
 
 async function deleteExperiment(button) {
@@ -1725,37 +1640,38 @@ function scheduleRefresh() {
   state.refreshTimer = window.setTimeout(refresh, 250);
 }
 
-function showJudgeBlockedToast(event) {
-  let experimentId = null;
-  let message = "Manual recovery is required.";
+function showBlockedToast(event) {
+  let experiment = {};
   try {
-    const data = JSON.parse(event.data);
-    if (data?.payload?.experiment_id) experimentId = data.payload.experiment_id;
-    if (data?.payload?.message) message = data.payload.message;
+    // Experiment events carry the experiment record.
+    experiment = JSON.parse(event.data)?.payload ?? {};
   } catch {
     // A malformed notification should still raise a useful generic toast.
   }
+  const experimentId = experiment.id ?? null;
+  const title = experiment.block?.stage ? `Blocked in ${statusLabel(experiment.block.stage)}` : "Experiment blocked";
+  const message = previewText(experiment.block?.reason) || "Retry the stage or move the experiment.";
+  const name = experiment.name ?? experimentId ?? "Unknown experiment";
 
   const toast = document.createElement("div");
-  toast.className = "judge-blocked-toast";
+  toast.className = "blocked-toast";
   toast.setAttribute("role", "alert");
-  const displayExperimentId = experimentId ?? "Unknown experiment";
   toast.innerHTML = `
-    <button type="button" class="judge-blocked-toast__open" ${experimentId ? "" : "disabled"} aria-label="Open blocked experiment ${escapeHtml(displayExperimentId)}">
-      <span class="judge-blocked-toast__indicator" aria-hidden="true"></span>
+    <button type="button" class="blocked-toast__open" ${experimentId ? "" : "disabled"} aria-label="Open blocked experiment ${escapeHtml(name)}">
+      <span class="blocked-toast__indicator" aria-hidden="true"></span>
       <span>
-        <span class="judge-blocked-toast__title">Judge action blocked</span>
-        <span class="judge-blocked-toast__message"><strong>${escapeHtml(displayExperimentId)}</strong>: ${escapeHtml(message)}</span>
+        <span class="blocked-toast__title">${escapeHtml(title)}</span>
+        <span class="blocked-toast__message"><strong>${escapeHtml(name)}</strong>: ${escapeHtml(message)}</span>
       </span>
     </button>
-    <button type="button" class="judge-blocked-toast__close" aria-label="Dismiss notification">×</button>`;
+    <button type="button" class="blocked-toast__close" aria-label="Dismiss notification">×</button>`;
   if (experimentId) {
-    toast.querySelector(".judge-blocked-toast__open").addEventListener("click", () => {
+    toast.querySelector(".blocked-toast__open").addEventListener("click", () => {
       toast.remove();
       showExperimentDetail(experimentId);
     });
   }
-  toast.querySelector(".judge-blocked-toast__close").addEventListener("click", () => toast.remove());
+  toast.querySelector(".blocked-toast__close").addEventListener("click", () => toast.remove());
   toastRegion.prepend(toast);
 
   // Keep bursts readable without letting notifications cover the Dashboard.
@@ -1813,7 +1729,7 @@ function connectEventStream() {
   for (const eventName of REFRESH_EVENTS) {
     eventSource.addEventListener(eventName, scheduleRefresh);
   }
-  eventSource.addEventListener("experiments.judge-blocked", showJudgeBlockedToast);
+  eventSource.addEventListener("experiments.blocked", showBlockedToast);
   eventSource.addEventListener("subagents.activity", showSubagentActivity);
 }
 

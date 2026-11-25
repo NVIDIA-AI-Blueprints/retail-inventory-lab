@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from inventory_arena import config as inventory_config
 from inventory_arena.config import (
+    SUBAGENT_DESCRIPTIONS,
     ACPSubagentConfig,
     APIConfig,
     ClaudeCodeSubagentConfig,
@@ -21,9 +22,7 @@ from inventory_arena.config import (
     EvaluationConfig,
     InventoryAgentConfig,
     InventoryAgentConfigError,
-    JudgeConfig,
     LoggingConfig,
-    ModelConfig,
     SubagentsConfig,
 )
 
@@ -34,7 +33,6 @@ def test_repository_state_defaults_to_repository_root() -> None:
 
     assert expected_root == inventory_config.PROJECT_STATE_ROOT
     assert Path(os.environ["AGENT_EXPERIMENT_STORE"]) == inventory_config.EXPERIMENT_STORE
-    assert Path(os.environ["AGENT_JUDGE_INBOX_STORE"]) == inventory_config.JUDGE_INBOX_STORE
     assert Path(os.environ["AGENT_SUBAGENT_STORE"]) == inventory_config.SUBAGENT_STORE
     pid_root = inventory_config.AGENT_ROOT / "projects" / inventory_config.REPO_KEY
     assert pid_root / "arena.pid" == inventory_config.ARENA_PID
@@ -161,32 +159,6 @@ def test_logging_config_has_bounded_defaults() -> None:
     assert config.backup_count == 5
 
 
-def test_model_config_reads_api_key_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ModelConfig resolves API keys through the configured environment variable."""
-    monkeypatch.setenv("TEST_AGENT_API_KEY", "secret-value")
-    config = ModelConfig(url="http://localhost:11434/v1", name="test-model", api_key_var="TEST_AGENT_API_KEY")
-
-    assert config.api_key is not None
-    assert config.api_key.get_secret_value() == "secret-value"
-
-
-def test_model_config_uses_request_defaults() -> None:
-    """Only the model URL and name are required."""
-    config = ModelConfig(url="http://localhost:11434/v1", name="test-model")
-
-    assert config.temperature == 0
-    assert config.max_retries == 3
-    assert config.timeout == 120
-    assert config.api_key_never_null.get_secret_value() == "not-set"
-
-
-@pytest.mark.parametrize("temperature", [-0.1, 2.1])
-def test_model_config_rejects_temperature_outside_supported_range(temperature: float) -> None:
-    """ModelConfig accepts only OpenAI-compatible temperature values."""
-    with pytest.raises(ValidationError, match="temperature"):
-        ModelConfig(url="http://localhost:11434/v1", name="test-model", temperature=temperature)
-
-
 def test_subagents_config_defaults_max_concurrent() -> None:
     """SubagentsConfig defaults to four concurrent jobs."""
     config = SubagentsConfig(
@@ -194,24 +166,113 @@ def test_subagents_config_defaults_max_concurrent() -> None:
     )
 
     assert config.max_concurrent == 4
-    assert config.developer_description == (
-        "ACP-compatible coding agent for implementation, debugging, tests, and repository changes."
-    )
     assert isinstance(config.developer, ACPSubagentConfig)
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
-    assert config.backend_configs() == {
-        "developer": config.developer,
-    }
+    assert config.developer.isolated is False
+    assert config.developer.arena_mcp is None
 
 
-def test_subagents_config_exposes_only_developer() -> None:
-    """The developer is the only configured experiment worker."""
+def test_subagents_config_exposes_one_subagent_per_agent_stage() -> None:
+    """The developer, evaluator, and judge entries build the stage backends."""
     config = SubagentsConfig(developer=ACPSubagentConfig(type="acp", command="npx"))
 
-    assert config.backend_configs() == {"developer": config.developer}
-    assert config.backend_descriptions() == {"developer": config.developer_description}
+    assert config.backend_configs() == {
+        "developer": config.developer,
+        "evaluator": config.evaluator,
+        "judge": config.judge,
+    }
+    assert config.backend_descriptions() == SUBAGENT_DESCRIPTIONS
+    assert set(SUBAGENT_DESCRIPTIONS) == {"developer", "evaluator", "judge"}
+
+
+def test_default_judge_is_an_isolated_read_only_codex_session() -> None:
+    """An omitted judge reviews in a fresh read-only Codex session that reaches Arena's judge endpoint."""
+    judge = SubagentsConfig(developer=CodexSubagentConfig()).judge
+
+    assert isinstance(judge, ACPSubagentConfig)
+    assert judge.type == "acp"
+    assert judge.command == "npx"
+    assert judge.args == ["-y", "@agentclientprotocol/codex-acp@2.9.0"]
+    assert judge.env == ["OPENAI_API_KEY"]
+    assert judge.session_mode == "read-only"
+    assert judge.permission_policy == "deny"
+    assert judge.isolated is True
+    assert judge.arena_mcp == "judge"
+
+
+def test_default_evaluator_runs_the_project_script() -> None:
+    """An omitted evaluator runs evaluation/run.sh through the process backend."""
+    evaluator = SubagentsConfig(developer=CodexSubagentConfig()).evaluator
+
+    assert evaluator == EvaluationConfig(type="process", runner=["bash", "evaluation/run.sh"])
+
+
+def test_subagents_config_loads_custom_judge_and_evaluator() -> None:
+    """Every agent stage takes its subagent from configuration."""
+    config = SubagentsConfig.model_validate({
+        "developer": {"type": "codex"},
+        "evaluator": {"type": "process", "runner": ["bash", "scripts/cluster.sh"]},
+        "judge": {"type": "claude-code", "isolated": True, "arena_mcp": "judge", "permission_policy": "deny"},
+    })
+
+    assert config.evaluator.runner == ["bash", "scripts/cluster.sh"]
+    assert isinstance(config.judge, ClaudeCodeSubagentConfig)
+    assert config.judge.isolated is True
+    assert config.judge.arena_mcp == "judge"
+
+
+@pytest.mark.parametrize("entry", ["developer", "judge"])
+def test_only_the_evaluator_may_use_the_process_type(entry: str) -> None:
+    """The evaluation process backend is reserved for the evaluator."""
+    data: dict[str, object] = {"developer": {"type": "codex"}}
+    data[entry] = {"type": "process", "runner": ["bash", "evaluation/run.sh"]}
+
+    with pytest.raises(ValidationError, match=rf"{entry}\n.*'process'"):
+        SubagentsConfig.model_validate(data)
+
+
+@pytest.mark.parametrize("evaluator", [{"type": "codex"}, {"type": "acp", "command": "agent"}])
+def test_evaluator_must_use_the_process_type(evaluator: dict[str, object]) -> None:
+    """The evaluator cannot be replaced by an agent."""
+    with pytest.raises(ValidationError, match="evaluator"):
+        SubagentsConfig.model_validate({"developer": {"type": "codex"}, "evaluator": evaluator})
+
+
+def test_arena_mcp_requires_isolated_sessions() -> None:
+    """A per-run credential can only be added to a session that belongs to one run."""
+    with pytest.raises(ValidationError, match="arena_mcp requires isolated: true"):
+        ACPSubagentConfig(type="acp", command="agent", arena_mcp="judge")
+
+    config = ACPSubagentConfig(type="acp", command="agent", isolated=True, arena_mcp="judge")
+
+    assert config.arena_mcp == "judge"
+
+
+def test_arena_mcp_accepts_only_known_endpoints() -> None:
+    """Configuration can name only an Arena MCP endpoint that exists."""
+    with pytest.raises(ValidationError, match="arena_mcp"):
+        ACPSubagentConfig.model_validate({"type": "acp", "command": "agent", "isolated": True, "arena_mcp": "mcp"})
+
+
+@pytest.mark.parametrize(
+    ("section", "value"),
+    [
+        ("judge", {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}}),
+        ("evaluation", {"runner": ["bash", "evaluation/run.sh"]}),
+    ],
+)
+def test_removed_root_sections_are_rejected(section: str, value: dict[str, object]) -> None:
+    """The root judge and evaluation sections moved under subagents without a compatibility path."""
+    with pytest.raises(ValidationError, match=section):
+        InventoryAgentConfig.model_validate({section: value, "subagents": {"developer": {"type": "codex"}}})
+
+
+def test_subagents_config_rejects_removed_developer_description() -> None:
+    """Subagent descriptions are fixed per stage entry."""
+    with pytest.raises(ValidationError, match="developer_description"):
+        SubagentsConfig.model_validate({"developer": {"type": "codex"}, "developer_description": "Custom."})
 
 
 @pytest.mark.parametrize("backend", ["aiq", "disabled"])
@@ -329,10 +390,6 @@ def test_inventory_arena_config_parses_codex_subagent_type(tmp_path: Path) -> No
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: test-model
 subagents:
   developer:
     type: codex
@@ -345,7 +402,7 @@ subagents:
 
     assert isinstance(config.subagents.developer, CodexSubagentConfig)
     assert config.subagents.developer.model == "gpt-5.4"
-    assert config.evaluation.runner == ["bash", "evaluation/run.sh"]
+    assert config.subagents.evaluator.runner == ["bash", "evaluation/run.sh"]
 
 
 def test_evaluation_config_preserves_explicit_runner_arguments() -> None:
@@ -362,16 +419,18 @@ def test_inventory_arena_config_loads_custom_evaluation_runner(tmp_path: Path) -
     path = tmp_path / "config.yaml"
     path.write_text(
         yaml.safe_dump({
-            "judge": {"model": {"url": "http://localhost:11434/v1", "name": "test-model"}},
-            "subagents": {"developer": {"type": "codex"}},
-            "evaluation": {"runner": ["bash", "scripts/cluster.sh", "--partition=gpu"]},
+            "subagents": {
+                "developer": {"type": "codex"},
+                "evaluator": {"runner": ["bash", "scripts/cluster.sh", "--partition=gpu"]},
+            },
         }),
         encoding="utf-8",
     )
 
     parsed = InventoryAgentConfig.from_yaml_file(path)
 
-    assert parsed.evaluation.runner == ["bash", "scripts/cluster.sh", "--partition=gpu"]
+    assert parsed.subagents.evaluator.type == "process"
+    assert parsed.subagents.evaluator.runner == ["bash", "scripts/cluster.sh", "--partition=gpu"]
 
 
 @pytest.mark.parametrize("runner", [[], "bash script.sh", [""], ["bash", "  "], ["bash", "bad\0path"], [7]])
@@ -386,10 +445,6 @@ def test_inventory_arena_config_parses_claude_code_subagent_type(tmp_path: Path)
     path = tmp_path / "config.yaml"
     path.write_text(
         """
-judge:
-  model:
-    url: http://localhost:11434/v1
-    name: test-model
 subagents:
   developer:
     type: claude-code
@@ -404,57 +459,12 @@ subagents:
     assert config.subagents.developer.model == "claude-opus-4-6"
 
 
-def test_judge_config_defaults_runtime_limits() -> None:
-    """JudgeConfig defaults its decision limits."""
-    config = JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model"))
-
-    assert config.tool_call_limit == 100
-    assert config.max_concurrent == 4
-
-
-def test_inventory_arena_config_parses_judge_settings(tmp_path: Path) -> None:
-    """Inventory Agent configuration accepts explicit judge settings."""
-    path = tmp_path / "config.yaml"
-    path.write_text(
-        """
-judge:
-  model:
-    url: http://judge.example/v1
-    name: judge-model
-    temperature: 0.2
-  tool_call_limit: 20
-  max_concurrent: 2
-subagents:
-  developer:
-    type: acp
-    command: developer
-""".lstrip(),
-        encoding="utf-8",
-    )
-
-    parsed = InventoryAgentConfig.from_yaml_file(path)
-
-    assert parsed.judge.model.name == "judge-model"
-    assert parsed.judge.model.temperature == 0.2
-    assert parsed.judge.tool_call_limit == 20
-    assert parsed.judge.max_concurrent == 2
-
-
-def test_judge_config_rejects_thread_tool_call_limits() -> None:
-    """JudgeConfig accepts only one per-decision tool-call limit."""
-    with pytest.raises(ValidationError, match="tool_call_limit"):
-        JudgeConfig.model_validate(
-            {
-                "model": {"url": "http://localhost:11434/v1", "name": "judge-model"},
-                "tool_call_limit": {"run": 100, "thread": 100},
-            }
-        )
-
-
 def test_inventory_arena_config_requires_subagents() -> None:
     """InventoryAgentConfig requires the subagent section and developer backend."""
     with pytest.raises(ValidationError, match="subagents"):
-        InventoryAgentConfig(judge=JudgeConfig(model=ModelConfig(url="http://localhost:11434/v1", name="judge-model")))
+        InventoryAgentConfig.model_validate({})
+    with pytest.raises(ValidationError, match="developer"):
+        InventoryAgentConfig.model_validate({"subagents": {}})
 
 
 def test_subagents_config_validates_max_concurrent() -> None:
@@ -462,7 +472,6 @@ def test_subagents_config_validates_max_concurrent() -> None:
     with pytest.raises(ValidationError, match="max_concurrent"):
         InventoryAgentConfig.model_validate(
             {
-                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "max_concurrent": 0,
                     "developer": {"type": "acp", "command": "npx"},
@@ -476,7 +485,6 @@ def test_subagent_config_requires_backend_fields() -> None:
     with pytest.raises(ValidationError, match="command"):
         InventoryAgentConfig.model_validate(
             {
-                "judge": {"model": {"url": "http://localhost:11434/v1", "name": "judge-model"}},
                 "subagents": {
                     "developer": {"type": "acp"},
                 },
@@ -552,7 +560,6 @@ def test_config_loads_metric_catalog(
     path.write_text(
         yaml.safe_dump(
             {
-                "judge": {"model": {"url": "http://localhost", "name": "test"}},
                 "subagents": {"developer": {"type": "codex"}},
                 "experiments": experiments,
             }
@@ -569,7 +576,6 @@ def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
     """Configuration rejects a nonempty catalog without a primary metric."""
     path = tmp_path / "config.yaml"
     path.write_text(
-        "judge: {model: {url: 'http://localhost', name: test}}\n"
         "subagents: {developer: {type: codex}}\n"
         "experiments:\n  metric_catalog:\n"
         "    metrics:\n      - {key: reward, label: Reward, format: number, "

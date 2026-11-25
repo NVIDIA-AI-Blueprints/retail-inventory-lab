@@ -11,180 +11,138 @@ from pathlib import Path
 import pytest
 
 from inventory_arena import core
+from inventory_arena.config import APIConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 
 
 class _FakeService:
-    """Fake service with lifecycle tracking."""
+    """Fake service that records lifecycle calls in one shared log."""
 
-    def __init__(self, service_name: str) -> None:
+    def __init__(self, service_name: str, calls: list[str]) -> None:
         self.service_name = service_name
-        self.started = False
-        self.closed = False
-        self.waited = False
-        self.graph: object | None = None
+        self.calls = calls
 
     async def start(self) -> None:
-        self.started = True
+        self.calls.append(f"{self.service_name}.start")
 
     async def close(self) -> None:
-        self.closed = True
+        self.calls.append(f"{self.service_name}.close")
 
     async def wait_until_stopped(self) -> None:
-        self.waited = True
+        self.calls.append(f"{self.service_name}.wait")
 
-    def set_graph(self, graph: object) -> None:
-        self.graph = graph
+    def start_progression(self) -> None:
+        self.calls.append("progression.start")
+
+    def stop_progression(self) -> None:
+        self.calls.append("progression.stop")
+
+    def scan(self) -> None:
+        self.calls.append("progression.scan")
 
 
-def _application() -> core.Application:
-    """Build an application with fake runtime dependencies."""
-    return core.Application(
+def _application(calls: list[str]) -> core.Application:
+    """Build an application with fake services that acknowledge shutdown."""
+    application = core.Application(
         event_bus=EventBus(),
-        subagent_service=_FakeService("subagents"),  # type: ignore[arg-type]
-        experiment_service=_FakeService("experiments"),  # type: ignore[arg-type]
-        api_service=_FakeService("api"),  # type: ignore[arg-type]
-        judge_inbox_service=_FakeService("judge-inbox"),  # type: ignore[arg-type]
-        mcp_server_url="http://127.0.0.1:57341/mcp-judge/",
+        subagent_service=_FakeService("subagents", calls),  # type: ignore[arg-type]
+        experiment_service=_FakeService("experiments", calls),  # type: ignore[arg-type]
+        api_service=_FakeService("api", calls),  # type: ignore[arg-type]
     )
 
-
-def _configure_judge_runtime(monkeypatch: pytest.MonkeyPatch) -> tuple[object, list[str]]:
-    """Route judge graph construction through a test double."""
-    graph = object()
-    urls: list[str] = []
-
-    async def build_graph(mcp_server_url: str, *, cwd: object) -> object:
-        del cwd
-        urls.append(mcp_server_url)
-        return graph
-
-    monkeypatch.setattr(core, "build_judge_graph", build_graph)
-    return graph, urls
-
-
-def _register_shutdown_handlers(application: core.Application) -> None:
-    """Let fake services acknowledge application shutdown events."""
-
-    async def close_service(event: AssistantEvent, service: _FakeService) -> None:
+    async def close_service(_event: AssistantEvent, service: _FakeService) -> None:
         await service.close()
         application.event_bus.publish(f"{service.service_name}.stop")
 
-    for service in (
-        application.subagent_service,
-        application.experiment_service,
-        application.api_service,
-        application.judge_inbox_service,
-    ):
+    for service in (application.subagent_service, application.experiment_service, application.api_service):
         application.event_bus.listen(
             "core.shutdown",
-            lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type]
+            lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type,misc]
         )
+    return application
 
 
-def test_bootstrap_constructs_services_before_judge_startup(monkeypatch, tmp_path: Path) -> None:
-    """Bootstrap composes services without opening an event-loop-bound MCP client."""
-    services = {
-        "subagents": _FakeService("subagents"),
-        "experiments": _FakeService("experiments"),
-        "api": _FakeService("api"),
-        "judge-inbox": _FakeService("judge-inbox"),
-    }
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:9000/mcp-judge/"),
+        ("0.0.0.0", "http://127.0.0.1:9000/mcp-judge/"),
+        ("::", "http://[::1]:9000/mcp-judge/"),
+        ("[::]", "http://[::1]:9000/mcp-judge/"),
+        ("::1", "http://[::1]:9000/mcp-judge/"),
+        ("arena.local", "http://arena.local:9000/mcp-judge/"),
+    ],
+)
+def test_arena_mcp_urls_reach_the_bound_api(host: str, url: str) -> None:
+    """Local sessions reach a wildcard bind through the loopback address of its family."""
+    assert core.arena_mcp_url(APIConfig(host=host, port=9000), "/mcp-judge/") == url
+
+
+def test_bootstrap_wires_services_and_the_judge_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Bootstrap composes services without starting them and gives subagents Arena's MCP URLs."""
     (tmp_path / ".arena").mkdir()
     monkeypatch.setattr(core.config, "REPO_ROOT", tmp_path)
+    calls: list[str] = []
     captured: dict[str, object] = {}
+    services = {name: _FakeService(name, calls) for name in ("subagents", "experiments", "api")}
 
-    def fake_subagents(config: object, *, evaluation_config: object, event_bus: EventBus) -> _FakeService:
-        """Capture runner configuration at the backend-owning service boundary."""
-        captured["subagent_bus"] = event_bus
-        captured["evaluation_config"] = evaluation_config
+    def fake_subagents(config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str]) -> _FakeService:
+        captured["arena_mcp_urls"] = arena_mcp_urls
         return services["subagents"]
 
-    def fake_experiments(
-        *, experiment_config: object, subagents: object, event_bus: EventBus
-    ) -> _FakeService:
-        """Capture the configuration passed to the experiment service."""
-        captured["experiment_config"] = experiment_config
+    def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 
-    def fake_api(
-        config: object,
-        *,
-        experiments: object,
-        subagents: object,
-        judge_inbox: object,
-        event_bus: EventBus,
-    ) -> _FakeService:
-        captured["api_experiments"] = experiments
-        captured["api_subagents"] = subagents
-        captured["api_judge_inbox"] = judge_inbox
+    def fake_api(config: object, *, experiments: object, subagents: object, event_bus: EventBus) -> _FakeService:
+        captured["api"] = (experiments, subagents)
         return services["api"]
-
-    def fake_inbox(**kwargs: object) -> _FakeService:
-        captured.update(kwargs)
-        return services["judge-inbox"]
 
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments))
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api))
-    monkeypatch.setattr(core.JudgeInboxService, "from_config", staticmethod(fake_inbox))
 
     application = asyncio.run(core.Application.bootstrap())
 
-    assert application.judge_inbox_service.graph is None  # type: ignore[attr-defined]
-    assert application.mcp_server_url == "http://127.0.0.1:57341/mcp-judge/"
-    assert captured["api_experiments"] is application.experiment_service
-    assert captured["api_subagents"] is application.subagent_service
-    assert captured["api_judge_inbox"] is application.judge_inbox_service
-    assert captured["evaluation_config"] == core.config.get_config().evaluation
-    assert all(not service.started for service in services.values())
+    api = core.config.get_config().api
+    assert captured["arena_mcp_urls"] == {"judge": f"http://{api.host}:{api.port}/mcp-judge/"}
+    assert captured["experiment_subagents"] is application.subagent_service
+    assert captured["api"] == (application.experiment_service, application.subagent_service)
+    assert calls == []
 
 
-def test_start_starts_all_services(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The application starts workflow services and the judge inbox."""
-    application = _application()
-    graph, urls = _configure_judge_runtime(monkeypatch)
+def test_start_enables_progression_after_the_api_serves() -> None:
+    """Subagents, experiments, and the API start first; then ended runs are scanned."""
+    calls: list[str] = []
 
-    asyncio.run(application.start())
+    asyncio.run(_application(calls).start())
 
-    assert application.subagent_service.started is True  # type: ignore[attr-defined]
-    assert application.experiment_service.started is True  # type: ignore[attr-defined]
-    assert application.judge_inbox_service.started is True  # type: ignore[attr-defined]
-    assert application.judge_inbox_service.graph is graph  # type: ignore[attr-defined]
-    assert application.api_service.started is True  # type: ignore[attr-defined]
-    assert urls == [application.mcp_server_url]
+    assert calls == [
+        "subagents.start", "experiments.start", "api.start", "progression.start", "progression.scan",
+    ]
 
 
-def test_serve_runs_until_api_stops(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The application serves until its API stops."""
-    application = _application()
-    _configure_judge_runtime(monkeypatch)
-    _register_shutdown_handlers(application)
+def test_serve_runs_until_api_stops_and_closes() -> None:
+    """Serving waits for the API and then stops progression before shutting services down."""
+    calls: list[str] = []
 
-    asyncio.run(application.serve())
+    asyncio.run(_application(calls).serve())
 
-    assert application.api_service.started is True  # type: ignore[attr-defined]
-    assert application.api_service.waited is True  # type: ignore[attr-defined]
+    assert calls.index("api.wait") < calls.index("progression.stop")
+    assert calls[calls.index("progression.stop") + 1:] == ["subagents.close", "experiments.close", "api.close"]
 
 
-def test_close_stops_services() -> None:
-    """Application shutdown waits for all services."""
-    application = _application()
-    _register_shutdown_handlers(application)
-
-    asyncio.run(application.close())
-
-    assert application.subagent_service.closed is True  # type: ignore[attr-defined]
-    assert application.experiment_service.closed is True  # type: ignore[attr-defined]
-    assert application.api_service.closed is True  # type: ignore[attr-defined]
-    assert application.judge_inbox_service.closed is True  # type: ignore[attr-defined]
-
-
-def test_close_timeout_is_reported(monkeypatch) -> None:
+def test_close_timeout_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     """A shutdown timeout surfaces a bounded lifecycle failure."""
-    application = _application()
+    calls: list[str] = []
+    application = core.Application(
+        event_bus=EventBus(),
+        subagent_service=_FakeService("subagents", calls),  # type: ignore[arg-type]
+        experiment_service=_FakeService("experiments", calls),  # type: ignore[arg-type]
+        api_service=_FakeService("api", calls),  # type: ignore[arg-type]
+    )
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
     with pytest.raises(TimeoutError, match="Shutdown exceeded"):
         asyncio.run(application.close())
+    assert calls == ["progression.stop"]

@@ -5,8 +5,9 @@
 
 Each invocation owns a process group and a durable launch record. The script
 owns input validation, hashing, output layout, and evaluation semantics. Stdout
-becomes the final response on success. Stderr is retained in the execution log
-and included in the response on a nonzero exit.
+becomes the final response; a zero exit completes the turn only when stdout is a
+complete JSON result for the request, whose metrics the turn returns. Stderr is
+retained in the execution log and included in the response on a nonzero exit.
 Submitted work is never replayed automatically after restart.
 """
 
@@ -36,10 +37,11 @@ from ..protocol import (
     SubagentActivityUpdate,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
 )
-from .contract import EvaluationRequest
+from .contract import EvaluationRequest, parse_evaluation_metrics
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
@@ -71,21 +73,16 @@ class _ProcessRecord(BaseModel):
 class EvaluationProcessBackend:
     """Run one project evaluation request through its configured command."""
 
-    name: str = field(default="evaluator", init=False)
-    description: str = field(
-        default="Run the configured evaluation runner as a managed process.",
-        init=False,
-    )
+    name: str = "evaluator"
     config: EvaluationConfig = field(default_factory=EvaluationConfig)
+    description: str = "Runs the project's configured evaluation command as a managed process."
     _runner: tuple[str, ...] = field(init=False)
     _workspace_root: Path = field(default_factory=Path.cwd)
     _activity_sink: SubagentActivitySink | None = None
-    _known_threads: set[str] = field(default_factory=set)
     _active_threads: set[str] = field(default_factory=set)
     _cancelled_threads: set[str] = field(default_factory=set)
     _processes: dict[str, asyncio.subprocess.Process] = field(default_factory=dict)
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict)
-    _results: dict[str, SubagentTurnResult] = field(default_factory=dict)
     _closed: bool = False
 
     def __post_init__(self) -> None:
@@ -101,6 +98,16 @@ class EvaluationProcessBackend:
     def resumable(self) -> bool:
         """Reject conversation continuation for a single command execution."""
         return False
+
+    @property
+    def isolated(self) -> bool:
+        """Run every command from the project root rather than a session directory."""
+        return False
+
+    @property
+    def arena_mcp(self) -> None:
+        """Expose no Arena MCP endpoint to a command."""
+        return None
 
     @property
     def response_cache(self) -> None:
@@ -123,17 +130,35 @@ class EvaluationProcessBackend:
         self._validate_request(request)
         return request
 
-    async def new(self) -> str:
-        """Allocate an evaluation thread without launching external work."""
+    def prepare_prompt(self, task: str, launch_metadata: dict[str, object]) -> str:
+        """Save a new request for the job's run and source directories; the task and history are unused."""
+        del task
+        run_dir, src_dir = launch_metadata.get("run_dir"), launch_metadata.get("src_dir")
+        if not isinstance(run_dir, str) or not isinstance(src_dir, str):
+            raise ValueError("Evaluation dispatch requires experiment run and source directories.")
+        request = self.prepare_request(Path(run_dir), Path(src_dir))
+        launch_metadata.update(
+            evaluation_request_id=request.request_id, evaluation_log_path=request.log_path.as_posix(),
+        )
+        return request.model_dump_json()
+
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
+        """Allocate an evaluation thread without launching external work.
+
+        The command always runs from the project root, so a session context does not apply.
+        """
+        del context
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
-        thread_id = f"evaluation-{uuid4()}"
-        self._known_threads.add(thread_id)
-        return thread_id
+        return f"evaluation-{uuid4()}"
 
     async def resume(self, thread_id: str) -> str:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
+
+    async def release(self, thread_id: str) -> None:
+        """Keep process records; an evaluation thread has no session to release."""
+        del thread_id
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
         """Execute the saved process request; conversation history is unused."""
@@ -151,7 +176,6 @@ class EvaluationProcessBackend:
         if thread_id in self._active_threads or state_path.exists():
             raise ValueError(f"Evaluation thread {thread_id} has already been submitted.")
 
-        self._known_threads.add(thread_id)
         self._active_threads.add(thread_id)
         record = _ProcessRecord(request=request)
         try:
@@ -172,7 +196,6 @@ class EvaluationProcessBackend:
             # Recovery can finish this handoff without executing the script twice.
             self._write_record(thread_id, record)
             result = self._completed_result(thread_id, record)
-            self._results[thread_id] = result
             self._emit(thread_id, "Evaluation completed" if result.state == "completed" else "Evaluation failed")
             return result
         except asyncio.CancelledError:
@@ -183,13 +206,11 @@ class EvaluationProcessBackend:
         except Exception as error:
             record.phase = "failed"
             self._write_record(thread_id, record)
-            result = SubagentTurnResult(
+            return SubagentTurnResult(
                 thread_id=thread_id,
                 state="failed",
                 output=f"Evaluation command failed: {error}. Log: {request.log_path.as_posix()}",
             )
-            self._results[thread_id] = result
-            return result
         finally:
             process = self._processes.get(thread_id)
             try:
@@ -239,22 +260,19 @@ class EvaluationProcessBackend:
                 if cleanup_detail is not None:
                     reason += f" {cleanup_detail}"
                 if record.phase == "exited":
-                    # A recorded zero exit and captured stdout can complete the
-                    # service handoff without rerunning any project code.
-                    result = self._completed_result(job.thread_id, record)
-                    if result.state == "completed":
-                        # Keep recovery notices in the reason, leaving the
-                        # script's final response intact (it may be JSON).
-                        self._results[job.thread_id] = result
-                        return SubagentReconciliation(
-                            action=SubagentReconciliationAction.COMPLETE,
-                            reason=(
-                                "Evaluation process exited successfully; its captured response was recovered."
-                                + (f" {cleanup_detail}" if cleanup_detail is not None else "")
-                            ),
-                            thread_id=job.thread_id,
-                            result=result,
-                        )
+                    # A recorded exit code and captured stdout can complete the
+                    # service handoff without rerunning any project code. Keep
+                    # recovery notices in the reason, leaving the script's
+                    # final response intact.
+                    return SubagentReconciliation(
+                        action=SubagentReconciliationAction.COMPLETE,
+                        reason=(
+                            "Evaluation process exited; its captured response was recovered."
+                            + (f" {cleanup_detail}" if cleanup_detail is not None else "")
+                        ),
+                        thread_id=job.thread_id,
+                        result=self._completed_result(job.thread_id, record),
+                    )
                 if record.phase == "launching" or (record.phase == "running" and record.identity is None):
                     reason += " Launch ownership is unavailable; any surviving process requires manual cleanup."
                 # Preserve an interrupted attempt for review and a fresh dispatch.
@@ -265,38 +283,6 @@ class EvaluationProcessBackend:
             reason=reason,
             thread_id=job.thread_id,
         )
-
-    async def job_status(self, thread_id: str) -> SubagentJobStatus:
-        """Return the local command state maintained for a managed thread."""
-        if thread_id in self._active_threads:
-            return SubagentJobStatus.RUNNING
-        if result := self._results.get(thread_id):
-            return {
-                "completed": SubagentJobStatus.DONE,
-                "cancelled": SubagentJobStatus.CANCELLED,
-                "failed": SubagentJobStatus.FAIL,
-            }[result.state]
-        return SubagentJobStatus.PENDING if thread_id in self._known_threads else SubagentJobStatus.FAIL
-
-    def active_remote_job_id(self, thread_id: str) -> None:
-        """Return no remote identifier for a local process."""
-        return None
-
-    def restore_active_job(self, thread_id: str, remote_job_id: str) -> None:
-        """Reject restoration because local evaluator processes are not resumable."""
-        raise SubagentOperationNotSupported(f"Cannot restore evaluation process {remote_job_id} for {thread_id}.")
-
-    async def remote_job_status(self, remote_job_id: str) -> SubagentJobStatus:
-        """Reject remote polling for a local evaluator command."""
-        raise SubagentOperationNotSupported(f"Evaluation process {remote_job_id} has no remote job.")
-
-    async def remote_job_result(self, thread_id: str, remote_job_id: str) -> SubagentTurnResult:
-        """Reject remote result retrieval for a local evaluator command."""
-        raise SubagentOperationNotSupported(f"Evaluation process {remote_job_id} for {thread_id} has no remote job.")
-
-    async def cancel_remote_job(self, remote_job_id: str) -> None:
-        """Reject remote cancellation for a local evaluator command."""
-        raise SubagentOperationNotSupported(f"Evaluation process {remote_job_id} has no remote job.")
 
     async def stop(self, thread_id: str) -> None:
         """Cancel a thread, including one whose subprocess launch is pending."""
@@ -393,7 +379,11 @@ class EvaluationProcessBackend:
         self._write_record(thread_id, record)
 
     def _completed_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
-        """Return stdout on success, or the exit code and captured stderr on failure."""
+        """Return stdout and its metrics on success, or why the evaluation failed.
+
+        A zero exit succeeds only when stdout is a complete JSON result for this
+        request; the response keeps the script's exact stdout either way.
+        """
         request = record.request
         if record.return_code != 0:
             output = f"Evaluation command exited with code {record.return_code}. Log: {request.log_path.as_posix()}."
@@ -417,23 +407,28 @@ class EvaluationProcessBackend:
             return SubagentTurnResult(
                 thread_id=thread_id, state="failed", output=f"Cannot read process response: {error}",
             )
-        return SubagentTurnResult(
-            thread_id=thread_id,
-            state="completed",
-            output=output,
-        )
+        try:
+            metrics = parse_evaluation_metrics(output, request.request_id)
+        except ValueError as error:
+            return SubagentTurnResult(
+                thread_id=thread_id,
+                state="failed",
+                output=(
+                    f"Evaluation command exited successfully, but {error}. Log: {request.log_path.as_posix()}."
+                    f"\n\n{output.strip() or 'No output was captured.'}"
+                ),
+            )
+        return SubagentTurnResult(thread_id=thread_id, state="completed", output=output, metrics=metrics)
 
     def _cancelled_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
         """Persist cancellation before any asynchronous process cleanup."""
         record.phase = "cancelled"
         self._write_record(thread_id, record)
-        result = SubagentTurnResult(
+        return SubagentTurnResult(
             thread_id=thread_id,
             state="cancelled",
             output=f"Evaluation command was cancelled. Log: {record.request.log_path.as_posix()}.",
         )
-        self._results[thread_id] = result
-        return result
 
     def _state_path(self, thread_id: str) -> Path:
         """Resolve a traversal-safe per-thread process ownership record."""

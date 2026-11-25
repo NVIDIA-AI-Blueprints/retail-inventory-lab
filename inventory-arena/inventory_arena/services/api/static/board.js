@@ -1,17 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-const MOVE_STATUSES = new Set(["DRAFT", "DEVELOP", "EVALUATE", "FAIL"]);
-
-/** Return whether a column offers a lifecycle action for this experiment. */
+/** Return whether dropping the experiment on a column moves it: any other column, or its own to retry a block. */
 export function canMoveExperiment(experiment, status) {
-  return Boolean(experiment)
-    && MOVE_STATUSES.has(status)
-    && experiment.status !== status
-    && !(experiment.status === "DRAFT" && status === "EVALUATE");
+  return Boolean(experiment && status) && (experiment.status !== status || Boolean(experiment.is_blocked));
 }
 
-/** Connect pointer dragging and keyboard movement to the same lifecycle action. */
+/** Connect pointer dragging and keyboard movement to the same move action. */
 export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback, isBusy, onInteractionEnd }) {
   let experimentId = null;
   let keyboard = false;
@@ -57,7 +52,7 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", experimentId);
     highlight(null);
-    onFeedback("Drop in Draft to restart, Develop to dispatch, Evaluation to evaluate, or Fail to cancel.");
+    onFeedback("Drop in a highlighted column to move the experiment.");
   });
 
   board.addEventListener("dragover", (event) => {

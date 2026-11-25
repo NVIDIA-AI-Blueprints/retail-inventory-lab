@@ -1,6 +1,9 @@
 # Plan: Arena code cleanup
 
-Status: proposed; no runtime changes implemented by this plan.
+Status: proposed; no runtime changes implemented by this plan. The generic
+stage pipeline ([judge-subagent-plan.md](judge-subagent-plan.md)) has since
+removed the embedded judge, the judge inbox, and the remote-job monitoring
+abstraction, which settles items A1, B1, and section D below.
 
 ## Goal and scope
 
@@ -17,9 +20,8 @@ silent conversion paths forward. Prefer the current supported contract and
 clear validation errors. Do not build replacement migration infrastructure.
 Do not delete or rewrite existing experiment artifacts as part of cleanup.
 
-This cleanup does not implement the managed judge migration. Prepare useful
-boundaries for [that work](judge-subagent-plan.md) without implementing its new
-stages, verdict contract, intent allowance, or automatic progression here.
+This cleanup does not implement the managed judge migration, which landed
+separately as [the stage pipeline](judge-subagent-plan.md).
 Keep simulator semantics and project-owned evaluation inputs outside Arena.
 
 ## Codebase inspection and cleanup candidates
@@ -39,18 +41,8 @@ implementation baseline and preserve that work.
 
 ### A. Remove obsolete compatibility paths
 
-1. **Discarded structured judge-decision fields.** In
-   `inventory_arena/services/inbox/models.py`, `JudgeBlock.action_index` and
-   `action`, plus `JudgeInboxItem.decision`, `applied_action_count`,
-   `correction_attempts`, and `correction`, are accepted and excluded from
-   serialization. `_migrate_legacy_kind()` translates `decision_rejected` and
-   `apply_error`. Remove these fields and translation; retain strict validation
-   for the current model. Replace
-   `test_judge_inbox_ignores_legacy_structured_decision_fields` with rejection
-   coverage if the inbox still exists when this work lands. **Keep
-   `decision_revision` for now:** current retries, message IDs, and judge thread
-   IDs use it. If the managed judge migration lands first, delete the inbox
-   together there instead of polishing code scheduled for removal.
+1. **Discarded structured judge-decision fields.** Done by removal: the stage
+   pipeline deleted `services/inbox/` with these fields and their tests.
 2. **Startup path migration.** `services/experiments/service.py::__init__`
    reads and potentially rewrites the entire experiment registry to normalize
    legacy absolute paths. Remove constructor-time rewrites and redundant read
@@ -82,26 +74,16 @@ implementation baseline and preserve that work.
 
 ### B. Remove unused execution abstractions
 
-1. **Durable remote-job monitoring.** The protocol in
-   `services/subagents/backends/protocol.py` requires
-   `active_remote_job_id`, `restore_active_job`, `remote_job_status`,
-   `remote_job_result`, and `cancel_remote_job`. The ACP implementation returns
-   a session ID as a remote ID but explicitly rejects durable restoration;
-   the process backend returns no remote ID and rejects remote operations.
-   Neither current backend produces reconciliation action `MONITOR`.
-   Remove the unsupported durable-monitoring contract, reconciler
-   `_apply_monitor()`/`_monitor_job()`, associated outcome fields, runner remote
-   polling, and service remote-ID propagation as one coherent change.
-   Audit `remote_job_id` across job models, events, API payloads, tests, and docs;
-   remove it if no supported producer remains. Do not retain an unused
-   capability protocol for a hypothetical future backend.
-2. **Simplify reconciliation after that removal.** Keep actual
-   `REDISPATCH`, `INTERRUPT`, `CANCEL`, and `COMPLETE` outcomes, including recovery
-   of captured evaluation stdout without rerunning the evaluator. Review the
-   backend `FAIL` outcome, currently not emitted by either backend, separately
-   from service failures for missing backends or failed reconciliation. Collapse
-   trivial status-only handlers where this improves readability. Simplify the
-   runner's recovered-monitor capacity path only once its callers are gone.
+1. **Durable remote-job monitoring.** Done: the stage pipeline removed the
+   remote-job protocol methods, the `MONITOR` action, runner remote polling,
+   and `SubagentJob.remote_job_id`. The Dashboard job dialog still renders a
+   "Remote job" row that now always shows "None"; remove it with other
+   dashboard cleanup.
+2. **Simplify reconciliation after that removal.** Mostly done: trivial
+   status-only handlers are collapsed and the recovered-monitor capacity path
+   is gone, keeping `REDISPATCH`, `INTERRUPT`, `CANCEL`, and `COMPLETE`. Review
+   the backend `FAIL` outcome, which no backend emits, separately from service
+   failures for missing backends or failed reconciliation.
 3. **Consolidate evaluation process state into job records.** Replace
    `.arena/evaluation-processes/<thread-id>/state.json` with a typed optional
    process record on `SubagentJob`. Persist process phase, PID/boot/start-time
@@ -139,16 +121,15 @@ implementation baseline and preserve that work.
 ### C. Reduce duplicated transport and presentation code
 
 - `services/experiments/operations.py` and `services/api/service.py` independently
-  assemble experiment running state, role-filtered job lists, artifact reads,
-  and some lifecycle/inbox cleanup. Share a small typed read/operation result
-  where the semantics actually match. Preserve deliberately different payloads:
-  MCP uses bounded conversation text and lean job summaries; REST serves the
-  dashboard's structured messages and activity views.
-- REST dispatch currently calls an operation that serializes JSON, then parses
-  it back through `ExperimentDispatchReceipt.model_validate_json()`. Return a
-  typed result internally and serialize at transport boundaries. Apply the
-  same rule to shared paginated-message responses. Avoid a new repository or
-  query-service layer for these transformations.
+  assemble experiment summaries and artifact reads; both already share
+  `experiment_flags()` and `stage_jobs()`. Share a small typed read/operation
+  result where the semantics actually match. Preserve deliberately different
+  payloads: MCP uses bounded conversation text and lean job summaries; REST
+  serves the dashboard's structured messages and activity views.
+- REST moves already build a typed receipt from the service result. The shared
+  paginated-message response still passes the operation's serialized JSON;
+  return a typed result internally and serialize at transport boundaries. Avoid
+  a new repository or query-service layer for these transformations.
 - Keep transport-specific error mapping in REST and MCP. Review repeated REST
   not-found/conflict handling for a small shared mapper only where status
   semantics agree; do not replace clear handlers with a generic action router.
@@ -158,7 +139,7 @@ implementation baseline and preserve that work.
   of server lifecycle, subscriptions, and client queues.
 - `services/api/static/dashboard.js` combines board state, lineage/metric
   charts, conversation rendering, activity pagination, dialogs, and requests.
-  Extend the existing ES-module pattern (`board.js`, `dispatch.js`,
+  Extend the existing ES-module pattern (`board.js`, `move.js`,
   `metrics.js`, `confirmation.js`) for coherent view responsibilities, using
   explicit inputs/callbacks. Preserve the new activity pagination and stale
   response guards. Do not treat every optional field or empty collection as
@@ -168,18 +149,12 @@ implementation baseline and preserve that work.
 
 ### D. Coordinate large removals with the judge migration
 
-The embedded `agent/` graph, its prompts/middleware, `services/inbox/`,
-`JudgeConfig`/model settings, `/mcp-judge/`, inbox recovery tools/routes/UI, and
-startup wiring are live today. They are deletion opportunities only after the
-managed judge replacement is functional. Track implementation in
-`judge-subagent-plan.md` and avoid extracting those modules immediately before
-deleting them.
-
-After replacement, search imports before removing DeepAgents, LangGraph,
-LangChain and provider dependencies, graph-specific HTTP error normalization,
-and judge-only helpers. `helpers.nested_get()` currently serves inbox event
-lookup; remove it and its recursion/types/tests if its last production caller
-disappears. Do not remove FastMCP or ACP dependencies used by the replacement.
+Done. The stage pipeline removed the embedded `agent/` graph with its prompts
+and middleware, `services/inbox/`, the root `JudgeConfig` and model settings,
+the inbox recovery tools, routes, and UI, their startup wiring, the
+DeepAgents, LangGraph, and LangChain dependencies, and `helpers.nested_get()`.
+`/mcp-judge/` remains as the credential-gated endpoint of the ACP judge; the
+FastMCP and ACP dependencies stay.
 
 Project-local MCP and generated permission setup in `cli/project_setup.py` is
 also active behavior today. Remove it in the migration that introduces runtime
@@ -220,21 +195,20 @@ one-time rollout tooling with the judge migration plan explicitly.
 1. Recheck callers, current tests, docs, package exports, and ongoing work for
    each candidate. Keep a dedicated branch per coherent change. Do not add a
    compatibility shim in response to a test that exists only for retired input.
-2. Remove independent obsolete paths from section A, skipping inbox changes if
-   its wholesale removal will land first. Add focused current-contract or
-   rejection tests where behavior changes. Record unsupported historical state
-   in release/workflow documentation without rewriting users' artifacts.
-3. Remove the unsupported remote-job abstraction and simplify its callers from
-   section B. Preserve real process recovery and explicit worker continuation.
-   Then consolidate evaluation process state into job records as a separate
-   change, verifying crash boundaries before removing sidecar persistence.
+2. Remove the remaining independent obsolete paths from section A. Add focused
+   current-contract or rejection tests where behavior changes. Record
+   unsupported historical state in release/workflow documentation without
+   rewriting users' artifacts.
+3. Finish section B: review the backend `FAIL` outcome, then consolidate
+   evaluation process state into job records as a separate change, verifying
+   crash boundaries before removing sidecar persistence. Preserve real process
+   recovery and session resumption.
 4. Perform the service extractions below on the reduced code. Retire duplicate
    activity capture after reviewing the status API change. Decide the optional
    response-cache retirement from actual consumers.
 5. Consolidate shared transport results and extract API/dashboard responsibilities
    only where doing so reduces duplication or coupling.
-6. Complete judge-dependent deletions with the judge migration, then remove
-   newly orphaned dependencies, helpers, fixtures, and docs.
+6. Judge-dependent deletions are done (section D).
 
 For every deletion, remove tests devoted solely to accepting obsolete inputs;
 retain or replace tests protecting current behavior and failure boundaries.
@@ -281,10 +255,12 @@ by the service. Avoid a generic state-machine framework.
 
 | Module | Responsibility |
 | --- | --- |
-| `evaluation.py` | Validate completed evaluation identity, parse its response, compare final metrics, and enforce configured metric definitions. |
+| `evaluation.py` | Enforce configured metric definitions on a completed evaluation's metrics. The evaluation backend already parses the response and checks its request ID. |
 | `conversation.py` | Extend existing message models and formatting with pure helpers for worker-message construction, deduplication, and evaluation response presentation where useful. |
-| `workflow.py` | Future stage eligibility and transition decisions, introduced alongside the managed judge migration when the new workflow is concrete. |
-| `service.py` | Public operations, experiment registry writes, dispatch locks, artifact access, conversation persistence, and coordination with `SubagentService`. |
+| `service.py` | Public operations, experiment registry writes, the `STAGES` table and its completion handler, per-experiment locks, artifact access, conversation persistence, and coordination with `SubagentService`. |
+
+The stage pipeline keeps stage rules in the `STAGES` table and one completion
+handler in `service.py`, so no separate `workflow.py` is planned.
 
 Evaluation helpers receive the experiment/evaluation context, relevant jobs,
 metric definitions, and proposed metrics explicitly. The experiment service
@@ -303,11 +279,10 @@ package because it depends on backend delivery and resumption semantics.
 - Other components use owning-service methods, never extracted internals or
   another service's registry.
 - After scheduling a job, subagent dispatch returns without yielding so the
-  experiment service can save the accepted job's status, evaluation pointer,
-  and cleared metrics before execution begins. If that save fails, stop the
-  accepted work through the existing cancellation path.
-- Dispatch locks, busy-session guards, action/message idempotency, and
-  interrupted-job continuation retain their existing semantics.
+  experiment service can save the run as the experiment's current run before
+  execution begins. If that save fails, stop the accepted run.
+- Dispatch locks, busy-session guards, move/message idempotency, and session
+  resumption after interrupted turns retain their existing semantics.
 - A successfully completed turn confirms input delivery. Failed, cancelled,
   or interrupted turns retain the current replay behavior; a fresh session
   receives the required history.
@@ -321,8 +296,8 @@ package because it depends on backend delivery and resumption semantics.
   private thoughts.
 - Pending permissions remain live-process state and continue to control
   `WAITING`/`RUNNING`; closing a run clears its unresolved requests.
-- Finalization still requires the current report and matching completed
-  evaluation evidence, with unchanged metric bounds and completeness rules.
+- Recording metrics still requires a matching completed evaluation, with
+  unchanged metric bounds and completeness rules.
 - Reconciliation, backend cancellation, and service startup/shutdown retain
   their existing owners and ordering.
 
@@ -336,9 +311,9 @@ package because it depends on backend delivery and resumption semantics.
    timers, and pending permission index together. Retain public service wrappers
    and the service's backend-to-run association and lifecycle coordination.
 3. **Extract evaluation validation.** Move the checks in experiment
-   `_validate_evaluation()` and `finalize()` into explicit-input helpers.
-   Keep job lookup, report reads, persistence, and result/status events in the
-   experiment service.
+   `_record_result()` and `_validated_metrics()` into explicit-input helpers.
+   Keep job lookup, persistence, and result/status events in the experiment
+   service.
 4. **Extract session decisions.** Move previous-session selection and message
    replay calculations out of subagent `dispatch()`. Keep asynchronous backend
    operations, locking, job creation, and scheduling in the service.
@@ -349,9 +324,7 @@ package because it depends on backend delivery and resumption semantics.
    description in `docs/development/architecture.md`. Keep exports and public
    service signatures stable. Review the diff for accidental behavior changes.
 
-Implement `workflow.py` with the managed judge migration, separately from this
-behavior-preserving refactor. The first extractions should be independently
-reviewable and should not depend on that future module.
+The first extractions should be independently reviewable.
 
 ## Validation and acceptance
 
@@ -368,7 +341,7 @@ Run from the repository root while iterating:
 uv run --directory inventory-arena python -m pytest tests/test_subagent_service.py tests/test_experiment_service.py tests/test_api_service.py
 ```
 
-For cleanup changes also run the affected config, CLI, inbox, backend,
+For cleanup changes also run the affected config, CLI, backend,
 registry, MCP, and conversation tests. Dashboard changes must include
 `tests/test_dashboard_metrics.py`, which runs the Node dashboard test files;
 ensure Node is available so those checks actually execute.

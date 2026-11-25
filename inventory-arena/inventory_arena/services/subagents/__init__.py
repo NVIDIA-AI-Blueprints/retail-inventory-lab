@@ -5,11 +5,14 @@
 
 from .backends import (
     ACPSubagentBackend,
+    EvaluationProcessBackend,
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentBackend,
+    SubagentMcpServer,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
     build_subagent_backend,
@@ -30,10 +33,12 @@ from .models import (
 )
 from .reconciler import SubagentServiceReconciler
 from .runner import SubagentJobRunner
-from .service import SubagentService
+from .service import ARENA_TOKEN_HEADER, SubagentService
 
 __all__ = [
+    "ARENA_TOKEN_HEADER",
     "ACPSubagentBackend",
+    "EvaluationProcessBackend",
     "SubagentActivity",
     "SubagentActivityKind",
     "SubagentActivitySink",
@@ -42,6 +47,7 @@ __all__ = [
     "SubagentJob",
     "SubagentJobRunner",
     "SubagentJobStatus",
+    "SubagentMcpServer",
     "SubagentNotConnectedError",
     "SubagentOperationNotSupported",
     "SubagentPermissionError",
@@ -50,6 +56,7 @@ __all__ = [
     "SubagentReconciliationAction",
     "SubagentService",
     "SubagentServiceReconciler",
+    "SubagentSessionContext",
     "SubagentStatus",
     "SubagentThreadBusyError",
     "SubagentTurnResult",

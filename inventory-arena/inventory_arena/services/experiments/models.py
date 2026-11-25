@@ -5,50 +5,19 @@
 
 from __future__ import annotations
 
-import math
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self, TypeAlias, cast
+from typing import ClassVar, Literal, Self, TypeAlias
 from uuid import uuid4
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..subagents.backends.evaluation.contract import EvaluationRequest
+from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
 from .conversation import ConversationMessage as ConversationMessage
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
-ExperimentSubagent: TypeAlias = Literal["developer", "evaluator"]
-
-
-def _json_number(value: object) -> float:
-    """Reject coercible values and nonfinite numbers in reported metrics."""
-    if type(value) not in (int, float):
-        raise ValueError("Metric values must be finite JSON numbers")
-    try:
-        number = float(cast(int | float, value))
-    except OverflowError:
-        raise ValueError("Metric values must be finite JSON numbers") from None
-    if not math.isfinite(number):
-        raise ValueError("Metric values must be finite JSON numbers")
-    return number
-
-
-MetricValue = Annotated[float, BeforeValidator(_json_number)]
-
-
-class EvaluationResult(BaseModel):
-    """Validate the evaluation fields needed to finalize an experiment.
-
-    Runner-specific provenance remains in the job's saved JSON response and is
-    ignored here. The runner owns its format and validation.
-    """
-
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    status: Literal["complete"]
-    request_id: str = Field(min_length=1)
-    metrics: dict[str, MetricValue]
 
 
 class ExperimentStatus(StrEnum):
@@ -72,6 +41,11 @@ class ExperimentStatus(StrEnum):
     )
     DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
     EVALUATE = ("EVALUATE", "Evaluate the frozen candidate with the configured runner and persist its results.", "info")
+    JUDGE = (
+        "JUDGE",
+        "Review the evaluated candidate's integrity and evidence, then move it on or send it back.",
+        "info",
+    )
     SUCCESS = (
         "SUCCESS",
         "Terminal state: the experiment goal was met and the final report is written.",
@@ -80,8 +54,25 @@ class ExperimentStatus(StrEnum):
     FAIL = ("FAIL", "Terminal state: the experiment goal was not met and the final report is written.", "danger")
 
 
+class ExperimentBlock(BaseModel):
+    """Why automatic progression stopped in a stage until someone moves the experiment."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    stage: ExperimentStatus
+    reason: str = Field(min_length=1)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
 class Experiment(BaseModel):
-    """Policy discovery experiment record."""
+    """Policy discovery experiment record.
+
+    An experiment run starts at Draft. ``current_run_id`` is the subagent run
+    Arena started for the current stage; only its end advances the experiment.
+    ``returns`` counts automatic returns to Develop and ``judge_reruns`` the
+    judge reviews Arena repeated in this experiment run. ``metrics`` and
+    ``evaluation`` hold this run's validated evaluation result.
+    """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -97,6 +88,10 @@ class Experiment(BaseModel):
     report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
     evaluation: EvaluationRequest | None = None
+    current_run_id: str | None = Field(default=None, min_length=1)
+    block: ExperimentBlock | None = None
+    returns: int = Field(default=0, ge=0)
+    judge_reruns: int = Field(default=0, ge=0)
     messages: list[ConversationMessage] = Field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:

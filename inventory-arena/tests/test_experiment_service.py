@@ -1,53 +1,41 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests for experiment registry and service behavior."""
+"""Tests for experiment records and the stage pipeline that moves them."""
 
 from __future__ import annotations
 
 import asyncio
-import json
-from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from evaluation_test_utils import record_evaluation
-from inventory_arena.config import EvaluationConfig
+from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import (
+    STAGES,
     Experiment,
     ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
     ExperimentService,
+    ExperimentServiceUnavailableError,
     ExperimentStatus,
 )
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.events import (
+    ExperimentBlocked,
     ExperimentResultsChanged,
     ExperimentStatusChanged,
     ExperimentUpdated,
     Stop,
 )
-from inventory_arena.services.experiments.service import (
-    ALLOWED_TRANSITIONS,
-    EXPERIMENT_ID_METADATA_KEY,
-    EXPERIMENT_JOB_ROLE_METADATA_KEY,
-    JUDGE_ACTION_ID_METADATA_KEY,
-)
-from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
-from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import (
-    EvaluationRequest,
-)
+from inventory_arena.services.experiments.service import RETURN_LIMIT
+from inventory_arena.services.subagents import SubagentJobStatus, SubagentNotConnectedError
+from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
-
-def test_experiment_stop_event_topic() -> None:
-    """The typed experiment stop event exposes the service stop topic."""
-    assert Stop.topic == "experiments.stop"
+DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
+SUCCESS, FAIL, DRAFT = ExperimentStatus.SUCCESS, ExperimentStatus.FAIL, ExperimentStatus.DRAFT
 
 
 @pytest.fixture(autouse=True)
@@ -56,771 +44,126 @@ def _use_temporary_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.chdir(tmp_path)
 
 
-class _FakeSubagents:
-    """Persist fake subagent jobs for experiment integration tests."""
-
-    def __init__(self, evaluation_config: EvaluationConfig | None = None) -> None:
-        self.jobs: dict[str, SubagentJob] = {}
-        self.dispatches: list[dict[str, object]] = []
-        self.stopped_threads: list[tuple[str, str]] = []
-        self._evaluation_backend = EvaluationProcessBackend(config=evaluation_config or EvaluationConfig())
-        self._evaluation_backend.set_workspace_root(Path.cwd())
-
-    def set_workspace_root(self, workspace_root: Path) -> None:
-        """Use the fixture's project boundary when preparing evaluation inputs."""
-        self._evaluation_backend.set_workspace_root(workspace_root)
-
-    async def dispatch(
-        self,
-        subagent_name: str,
-        prompt: str | None = None,
-        *,
-        messages: Sequence[ConversationMessage] | None = None,
-        experiment_id: str | None = None,
-        run_dir: Path | None = None,
-        src_dir: Path | None = None,
-        report_path: Path | None = None,
-        plan_path: Path | None = None,
-        thread_id: str | None = None,
-        launch_metadata: dict[str, object] | None = None,
-        parent_run_id: str | None = None,
-    ) -> SubagentJob:
-        """Persist raw agent prompts or a prepared evaluator request."""
-        metadata = dict(launch_metadata or {})
-        if experiment_id is not None:
-            metadata[EXPERIMENT_ID_METADATA_KEY] = experiment_id
-            metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] = subagent_name
-        for name, path in (
-            ("run_dir", run_dir), ("src_dir", src_dir),
-            ("report_path", report_path), ("plan_path", plan_path),
-        ):
-            if path is not None:
-                metadata[name] = path.as_posix()
-        task = prompt or ""
-        if subagent_name == "evaluator":
-            if prompt is not None or thread_id is not None:
-                raise ValueError("Evaluator dispatch does not accept a prompt or thread_id.")
-            assert run_dir is not None and src_dir is not None
-            request = self._evaluation_backend.prepare_request(run_dir, src_dir)
-            task = request.model_dump_json()
-            metadata.update(
-                evaluation_request_id=request.request_id,
-                evaluation_log_path=request.log_path.as_posix(),
-            )
-        elif messages is None and (prompt is None or not prompt.strip()):
-            raise ValueError("Developer dispatch requires a nonblank prompt.")
-        job = SubagentJob(
-            subagent=subagent_name,
-            thread_id=thread_id or f"{subagent_name}-thread",
-            prompt=task,
-            messages=[message.model_copy(deep=True) for message in messages or ()],
-            launch_metadata=metadata,
-            parent_run_id=parent_run_id,
-        )
-        self.jobs[job.run_id] = job
-        self.dispatches.append(
-            {
-                "subagent_name": subagent_name,
-                "task": task,
-                "thread_id": thread_id,
-                "launch_metadata": metadata,
-            }
-        )
-        return job
-
-    def get_job(self, run_id: str) -> SubagentJob:
-        """Return a fake job by run ID."""
-        return self.jobs[run_id]
-
-    def list_jobs(
-        self,
-        alive_only: bool = False,
-        *,
-        launch_metadata: dict[str, object] | None = None,
-    ) -> list[SubagentJob]:
-        """Return fake jobs matching launch metadata."""
-        jobs = list(self.jobs.values())
-        if alive_only:
-            jobs = [
-                job
-                for job in jobs
-                if job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
-            ]
-        if launch_metadata is None:
-            return jobs
-        return [
-            job for job in jobs if all(job.launch_metadata.get(key) == value for key, value in launch_metadata.items())
-        ]
-
-    async def continue_interrupted_job(
-        self,
-        run_id: str,
-        prompt: str | None = None,
-        *,
-        messages: Sequence[ConversationMessage] | None = None,
-        launch_metadata: dict[str, object] | None = None,
-    ) -> SubagentJob:
-        """Create a continuation run for a fake job."""
-        original = self.jobs[run_id]
-        return await self.dispatch(
-            original.subagent,
-            prompt,
-            messages=messages,
-            thread_id=original.thread_id,
-            launch_metadata={**original.launch_metadata, **(launch_metadata or {})},
-            parent_run_id=run_id,
-        )
-
-    async def stop_thread(
-        self,
-        subagent_name: str,
-        thread_id: str,
-    ) -> None:
-        """Cancel active fake jobs on one subagent thread."""
-        self.stopped_threads.append((subagent_name, thread_id))
-        for job in self.jobs.values():
-            if (
-                job.subagent == subagent_name
-                and job.thread_id == thread_id
-                and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
-            ):
-                job.status = SubagentJobStatus.CANCELLED
-
-
-def _service(
-    tmp_path: Path,
-    event_bus: EventBus | None = None,
-    subagents: _FakeSubagents | None = None,
-) -> ExperimentService:
-    """Build an isolated experiment service."""
-    if subagents is not None:
-        subagents.set_workspace_root(tmp_path)
-    return ExperimentService(
-        registry=_experiment_registry(tmp_path / "experiments"),
-        repo_root=tmp_path,
-        subagents=subagents,  # type: ignore[arg-type]
-        event_bus=event_bus,
-    )
-
-
-def _experiment_registry(path: Path) -> Registry[Experiment]:
-    """Build an isolated experiment registry."""
-    return Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
-
-
-def test_service_allows_every_nonterminal_status_transition(tmp_path: Path) -> None:
-    """Workflow statuses can move directly between every nonterminal column."""
-    service = _service(tmp_path)
+def _pipeline(tmp_path: Path, event_bus: EventBus | None = None) -> tuple[FakeSubagents, ExperimentService, str]:
+    """Build a progressing service with one draft experiment."""
+    subagents = FakeSubagents(tmp_path)
+    service = build_service(tmp_path, subagents, event_bus=event_bus)
     experiment = service.create(name="Policy search", slug="policy-search")
+    return subagents, service, experiment.id
 
-    expected = [
-        ExperimentStatus.DEVELOP,
-        ExperimentStatus.DRAFT,
-        ExperimentStatus.DEVELOP,
-    ]
-    for status in expected:
-        assert service.set_status(experiment.id, status).status is status
 
-    all_statuses = frozenset(ExperimentStatus)
-    for source in ExperimentStatus:
-        assert ALLOWED_TRANSITIONS[source] == all_statuses - {source}
+## RECORDS
 
-    with pytest.raises(ValueError, match="finish_experiment"):
-        service.set_status(experiment.id, ExperimentStatus.SUCCESS)
 
+def test_experiment_stop_event_topic() -> None:
+    """The typed experiment stop event exposes the service stop topic."""
+    assert Stop.topic == "experiments.stop"
 
-def test_service_can_finalize_directly_from_draft(tmp_path: Path) -> None:
-    """Finalization does not require an intermediate workflow status."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Stopped draft", slug="stopped-draft")
-    assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text(
-        "# Failure report\n\nThe experiment stopped during planning.\n",
-        encoding="utf-8",
-    )
 
-    finalized = service.finalize(
-        experiment.id,
-        status=ExperimentStatus.FAIL,
-    )
+def test_statuses_follow_the_stage_table(tmp_path: Path) -> None:
+    """Columns are ordered by the stage table, with Judge between Evaluate and Success."""
+    statuses = build_service(tmp_path).list_statuses()
 
-    assert finalized.status is ExperimentStatus.FAIL
-
-
-def test_service_rejects_finalization_without_persisted_report(tmp_path: Path) -> None:
-    """Finalization requires the experiment report file to contain evidence."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Empty report", slug="empty-report")
-
-    with pytest.raises(ExperimentActionRejectedError, match="report must not be empty"):
-        service.finalize(experiment.id, status=ExperimentStatus.FAIL)
-
-    assert service.get(experiment.id).status is ExperimentStatus.DRAFT
-
-
-def test_service_allows_draft_to_develop(tmp_path: Path) -> None:
-    """A complete draft plan may proceed directly to development."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Direct development", slug="direct-development")
-
-    updated = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-
-    assert ExperimentStatus.DEVELOP in ALLOWED_TRANSITIONS[ExperimentStatus.DRAFT]
-    assert updated.status is ExperimentStatus.DEVELOP
-
-
-def test_development_can_return_to_draft(tmp_path: Path) -> None:
-    """Development may return to planning."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-
-    updated = service.set_status(experiment.id, ExperimentStatus.DRAFT)
-
-    assert ExperimentStatus.DRAFT in ALLOWED_TRANSITIONS[ExperimentStatus.DEVELOP]
-    assert updated.status is ExperimentStatus.DRAFT
-
-
-def test_setting_current_status_is_idempotent(tmp_path: Path) -> None:
-    """Reapplying the current status returns the existing record."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Baseline", slug="baseline")
-
-    unchanged = service.set_status(experiment.id, ExperimentStatus.DRAFT)
-
-    assert unchanged == experiment
-
-
-def test_pause_stops_active_jobs_and_returns_experiment_to_draft(tmp_path: Path) -> None:
-    """Pausing cancels every active linked thread before changing status."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        first = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
-        second = await service.dispatch(experiment.id, "developer", message="Evaluate the policy.")
-
-        paused = await service.pause(experiment.id)
-
-        assert paused.status is ExperimentStatus.DRAFT
-        assert subagents.stopped_threads == [("developer", first.thread_id)]
-        assert first.status is SubagentJobStatus.CANCELLED
-        assert second.status is SubagentJobStatus.CANCELLED
-        assert paused.plan_md_path is not None
-
-    asyncio.run(run_test())
-
-
-def test_restart_returns_terminal_experiment_to_clean_draft(tmp_path: Path) -> None:
-    """Restarting clears metrics and restores the plan while preserving artifacts."""
-
-    async def run_test() -> None:
-        registry = _experiment_registry(tmp_path / "experiments")
-        subagents = _FakeSubagents()
-        service = ExperimentService(registry=registry, repo_root=tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        assert experiment.plan_md_path is not None
-        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
-        assert experiment.report_md_path is not None
-        experiment.report_md_path.write_text("# Successful evaluation\n", encoding="utf-8")
-        record_evaluation(
-            service, registry, experiment.id,
-            {
-                "mean_total_cost": 1234.5,
-                "mean_fill_rate_percentage": 98.7,
-                "mean_service_level_percentage": 97.2,
-                "total_cost_std": 45.6,
-                "cvar_95_total_cost": 1400.0,
-            },
-            jobs=subagents.jobs,
-        )
-        finalized = service.finalize(
-            experiment.id,
-            status=ExperimentStatus.SUCCESS,
-            metrics={
-                "mean_total_cost": 1234.5,
-                "mean_fill_rate_percentage": 98.7,
-                "mean_service_level_percentage": 97.2,
-                "total_cost_std": 45.6,
-                "cvar_95_total_cost": 1400.0,
-            },
-        )
-        assert finalized.plan_md_path == experiment.plan_md_path
-
-        restarted = await service.restart(experiment.id)
-
-        assert restarted.status is ExperimentStatus.DRAFT
-        assert restarted.metrics == {}
-        assert restarted.evaluation is None
-        assert restarted.plan_md_path == Path("plans/policy-search.md")
-        assert restarted.plan_md_path.exists()
-        assert restarted.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
-        assert restarted.report_md_path == experiment.report_md_path
-        assert restarted.report_md_path.read_text(encoding="utf-8") == "# Successful evaluation\n"
-
-    asyncio.run(run_test())
-
-
-@pytest.mark.parametrize("active_status", [ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE])
-def test_restart_stops_active_work_and_clears_current_evaluation(
-    tmp_path: Path,
-    active_status: ExperimentStatus,
-) -> None:
-    """Moving active work to draft stops its worker and preserves filesystem evidence."""
-
-    async def run_test() -> None:
-        """Exercise both active columns through the same restart lifecycle operation."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Restart active work", slug="restart-active-work")
-        active_job = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
-        assert experiment.report_md_path is not None
-        report = service.artifact_path(experiment.report_md_path)
-        report.write_text("# Existing report\n", encoding="utf-8")
-        receipt_path = None
-        receipt_bytes = None
-        if active_status is ExperimentStatus.EVALUATE:
-            active_job.status = SubagentJobStatus.DONE
-            _evaluation_inputs(tmp_path)
-            active_job = await service.dispatch(experiment.id, "evaluator")
-            _write_evaluation_receipt(service, experiment.id)
-            current = service.get(experiment.id)
-            assert current.evaluation is not None
-            receipt_path = _receipt_path(service, current.evaluation)
-            receipt_bytes = receipt_path.read_bytes()
-
-        restarted = await service.restart(experiment.id)
-
-        assert restarted.status is ExperimentStatus.DRAFT
-        assert restarted.metrics == {}
-        assert restarted.evaluation is None
-        assert active_job.status is SubagentJobStatus.CANCELLED
-        assert subagents.stopped_threads == [(active_job.subagent, active_job.thread_id)]
-        assert report.read_text(encoding="utf-8") == "# Existing report\n"
-        if receipt_path is not None:
-            assert receipt_path.read_bytes() == receipt_bytes
-
-    asyncio.run(run_test())
-
-
-def test_restart_rejects_already_draft_experiment(tmp_path: Path) -> None:
-    """A draft has no earlier lifecycle state to restart."""
-    service = _service(tmp_path, subagents=_FakeSubagents())
-    experiment = service.create(name="Policy search", slug="policy-search")
-
-    with pytest.raises(ExperimentActionRejectedError, match="already a draft"):
-        asyncio.run(service.restart(experiment.id))
-
-
-def test_delete_removes_only_idle_experiment_record(tmp_path: Path) -> None:
-    """Deleting an experiment preserves its filesystem artifacts."""
-    service = _service(tmp_path, subagents=_FakeSubagents())
-    experiment = service.create(name="Discarded draft", slug="discarded-draft")
-    artifact_paths = (
-        experiment.plan_md_path,
-        experiment.src_dir_path,
-        experiment.run_dir_path,
-        experiment.report_md_path,
-    )
-
-    deleted = service.delete(experiment.id)
-
-    assert deleted == experiment
-    with pytest.raises(ExperimentNotFoundError):
-        service.get(experiment.id)
-    assert all(path is not None and path.exists() for path in artifact_paths)
-
-
-def test_delete_rejects_experiment_with_active_jobs(tmp_path: Path) -> None:
-    """Deleting cannot orphan an active experiment job."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Active experiment", slug="active-experiment")
-        job = await service.dispatch(experiment.id, "developer", message="Develop the policy.")
-
-        with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
-            service.delete(experiment.id)
-
-        assert service.get(experiment.id).id == experiment.id
-
-    asyncio.run(run_test())
-
-
-def test_cancel_stops_active_jobs_and_finishes_experiment_as_failed(tmp_path: Path) -> None:
-    """Cancellation stops linked work and records a terminal failure report."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        job = await service.dispatch(experiment.id, "developer", message="Develop the policy.")
-
-        cancelled = await service.cancel(experiment.id)
-
-        assert cancelled.status is ExperimentStatus.FAIL
-        assert subagents.stopped_threads == [("developer", job.thread_id)]
-        assert job.status is SubagentJobStatus.CANCELLED
-        assert cancelled.plan_md_path == experiment.plan_md_path
-        assert cancelled.plan_md_path is not None and cancelled.plan_md_path.exists()
-        assert cancelled.report_md_path is not None
-        assert "cancelled by the user" in cancelled.report_md_path.read_text(encoding="utf-8")
-
-    asyncio.run(run_test())
-
-
-def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
-    """Only the first experiment may omit a parent."""
-    service = _service(tmp_path)
-
-    with pytest.raises(KeyError, match="missing-parent"):
-        service.create(name="Child", slug="child", parent_id="missing-parent")
-
-    parent = service.create(name="Parent", slug="parent")
-    with pytest.raises(ExperimentParentRequiredError, match="required after the first") as exc_info:
-        service.create(name="Root sibling", slug="root-sibling")
-    assert exc_info.value.available_parent_ids == (parent.id,)
-    assert not (tmp_path / "src" / "root-sibling").exists()
-
-    child = service.create(name="Child", slug="child", parent_id=parent.id)
-    assert child.parent_id == parent.id
-
-
-def test_service_updates_experiment_metadata(tmp_path: Path) -> None:
-    """Editable metadata is persisted and publishes an update event."""
-
-    async def run_test() -> None:
-        event_bus = EventBus()
-        service = _service(tmp_path, event_bus)
-        root = service.create(name="Root", slug="root")
-        first_branch = service.create(name="First branch", slug="first-branch", parent_id=root.id)
-        second_branch = service.create(name="Second branch", slug="second-branch", parent_id=root.id)
-        update_event = event_bus.wait_for(ExperimentUpdated)
-
-        updated = service.update(first_branch.id, name="Renamed branch", parent_id=second_branch.id)
-        event = await update_event
-
-        assert updated.name == "Renamed branch"
-        assert updated.parent_id == second_branch.id
-        assert updated.updated_at > first_branch.updated_at
-        assert service.get(first_branch.id) == updated
-        assert event.payload["id"] == first_branch.id
-
-    asyncio.run(run_test())
-
-
-def test_service_rejects_invalid_experiment_updates(tmp_path: Path) -> None:
-    """Updates require a field and preserve an acyclic existing lineage."""
-    service = _service(tmp_path)
-    root = service.create(name="Root", slug="root")
-    child = service.create(name="Child", slug="child", parent_id=root.id)
-    grandchild = service.create(name="Grandchild", slug="grandchild", parent_id=child.id)
-
-    with pytest.raises(ValueError, match="at least one experiment field"):
-        service.update(child.id)
-    with pytest.raises(ExperimentNotFoundError, match="missing-parent"):
-        service.update(child.id, parent_id="missing-parent")
-    with pytest.raises(ValueError, match="cannot be its own ancestor"):
-        service.update(child.id, parent_id=child.id)
-    with pytest.raises(ValueError, match="cannot be its own ancestor"):
-        service.update(root.id, parent_id=grandchild.id)
-
-    assert service.get(root.id).parent_id is None
-    assert service.get(child.id).parent_id == root.id
-
-
-def test_service_update_is_idempotent(tmp_path: Path) -> None:
-    """An update with current values preserves the existing timestamp."""
-    service = _service(tmp_path)
-    root = service.create(name="Root", slug="root")
-    child = service.create(name="Child", slug="child", parent_id=root.id)
-
-    unchanged = service.update(child.id, name=child.name, parent_id=root.id)
-
-    assert unchanged == child
+    assert [detail.status for detail in statuses] == [DRAFT, DEVELOP, EVALUATE, JUDGE, SUCCESS, FAIL]
+    assert [detail.label for detail in statuses][3] == "Judge"
+    assert [detail.status for detail in statuses if detail.terminal] == [SUCCESS, FAIL]
+    assert {stage.subagent for stage in STAGES.values()} == {None, "developer", "evaluator", "judge"}
 
 
 def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     """Creation materializes and persists the standard experiment artifacts."""
-    service = _service(tmp_path)
+    service = build_service(tmp_path)
     created = service.create(name="Policy search", slug="policy-search")
 
     assert created.src_dir_path == Path("src") / "policy-search"
     assert created.plan_md_path == Path("plans") / "policy-search.md"
     assert created.run_dir_path == Path("runs") / "policy-search"
     assert created.report_md_path == Path("src") / "policy-search" / "README.md"
-    assert created.src_dir_path.is_dir()
-    assert created.plan_md_path.is_file()
-    assert created.run_dir_path.is_dir()
-    assert created.report_md_path.is_file()
-
-    restored = service.get(created.id)
-    assert restored == created
-    assert created.created_at == created.updated_at
-    assert created.created_at.utcoffset() is not None
+    assert created.src_dir_path.is_dir() and created.run_dir_path.is_dir()
+    assert created.plan_md_path.is_file() and created.report_md_path.is_file()
+    assert service.get(created.id) == created
+    assert (created.current_run_id, created.block, created.returns, created.judge_reruns) == (None, None, 0, 0)
 
 
-def test_service_updates_plan_idempotently(tmp_path: Path) -> None:
-    """Judge plan updates normalize Markdown and tolerate exact replay."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search")
+def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
+    """Only the first experiment may omit a parent."""
+    service = build_service(tmp_path)
 
-    first = service.update_plan(experiment.id, "  # Revised plan\n\nEvaluate policy A.  ")
-    second = service.update_plan(experiment.id, "# Revised plan\n\nEvaluate policy A.")
-
-    assert first.plan_md_path is not None
-    assert first.plan_md_path.read_text(encoding="utf-8") == "# Revised plan\n\nEvaluate policy A.\n"
-    assert second == first
-
-
-def test_service_uses_configured_repository_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Experiment artifacts use the service repository regardless of process cwd."""
-    service = _service(tmp_path)
-    other_cwd = tmp_path / "other"
-    other_cwd.mkdir()
-    monkeypatch.chdir(other_cwd)
-
-    created = service.create(name="Nested", slug="nested")
-
-    assert created.src_dir_path == Path("src/nested")
+    with pytest.raises(KeyError, match="missing-parent"):
+        service.create(name="Child", slug="child", parent_id="missing-parent")
+    parent = service.create(name="Parent", slug="parent")
+    with pytest.raises(ExperimentParentRequiredError, match="required after the first") as exc_info:
+        service.create(name="Root sibling", slug="root-sibling")
+    assert exc_info.value.available_parent_ids == (parent.id,)
+    assert service.create(name="Child", slug="child", parent_id=parent.id).parent_id == parent.id
 
 
 @pytest.mark.parametrize("slug", ["", ".", "..", "nested/experiment"])
 def test_service_rejects_invalid_slugs(tmp_path: Path, slug: str) -> None:
     """Experiment slugs must stay within the standard artifact directories."""
-    service = _service(tmp_path)
-
     with pytest.raises(ValueError, match="one non-empty relative path segment"):
-        service.create(name="Invalid", slug=slug)
+        build_service(tmp_path).create(name="Invalid", slug=slug)
 
 
-@pytest.mark.parametrize(
-    "existing_path",
-    [Path("src/baseline"), Path("plans/baseline.md"), Path("runs/baseline")],
-)
-def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path, existing_path: Path) -> None:
+def test_service_rejects_slug_with_existing_artifact_path(tmp_path: Path) -> None:
     """An existing standard artifact path means the slug is already in use."""
-    path = tmp_path / existing_path
-    if path.suffix:
-        path.parent.mkdir(parents=True)
-        path.touch()
-    else:
-        path.mkdir(parents=True)
-    service = _service(tmp_path)
+    (tmp_path / "runs" / "baseline").mkdir(parents=True)
+    service = build_service(tmp_path)
 
     with pytest.raises(FileExistsError, match="slug 'baseline' is not unique"):
         service.create(name="Baseline", slug="baseline")
-
     assert service.list_all() == []
-    assert not (tmp_path / "src" / "baseline").exists() or existing_path == Path("src/baseline")
-    assert not (tmp_path / "plans" / "baseline.md").exists() or existing_path == Path("plans/baseline.md")
-    assert not (tmp_path / "runs" / "baseline").exists() or existing_path == Path("runs/baseline")
+    assert not (tmp_path / "src" / "baseline").exists()
 
 
-def test_experiment_dispatch_links_jobs_and_resolves_activity(tmp_path: Path) -> None:
-    """Experiment dispatch records routing metadata, role history, and resolved job state."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-
-        development = await service.dispatch(
-            experiment.id,
-            "developer", message="Implement the selected policy.",
-            thread_id="developer-thread",
-        )
-        second_development = await service.dispatch(
-            experiment.id,
-            "developer", message="Run the evaluation fixes.",
-            thread_id="developer-thread",
-        )
-
-        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
-
-        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-        assert [job for job in jobs if job.experiment_role == "developer"] == [development, second_development]
-        assert development.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
-        assert development.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
-
-    asyncio.run(run_test())
-
-
-def test_experiment_dispatch_reuses_judge_action(tmp_path: Path) -> None:
-    """Replaying one persisted judge action cannot dispatch duplicate work."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-
-        first = await service.dispatch(
-            experiment.id,
-            "developer", message="Implement policy A.",
-            action_id="judge:run-1:0",
-        )
-        second = await service.dispatch(
-            experiment.id,
-            "developer", message="Implement policy A.",
-            action_id="judge:run-1:0",
-        )
-
-        assert second == first
-        assert len(subagents.dispatches) == 1
-        assert first.launch_metadata[JUDGE_ACTION_ID_METADATA_KEY] == "judge:run-1:0"
-
-    asyncio.run(run_test())
-
-
-def test_service_finalizes_persisted_report_and_evaluation_results(tmp_path: Path) -> None:
-    """Finalization preserves artifacts, promotes metrics, and publishes events."""
+def test_service_updates_metadata_and_plan(tmp_path: Path) -> None:
+    """Editable metadata and plans persist, keep lineage acyclic, and tolerate replay."""
 
     async def run_test() -> None:
         event_bus = EventBus()
-        registry = _experiment_registry(tmp_path / "experiments")
-        subagents = _FakeSubagents()
-        service = ExperimentService(
-            registry=registry, repo_root=tmp_path, subagents=subagents, event_bus=event_bus,
-        )
-        experiment = service.create(name="Policy search", slug="policy-search")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        assert experiment.plan_md_path is not None
-        experiment.plan_md_path.write_text("# Approved plan\n", encoding="utf-8")
-        assert experiment.report_md_path is not None
-        experiment.report_md_path.write_text("# Final report\n\nThe policy improved cost.\n", encoding="utf-8")
-        record_evaluation(
-            service, registry, experiment.id,
-            {
-                "mean_total_cost": 1234.5,
-                "mean_fill_rate_percentage": 98.7,
-                "mean_service_level_percentage": 97.2,
-                "total_cost_std": 45.6,
-                "cvar_95_total_cost": 1400.0,
-            },
-            jobs=subagents.jobs,
-        )
-        result_event = event_bus.wait_for(ExperimentResultsChanged)
-        status_event = event_bus.wait_for(ExperimentStatusChanged)
+        service = build_service(tmp_path, event_bus=event_bus)
+        root = service.create(name="Root", slug="root")
+        child = service.create(name="Child", slug="child", parent_id=root.id)
+        sibling = service.create(name="Sibling", slug="sibling", parent_id=root.id)
+        update_event = event_bus.wait_for(ExperimentUpdated)
 
-        updated = service.finalize(
-            experiment.id,
-            status=ExperimentStatus.SUCCESS,
-            metrics={
-                "mean_total_cost": 1234.5,
-                "mean_fill_rate_percentage": 98.7,
-                "mean_service_level_percentage": 97.2,
-                "total_cost_std": 45.6,
-                "cvar_95_total_cost": 1400.0,
-            },
-        )
+        updated = service.update(child.id, name="Renamed", parent_id=sibling.id)
 
-        assert updated.status is ExperimentStatus.SUCCESS
-        assert updated.metrics == {
-            "mean_total_cost": 1234.5,
-            "mean_fill_rate_percentage": 98.7,
-            "mean_service_level_percentage": 97.2,
-            "total_cost_std": 45.6,
-            "cvar_95_total_cost": 1400.0,
-        }
-        assert updated.plan_md_path == experiment.plan_md_path
-        assert updated.plan_md_path.read_text(encoding="utf-8") == "# Approved plan\n"
-        assert experiment.report_md_path is not None
-        assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n\nThe policy improved cost.\n"
-        assert (await result_event).payload["id"] == experiment.id
-        terminal_event = await status_event
-        assert terminal_event.payload["status"] == "SUCCESS"
-        assert terminal_event.payload["previous_status"] == "EVALUATE"
-        assert service.get(experiment.id) == updated
+        assert (updated.name, updated.parent_id) == ("Renamed", sibling.id)
+        assert (await update_event).payload["id"] == child.id
+        assert service.update(child.id, name="Renamed") == updated
+        with pytest.raises(ValueError, match="at least one experiment field"):
+            service.update(child.id)
+        with pytest.raises(ValueError, match="cannot be its own ancestor"):
+            service.update(root.id, parent_id=child.id)
+        planned = service.update_plan(root.id, "  # Plan\n\nEvaluate policy A.  ")
+        assert planned.plan_md_path is not None
+        assert planned.plan_md_path.read_text(encoding="utf-8") == "# Plan\n\nEvaluate policy A.\n"
+        assert service.update_plan(root.id, "# Plan\n\nEvaluate policy A.") == planned
 
     asyncio.run(run_test())
 
 
-def test_service_finalization_is_idempotent_for_exact_replay(tmp_path: Path) -> None:
-    """Replaying a persisted finalize action returns the terminal experiment."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Failed policy", slug="failed-policy")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text("# Failure report\n", encoding="utf-8")
-    metrics = {"mean_total_cost": 1234.5}
+def test_delete_removes_only_an_idle_record(tmp_path: Path) -> None:
+    """Deleting keeps artifacts and cannot orphan a live run."""
 
-    first = service.finalize(
-        experiment.id,
-        status=ExperimentStatus.FAIL,
-        metrics=metrics,
-    )
-    second = service.finalize(
-        experiment.id,
-        status=ExperimentStatus.FAIL,
-        metrics=metrics,
-    )
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        _experiment, job = await service.move(experiment_id, DEVELOP)
+        assert job is not None
 
-    assert second == first
+        with pytest.raises(ExperimentActionRejectedError, match=job.run_id):
+            service.delete(experiment_id)
+        await end_run(service, job)
+        await end_run(service, subagents.latest("evaluator"), SubagentJobStatus.FAIL)
+        await service.move(experiment_id, DRAFT)
 
+        deleted = service.delete(experiment_id)
+        with pytest.raises(ExperimentNotFoundError):
+            service.get(experiment_id)
+        assert deleted.run_dir_path is not None and deleted.run_dir_path.exists()
 
-def test_successful_finalization_requires_all_metrics(tmp_path: Path) -> None:
-    """A successful report cannot be persisted without the complete metric summary."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
-
-    with pytest.raises(ExperimentActionRejectedError, match="mean_service_level_percentage"):
-        service.finalize(
-            experiment.id,
-            status=ExperimentStatus.SUCCESS,
-            metrics={
-                "mean_total_cost": 1234.5,
-                "mean_fill_rate_percentage": 98.7,
-                "total_cost_std": 45.6,
-                "cvar_95_total_cost": 1400.0,
-            },
-        )
-
-    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
-
-
-def test_failed_finalization_accepts_partial_metrics(tmp_path: Path) -> None:
-    """A failed experiment preserves available evaluation evidence without inventing metrics."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Failed policy", slug="failed-policy")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text("# Failure report\n\nEvaluation stopped early.\n", encoding="utf-8")
-
-    updated = service.finalize(
-        experiment.id,
-        status=ExperimentStatus.FAIL,
-        metrics={"mean_total_cost": 1234.5},
-    )
-
-    assert updated.status is ExperimentStatus.FAIL
-    assert updated.metrics == {"mean_total_cost": 1234.5}
-
-
-def test_finalization_validates_metric_ranges_before_writing_artifacts(tmp_path: Path) -> None:
-    """Invalid evaluation values leave the experiment and report artifacts unchanged."""
-    service = _service(tmp_path)
-    experiment = service.create(name="Policy search", slug="policy-search")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    assert experiment.report_md_path is not None
-    experiment.report_md_path.write_text("# Final report\n", encoding="utf-8")
-
-    with pytest.raises(ExperimentActionRejectedError, match="must be <= 100"):
-        service.finalize(
-            experiment.id,
-            status=ExperimentStatus.FAIL,
-            metrics={"mean_fill_rate_percentage": 101},
-        )
-
-    assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-    assert experiment.plan_md_path is not None and experiment.plan_md_path.exists()
-    assert experiment.report_md_path.read_text(encoding="utf-8") == "# Final report\n"
+    asyncio.run(run_test())
 
 
 @pytest.mark.parametrize("value", [True, "1.2", None, float("nan"), float("inf"), -float("inf")])
@@ -830,758 +173,387 @@ def test_metric_model_rejects_non_json_numbers(value: object) -> None:
         Experiment(name="Invalid", metrics={"reward": value})
 
 
-def test_metric_model_uses_independent_mappings() -> None:
-    """Experiment metric dictionaries do not share mutable defaults."""
-    one, two = Experiment(name="One"), Experiment(name="Two")
+def test_records_saved_before_the_pipeline_still_load(tmp_path: Path) -> None:
+    """Records without run, block, or counter fields default them."""
+    record = Experiment.model_validate({"id": "experiment-old", "name": "Old", "status": "EVALUATE"})
 
-    one.metrics["reward"] = 0
-
-    assert one.metrics == {"reward": 0}
-    assert two.metrics == {}
+    assert (record.current_run_id, record.block, record.returns, record.judge_reruns) == (None, None, 0, 0)
 
 
-def test_development_dispatch_starts_from_draft(tmp_path: Path) -> None:
-    """Development dispatch accepts a draft with no previous jobs."""
+## STAGE PIPELINE
+
+
+def test_one_developer_move_runs_every_stage_and_the_judge_finishes_it(tmp_path: Path) -> None:
+    """Develop, Evaluate, and Judge advance without further moves; the judge's move finishes."""
 
     async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Direct development", slug="direct-development")
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        experiment, developer = await service.move(experiment_id, DEVELOP, message="Train it.")
 
-        development = await service.dispatch(experiment.id, "developer", message="Implement the completed plan.")
-        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
+        assert developer is not None and experiment.current_run_id == developer.run_id
+        assert experiment.status is DEVELOP
+        root = tmp_path.resolve()
+        assert developer.launch_metadata["run_dir"] == (root / "runs" / "policy-search").as_posix()
+        assert developer.launch_metadata["experiment_stage"] == "DEVELOP"
+        assert developer.launch_metadata["project_root"] == root.as_posix()
+        assert [message.content for message in developer.messages] == ["Train it."]
 
-        assert service.get(experiment.id).status is ExperimentStatus.DEVELOP
-        assert [job for job in jobs if job.experiment_role == "developer"] == [development]
-        assert development.prompt == ""
-        assert development.messages[-1].content == "Implement the completed plan."
-        assert development.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
-        assert development.launch_metadata["src_dir"] == experiment.src_dir_path.as_posix()
-        assert development.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
-        assert development.launch_metadata["plan_path"] == experiment.plan_md_path.as_posix()
+        await end_run(service, developer, response="The policy is ready.")
+        evaluator = subagents.latest("evaluator")
+        assert service.get(experiment_id).status is EVALUATE
+        assert service.get(experiment_id).current_run_id == evaluator.run_id
+
+        await end_run(service, evaluator, response='{"metrics": {"score": 9}}', metrics={"score": 9, "extra": 1})
+        judged = service.get(experiment_id)
+        judge = subagents.latest("judge")
+        assert (judged.status, judged.metrics, judged.current_run_id) == (JUDGE, {"score": 9}, judge.run_id)
+        assert judged.evaluation is not None
+        assert judge.launch_metadata["evaluation_result_path"] == (
+            root / judged.evaluation.response_path
+        ).as_posix()
+
+        finished, job = await service.move(
+            experiment_id, SUCCESS, message="Integrity checks pass.", actor_run_id=judge.run_id,
+        )
+        assert job is None
+        assert (finished.status, finished.metrics, finished.current_run_id) == (SUCCESS, {"score": 9}, None)
+        assert judge.run_id not in subagents.stopped
+        await end_run(service, judge, response="Finished as successful.")
+        assert service.get(experiment_id).status is SUCCESS
+        assert [(message.author, message.content) for message in service.get_messages(experiment_id)][-2:] == [
+            ("judge", "Integrity checks pass."), ("judge", "Finished as successful."),
+        ]
 
     asyncio.run(run_test())
 
 
-def _evaluation_inputs(root: Path) -> tuple[str, str]:
-    """Create small input files for service-level dispatch tests."""
-    evaluation = root / "evaluation"
-    evaluation.mkdir(exist_ok=True)
-    (evaluation / "run.sh").write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
-    protocol = evaluation / "protocol.yaml"
-    protocol.write_text("episode_seeds: [11, 22]\n", encoding="utf-8")
-    bundles = []
-    for run_directory in sorted((root / "runs").iterdir()):
-        handoff = run_directory / "policy-bundle"
-        if run_directory.is_dir():
-            handoff.mkdir(exist_ok=True)
-            (handoff / "model.json").write_text("{}", encoding="utf-8")
-            (handoff / "loader.py").write_text("# Frozen candidate\n", encoding="utf-8")
-            bundles.append(handoff)
-    return bundles[0].relative_to(root).as_posix(), protocol.relative_to(root).as_posix()
+def test_developer_failure_blocks_and_moving_into_its_stage_retries(tmp_path: Path) -> None:
+    """A failed developer run blocks Develop; moving into Develop clears the block and retries."""
+
+    async def run_test() -> None:
+        _subagents, service, experiment_id = _pipeline(tmp_path)
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
+
+        await end_run(service, developer, SubagentJobStatus.INTERRUPTED, "Arena restarted.")
+
+        blocked = service.get(experiment_id)
+        assert blocked.status is DEVELOP and blocked.current_run_id is None
+        assert blocked.block is not None and blocked.block.stage is DEVELOP
+        assert "INTERRUPTED" in blocked.block.reason
+        assert service.get_messages(experiment_id)[-1].author == "arena"
+
+        retried, retry = await service.move(experiment_id, DEVELOP, message="Try again.")
+        assert retry is not None and retry.run_id != developer.run_id
+        assert retried.block is None and retried.current_run_id == retry.run_id
+
+    asyncio.run(run_test())
+
+
+def test_evaluation_failures_and_judge_returns_share_one_limit(tmp_path: Path) -> None:
+    """Automatic returns to Develop count together; the next one fails the experiment."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        judge = await reach_judge(service, subagents, experiment_id)
+        await service.move(
+            experiment_id, DEVELOP, message="Restore the original cost function.", actor_run_id=judge.run_id,
+        )
+        assert service.get(experiment_id).returns == 1
+        assert service.get(experiment_id).metrics == {}
+
+        for returns in range(2, RETURN_LIMIT + 1):
+            await end_run(service, subagents.latest("developer"))
+            await end_run(service, subagents.latest("evaluator"), SubagentJobStatus.FAIL, "exit 1")
+            returned = service.get(experiment_id)
+            assert (returned.status, returned.returns) == (DEVELOP, returns)
+            assert subagents.latest("developer").messages[-1].author == "arena"
+
+        await end_run(service, subagents.latest("developer"))
+        await end_run(service, subagents.latest("evaluator"), SubagentJobStatus.FAIL, "exit 1")
+
+        failed = service.get(experiment_id)
+        assert (failed.status, failed.returns, failed.current_run_id) == (FAIL, RETURN_LIMIT, None)
+        assert "automatic returns" in service.get_messages(experiment_id)[-1].content
+
+    asyncio.run(run_test())
 
 
 @pytest.mark.parametrize(
-    ("subagent", "arguments", "message"),
-    [
-        ("developer", {"message": ""}, "must not be blank"),
-        ("developer", {"message": " \n "}, "must not be blank"),
-        ("evaluator", {"message": ""}, "must not be blank"),
-        ("evaluator", {"thread_id": "old-thread"}, "cannot resume a thread"),
-        ("researcher", {"message": "Search policies"}, "Unknown experiment subagent"),
-    ],
+    ("metrics", "reason"),
+    [({}, "missing configured metrics: score"), ({"score": -1}, "must be >= 0"), (None, "requires metrics")],
 )
-def test_dispatch_rejects_invalid_worker_arguments_before_mutation(
-    tmp_path: Path, subagent: str, arguments: dict[str, object], message: str,
+def test_rejected_evaluation_results_return_to_develop(
+    tmp_path: Path, metrics: dict[str, float] | None, reason: str,
 ) -> None:
-    """Mixed role arguments cannot launch work or alter experiment state."""
+    """Catalog validation failures count as evaluation failures and record no metrics."""
 
     async def run_test() -> None:
-        """Validate the shared entry point before any role-specific side effects."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Dispatch arguments", slug="dispatch-arguments")
-        if subagent == "evaluator":
-            experiment = service.set_status(experiment.id, ExperimentStatus.DEVELOP)
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await service.move(experiment_id, EVALUATE)
 
-        with pytest.raises(ExperimentActionRejectedError, match=message):
-            await service.dispatch(experiment.id, subagent, **arguments)
+        await end_run(service, subagents.latest("evaluator"), metrics=metrics)
 
-        assert service.get(experiment.id) == experiment
-        assert not subagents.dispatches
+        returned = service.get(experiment_id)
+        assert (returned.status, returned.returns, returned.metrics, returned.evaluation) == (DEVELOP, 1, {}, None)
+        assert reason in subagents.latest("developer").messages[-1].content
 
     asyncio.run(run_test())
 
 
-def _receipt_path(service: ExperimentService, spec: EvaluationRequest) -> Path:
-    """Locate the result file chosen by this test's project runner."""
-    return service.artifact_path(spec.run_dir_path / "policy-bundle/eval" / spec.request_id / "evaluation.json")
-
-
-def _write_evaluation_receipt(service: ExperimentService, experiment_id: str) -> dict[str, float]:
-    """Persist a tool-independent evaluation result for service validation."""
-    spec = service.get(experiment_id).evaluation
-    assert spec is not None
-    metrics = {
-        "mean_total_cost": 1234.5,
-        "mean_fill_rate_percentage": 98.7,
-        "mean_service_level_percentage": 97.2,
-        "total_cost_std": 45.6,
-        "cvar_95_total_cost": 1400.0,
-    }
-    receipt = {
-        "status": "complete",
-        "request_id": spec.request_id,
-        "schema_version": 1,
-        "metrics": metrics,
-    }
-    result_path = _receipt_path(service, spec)
-    result_path.parent.mkdir(parents=True)
-    result_path.write_text(json.dumps(receipt), encoding="utf-8")
-    for job in service._require_subagents().list_jobs(launch_metadata={"evaluation_request_id": spec.request_id}):
-        job.response = json.dumps(receipt)
-    return metrics
-
-
-@pytest.mark.parametrize("finalized", [False, True])
-def test_developer_action_replay_preserves_later_evaluation(tmp_path: Path, finalized: bool) -> None:
-    """Replaying an old dispatch cannot clear newer official evidence or final metrics."""
+def test_judge_that_does_not_move_is_rerun_once_then_blocked(tmp_path: Path) -> None:
+    """A judge run that ends without acting is repeated once per experiment run."""
 
     async def run_test() -> None:
-        """Advance past development, then retry its already recorded judge action."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Replay development", slug="replay-development")
-        development = await service.dispatch(
-            experiment.id, "developer", message="Implement policy A.", action_id="judge:development:0",
-        )
-        development.status = SubagentJobStatus.DONE
-        _evaluation_inputs(tmp_path)
-        evaluation = await service.dispatch(experiment.id, "evaluator")
-        if finalized:
-            metrics = _write_evaluation_receipt(service, experiment.id)
-            assert experiment.report_md_path is not None
-            service.artifact_path(experiment.report_md_path).write_text("# Evaluated policy\n", encoding="utf-8")
-            evaluation.status = SubagentJobStatus.DONE
-            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
-        current = service.get(experiment.id)
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        first = await reach_judge(service, subagents, experiment_id)
 
-        replay = await service.dispatch(
-            experiment.id, "developer", message="Implement policy A.", action_id="judge:development:0",
-        )
+        await end_run(service, first, response="I reviewed the files.")
+        second = subagents.latest("judge")
+        assert second.run_id != first.run_id
+        assert service.get(experiment_id).judge_reruns == 1
 
-        assert replay == development
-        assert service.get(experiment.id) == current
-        assert len(subagents.dispatches) == 2
+        await end_run(service, second, response="Still reviewing.")
+        blocked = service.get(experiment_id)
+        assert blocked.status is JUDGE and blocked.block is not None and blocked.current_run_id is None
+        assert subagents.latest("judge").run_id == second.run_id
+
+        await service.move(experiment_id, DRAFT)
+        reset = service.get(experiment_id)
+        assert (reset.judge_reruns, reset.returns, reset.block) == (0, 0, None)
+        assert (reset.metrics, reset.evaluation) == ({}, None)
 
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("evaluator_alias", [False, True])
-def test_evaluation_dispatch_owns_stage_and_frozen_request(tmp_path: Path, evaluator_alias: bool) -> None:
-    """Evaluation dispatches a structured process request to its own backend."""
+def test_a_judge_rerun_interrupted_by_shutdown_is_left_to_the_startup_scan(tmp_path: Path) -> None:
+    """A rerun that never started is not counted, so the next startup still reruns the judge."""
 
     async def run_test() -> None:
-        """Dispatch once and replay the same durable judge action."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Evaluate policy", slug="evaluate-policy")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        if evaluator_alias:
-            evaluation = tmp_path / "evaluation"
-            shared_evaluation = tmp_path / "shared-evaluation"
-            evaluation.rename(shared_evaluation)
-            evaluation.symlink_to(shared_evaluation, target_is_directory=True)
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        first = await reach_judge(service, subagents, experiment_id)
 
-        job = await service.dispatch(
-            experiment.id, "evaluator", action_id="judge:eval:0",
-        )
-        current = service.get(experiment.id)
+        async def dispatch_during_shutdown(*_args: object, **_kwargs: object) -> None:
+            service.stop_progression()
+            raise SubagentNotConnectedError("Arena is shutting down.")
 
-        assert current.status is ExperimentStatus.EVALUATE
-        assert current.evaluation is not None
-        assert current.metrics == {}
-        assert job.experiment_role == "evaluator"
-        assert job.subagent == "evaluator"
-        assert job.launch_metadata["evaluation_request_id"] == current.evaluation.request_id
-        assert subagents.dispatches[-1]["thread_id"] is None
-        request = EvaluationRequest.model_validate_json(job.prompt)
-        assert request.run_dir_path == experiment.run_dir_path
-        assert request.src_dir_path == experiment.src_dir_path
-        assert request.request_id == current.evaluation.request_id
-        assert request.log_path == current.evaluation.log_path
-        assert request.log_path == experiment.run_dir_path / f"evaluation-{request.request_id}.log"
-        assert request.runner == current.evaluation.runner == ["bash", "evaluation/run.sh"]
-        assert subagents.dispatches[-1]["subagent_name"] == "evaluator"
-        assert set(json.loads(job.prompt)) == {
-            "run_dir_path", "src_dir_path", "log_path", "request_id", "runner",
-        }
+        subagents.dispatch = dispatch_during_shutdown  # type: ignore[method-assign]
+        await end_run(service, first, response="I reviewed the files.")
+        interrupted = service.get(experiment_id)
+        assert (interrupted.status, interrupted.current_run_id, interrupted.block) == (JUDGE, first.run_id, None)
+        assert interrupted.judge_reruns == 0
 
-        replay = await service.dispatch(
-            experiment.id, "evaluator", action_id="judge:eval:0",
-        )
-        assert replay == job
-        assert len(subagents.dispatches) == 1
+        del subagents.dispatch
+        restarted = build_service(tmp_path, subagents)
+        restarted.scan()
+        await asyncio.gather(*restarted._tasks)
+        rerun = restarted.get(experiment_id)
+        assert (rerun.block, rerun.judge_reruns) == (None, 1)
+        assert rerun.current_run_id == subagents.latest("judge").run_id != first.run_id
 
     asyncio.run(run_test())
 
 
-def test_evaluation_runner_configuration_is_snapshotted_in_persisted_request(tmp_path: Path) -> None:
-    """Later configuration edits cannot change a submitted attempt's runner."""
+def test_failed_judge_run_blocks_and_a_judge_move_retries_the_review(tmp_path: Path) -> None:
+    """A failed judge blocks Judge; moving into Judge keeps the evaluation and starts a review."""
 
     async def run_test() -> None:
-        """Dispatch through the config factory and reload its persisted evidence."""
-        evaluation_config = EvaluationConfig(runner=["bash", "scripts/site.sh"])
-        subagents = _FakeSubagents(evaluation_config=evaluation_config)
-        service = ExperimentService.from_config(
-            registry_path=tmp_path / "experiments",
-            repo_root=tmp_path,
-            subagents=subagents,  # type: ignore[arg-type]
-        )
-        experiment = service.create(name="Runner snapshot", slug="runner-snapshot")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        evaluation_config.runner.append("later-config-edit")
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        judge = await reach_judge(service, subagents, experiment_id)
 
-        job = await service.dispatch(
-            experiment.id, "evaluator",
-        )
+        await end_run(service, judge, SubagentJobStatus.FAIL, "Model quota exceeded.")
+        assert service.get(experiment_id).block is not None
 
-        request = EvaluationRequest.model_validate_json(job.prompt)
-        assert request.runner == ["bash", "scripts/site.sh"]
-        reloaded = _service(tmp_path).get(experiment.id)
-        assert reloaded.evaluation is not None
-        assert reloaded.evaluation.runner == request.runner
+        retried, review = await service.move(experiment_id, JUDGE)
+        assert review is not None and review.subagent == "judge"
+        assert retried.block is None and retried.metrics == {"score": 7}
 
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("mutation", ["missing", "request", "metrics", "failed_job"])
-def test_success_requires_completed_job_and_matching_result(tmp_path: Path, mutation: str) -> None:
-    """Only the latest completed evaluation may supply official metrics."""
+def test_only_the_current_run_can_act_and_only_once(tmp_path: Path) -> None:
+    """A judge acts on its own experiment while current; its first action ends its authority."""
 
     async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Evaluated policy", slug="evaluated-policy")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        evaluation = await service.dispatch(experiment.id, "evaluator")
-        metrics = _write_evaluation_receipt(service, experiment.id)
-        evaluation.status = SubagentJobStatus.DONE
-        assert experiment.report_md_path is not None
-        service.artifact_path(experiment.report_md_path).write_text("# Evaluated policy\n")
-        if mutation == "missing":
-            evaluation.response = ""
-        elif mutation == "request":
-            receipt = json.loads(evaluation.response)
-            receipt["request_id"] = "older-attempt"
-            evaluation.response = json.dumps(receipt)
-        elif mutation == "metrics":
-            metrics["mean_total_cost"] += 1
-        else:
-            evaluation.status = SubagentJobStatus.FAIL
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        judge = await reach_judge(service, subagents, experiment_id)
+        developer = subagents.latest("developer")
 
-        with pytest.raises(ExperimentActionRejectedError, match="Invalid evaluation evidence"):
-            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
+        with pytest.raises(ExperimentActionRejectedError, match="not the current run"):
+            await service.move(experiment_id, SUCCESS, message="Approve.", actor_run_id=developer.run_id)
+
+        blocked = await service.block(experiment_id, "The cluster is down.", actor_run_id=judge.run_id)
+        assert blocked.block is not None and blocked.block.stage is JUDGE
+        assert judge.run_id not in subagents.stopped
+        for action in (
+            service.move(experiment_id, FAIL, message="Fail it.", actor_run_id=judge.run_id),
+            service.block(experiment_id, "Again.", actor_run_id=judge.run_id),
+        ):
+            with pytest.raises(ExperimentActionRejectedError, match="no longer move or block"):
+                await action
+        assert service.get(experiment_id).status is JUDGE
 
     asyncio.run(run_test())
 
 
-def test_evaluation_receipt_promotes_native_metrics(tmp_path: Path) -> None:
-    """A complete native receipt and report permit successful finalization."""
+def test_moving_to_judge_requires_this_runs_evaluation(tmp_path: Path) -> None:
+    """Judge needs metrics from this experiment run; Success and Fail need nothing."""
 
     async def run_test() -> None:
-        """Finalize only after the evaluator has finished producing evidence."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Completed policy", slug="completed-policy")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        evaluation = await service.dispatch(
-            experiment.id, "evaluator",
-        )
-        metrics = _write_evaluation_receipt(service, experiment.id)
-        assert experiment.report_md_path is not None
-        service.artifact_path(experiment.report_md_path).write_text("# Final report\n", encoding="utf-8")
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        with pytest.raises(ExperimentActionRejectedError, match="requires metrics"):
+            await service.move(experiment_id, JUDGE)
+        await service.move(experiment_id, DEVELOP)
+        with pytest.raises(ExperimentActionRejectedError, match="requires metrics"):
+            await service.move(experiment_id, JUDGE)
+        assert subagents.stopped == []
 
-        with pytest.raises(ExperimentActionRejectedError, match="active experiment jobs"):
-            service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
-        evaluation.status = SubagentJobStatus.DONE
+        finished, _job = await service.move(experiment_id, SUCCESS)
+        assert finished.status is SUCCESS and finished.metrics == {}
 
-        completed = service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics)
-
-        assert completed.status is ExperimentStatus.SUCCESS
-        assert completed.metrics == metrics
-        assert completed.evaluation is not None
-        assert service.finalize(experiment.id, status=ExperimentStatus.SUCCESS, metrics=metrics) == completed
+        await service.move(experiment_id, DRAFT)
+        await reach_judge(service, subagents, experiment_id)
+        await service.move(experiment_id, FAIL)
+        rejudged, review = await service.move(experiment_id, JUDGE)
+        assert review is not None and rejudged.status is JUDGE
 
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("terminal_status", [ExperimentStatus.SUCCESS, ExperimentStatus.FAIL])
-def test_finished_experiment_can_be_evaluated_again_without_development(
-    tmp_path: Path,
-    terminal_status: ExperimentStatus,
-) -> None:
-    """Reevaluation clears current metrics while preserving earlier evidence and jobs."""
+def test_moves_stop_running_work_and_ignore_its_end(tmp_path: Path) -> None:
+    """A move stops the current run; ends of runs that are no longer current change nothing."""
 
     async def run_test() -> None:
-        """Finalize a real receipt, then create and replay a separate evaluation attempt."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Evaluate again", slug="evaluate-again")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        previous_job = await service.dispatch(
-            experiment.id,
-            "evaluator",
-            action_id="judge:previous-evaluation",
-        )
-        metrics = _write_evaluation_receipt(service, experiment.id)
-        assert experiment.report_md_path is not None
-        report = service.artifact_path(experiment.report_md_path)
-        report.write_text("# Frozen candidate evaluation\n", encoding="utf-8")
-        previous_job.status = SubagentJobStatus.DONE
-        completed = service.finalize(experiment.id, status=terminal_status, metrics=metrics)
-        previous_spec = completed.evaluation
-        assert previous_spec is not None
-        previous_receipt = _receipt_path(service, previous_spec)
-        receipt_bytes = previous_receipt.read_bytes()
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
 
-        replay = await service.dispatch(
-            experiment.id,
-            "evaluator",
-            action_id="judge:previous-evaluation",
-        )
-        assert replay == previous_job
-        assert service.get(experiment.id) == completed
+        paused, job = await service.move(experiment_id, DRAFT)
+        assert job is None and paused.status is DRAFT
+        assert subagents.stopped == [developer.run_id]
+        await end_run(service, developer, SubagentJobStatus.CANCELLED)
+        await end_run(service, developer)
 
-        current_job = await service.dispatch(
-            experiment.id,
-            "evaluator",
-            action_id="judge:reevaluation",
-        )
-        current = service.get(experiment.id)
-        assert current.status is ExperimentStatus.EVALUATE
-        assert current.metrics == {}
-        assert current.evaluation is not None
-        assert current.evaluation.request_id != previous_spec.request_id
-        assert current.evaluation.log_path != previous_spec.log_path
-        assert current.evaluation.run_dir_path == previous_spec.run_dir_path
-        assert not _receipt_path(service, current.evaluation).exists()
-        assert previous_receipt.read_bytes() == receipt_bytes
-        assert report.read_text(encoding="utf-8") == "# Frozen candidate evaluation\n"
-        assert subagents.list_jobs() == [previous_job, current_job]
-        assert all(job.experiment_role == "evaluator" for job in subagents.list_jobs())
-
-        repeated = await service.dispatch(
-            experiment.id,
-            "evaluator",
-            action_id="judge:reevaluation",
-        )
-        assert repeated == current_job
-        assert service.get(experiment.id) == current
-        assert len(subagents.dispatches) == 2
+        assert service.get(experiment_id).status is DRAFT
+        assert service.get(experiment_id).block is None
+        assert [job.subagent for job in subagents.jobs.values()] == ["developer"]
 
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("terminal_status", [ExperimentStatus.SUCCESS, ExperimentStatus.FAIL])
-def test_finished_experiment_reevaluation_rejects_active_work_without_mutation(
-    tmp_path: Path,
-    terminal_status: ExperimentStatus,
-) -> None:
-    """Finished status cannot bypass the existing exclusion of active experiment jobs."""
+def test_a_run_that_cannot_start_blocks_its_stage(tmp_path: Path) -> None:
+    """Start failures block the target stage; a lost agent connection is also reported."""
 
     async def run_test() -> None:
-        """Keep the previous receipt and promoted metrics intact when work is active."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Busy reevaluation", slug="busy-reevaluation")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        previous_job = await service.dispatch(experiment.id, "evaluator")
-        metrics = _write_evaluation_receipt(service, experiment.id)
-        assert experiment.report_md_path is not None
-        service.artifact_path(experiment.report_md_path).write_text("# Previous results\n", encoding="utf-8")
-        previous_job.status = SubagentJobStatus.DONE
-        completed = service.finalize(experiment.id, status=terminal_status, metrics=metrics)
-        active_job = await subagents.dispatch(
-            "developer",
-            "Existing experiment work.",
-            launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id, EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer"},
-        )
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        subagents.start_errors["developer"] = ValueError("thread is busy")
 
-        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
-            await service.dispatch(experiment.id, "evaluator")
+        moved, job = await service.move(experiment_id, DEVELOP, message="Build it.")
+        assert job is None and moved.status is DEVELOP
+        assert moved.block is not None and "could not start: thread is busy" in moved.block.reason
 
-        assert service.get(experiment.id) == completed
-        assert subagents.list_jobs() == [previous_job, active_job]
-        assert len(subagents.dispatches) == 2
+        subagents.start_errors["evaluator"] = SubagentNotConnectedError("agent failed to initialize")
+        with pytest.raises(SubagentNotConnectedError):
+            await service.move(experiment_id, EVALUATE)
+        blocked = service.get(experiment_id)
+        assert blocked.status is EVALUATE and blocked.block is not None
+        assert "agent failed to initialize" in blocked.block.reason
 
     asyncio.run(run_test())
 
 
-def test_draft_experiment_cannot_dispatch_evaluation(tmp_path: Path) -> None:
-    """A draft still requires development before its first official evaluation."""
+def test_block_holds_an_agent_stage_and_stops_its_work(tmp_path: Path) -> None:
+    """Manual blocks stop work; only agent stages can be blocked."""
 
     async def run_test() -> None:
-        """Reject an otherwise valid evaluation request without creating an attempt."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Draft evaluation", slug="draft-evaluation")
-        _evaluation_inputs(tmp_path)
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        with pytest.raises(ExperimentActionRejectedError, match="can be blocked"):
+            await service.block(experiment_id, "Wait.")
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
 
-        with pytest.raises(ExperimentActionRejectedError, match="cannot transition"):
-            await service.dispatch(experiment.id, "evaluator")
+        blocked = await service.block(experiment_id, "Waiting for a GPU.")
 
-        assert service.get(experiment.id) == experiment
-        assert not subagents.dispatches
+        assert blocked.block is not None and blocked.block.reason == "Waiting for a GPU."
+        assert subagents.stopped == [developer.run_id]
+        await end_run(service, developer, SubagentJobStatus.CANCELLED)
+        assert service.get(experiment_id).block == blocked.block
 
     asyncio.run(run_test())
 
 
-def test_evaluation_blocks_overlapping_work_and_development_invalidates_it(tmp_path: Path) -> None:
-    """Changes to a candidate require a new evaluation after active work ends."""
+def test_repeated_message_id_does_not_move_again(tmp_path: Path) -> None:
+    """A retried request returns the current state; changed text under its ID is rejected."""
 
     async def run_test() -> None:
-        """Move from completed development through evaluation and back to fixes."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Retry policy", slug="retry-policy")
-        development = await service.dispatch(experiment.id, "developer", message="Implement policy.")
-        _evaluation_inputs(tmp_path)
-        with pytest.raises(ExperimentActionRejectedError, match="active experiment work"):
-            await service.dispatch(
-                experiment.id, "evaluator",
-            )
-        development.status = SubagentJobStatus.DONE
-        evaluation = await service.dispatch(
-            experiment.id, "evaluator",
-        )
-        with pytest.raises(ExperimentActionRejectedError, match="active evaluation"):
-            await service.dispatch(experiment.id, "developer", message="Fix the policy.")
-        evaluation.status = SubagentJobStatus.DONE
-        await service.dispatch(experiment.id, "developer", message="Fix the policy.")
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        _experiment, first = await service.move(experiment_id, DEVELOP, message="Train it.", message_id="m-1")
 
-        current = service.get(experiment.id)
-        assert current.status is ExperimentStatus.DEVELOP
-        assert current.evaluation is None
-        assert current.metrics == {}
+        _experiment, replay = await service.move(experiment_id, DEVELOP, message="Train it.", message_id="m-1")
+
+        assert replay == first and len(subagents.jobs) == 1 and subagents.stopped == []
+        with pytest.raises(ExperimentActionRejectedError, match="different message"):
+            await service.move(experiment_id, DEVELOP, message="Other text.", message_id="m-1")
 
     asyncio.run(run_test())
 
 
-def test_failed_evaluation_dispatch_preserves_experiment_state(tmp_path: Path) -> None:
-    """An unaccepted evaluation cannot replace experiment evidence or status."""
-
-    class FailingSubagents(_FakeSubagents):
-        """Reject dispatch before a subagent job has been accepted."""
-
-        async def dispatch(self, *args: object, **kwargs: object) -> SubagentJob:
-            """Fail before persisting a job or scheduling external work."""
-            raise RuntimeError("backend unavailable")
+def test_progression_gates_moves_and_the_scan_resumes_ended_runs(tmp_path: Path) -> None:
+    """Ends seen while progression is off wait for the startup scan."""
 
     async def run_test() -> None:
-        """Attempt dispatch without changing the current experiment."""
-        with pytest.raises(RuntimeError, match="backend unavailable"):
-            await service.dispatch(
-                experiment.id, "evaluator",
-            )
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
+        service.stop_progression()
 
-    service = _service(tmp_path, subagents=FailingSubagents())
-    experiment = service.create(name="Failed startup", slug="failed-startup")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    _evaluation_inputs(tmp_path)
-    before = service.get(experiment.id)
-    asyncio.run(run_test())
+        with pytest.raises(ExperimentServiceUnavailableError):
+            await service.move(experiment_id, DRAFT)
+        await end_run(service, developer)
+        assert service.get(experiment_id).status is DEVELOP
 
-    assert service.get(experiment.id) == before
-
-
-@pytest.mark.parametrize("continue_development", [False, True])
-def test_failed_development_update_cancels_accepted_work(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, continue_development: bool,
-) -> None:
-    """Dispatch and continuation preserve prior evidence when the board save fails."""
-    subagents = _FakeSubagents()
-    registry = _experiment_registry(tmp_path / "experiments")
-    service = ExperimentService(registry=registry, repo_root=tmp_path, subagents=subagents)  # type: ignore[arg-type]
-    experiment = service.create(name="Preserve evidence", slug="preserve-evidence")
-
-    def fail_development_save(record: Experiment) -> None:
-        """Fail the board write after the worker was accepted."""
-        if record.status is ExperimentStatus.DEVELOP:
-            raise OSError("experiment write failed")
-        save_experiment(record)
-
-    async def run_test() -> None:
-        """Reject new work without leaving an active job behind."""
-        original = await service.dispatch(experiment.id, "developer", message="Train the candidate.")
-        original.status = SubagentJobStatus.INTERRUPTED
-        record_evaluation(service, registry, experiment.id, {"mean_total_cost": 12}, jobs=subagents.jobs)
-        before = service.get(experiment.id)
-        before.metrics = {"mean_total_cost": 12}
-        registry.save(before)
-        monkeypatch.setattr(registry, "save", fail_development_save)
-
-        with pytest.raises(OSError, match="experiment write failed"):
-            if continue_development:
-                await service.continue_job(experiment.id, original.run_id, "Improve the candidate.")
-            else:
-                await service.dispatch(experiment.id, "developer", message="Improve the candidate.")
-
-        accepted = list(subagents.jobs.values())[-1]
-        assert accepted.run_id != original.run_id
-        assert accepted.status is SubagentJobStatus.CANCELLED
-        assert subagents.stopped_threads == [(accepted.subagent, accepted.thread_id)]
-        after = service.get(experiment.id)
-        assert after.status is before.status
-        assert after.evaluation == before.evaluation
-        assert after.metrics == before.metrics
-        assert after.messages[-1].content == "Improve the candidate."
-
-    save_experiment = registry.save
-    asyncio.run(run_test())
-
-
-@pytest.mark.parametrize("subagent", ["developer", "evaluator"])
-def test_dispatch_retains_metadata_edits_during_worker_setup(tmp_path: Path, subagent: str) -> None:
-    """A worker's asynchronous setup cannot overwrite a concurrent metadata edit."""
-
-    class EditingSubagents(_FakeSubagents):
-        """Update experiment metadata while accepting a worker."""
-
-        async def dispatch(self, *args: object, **kwargs: object) -> SubagentJob:
-            """Simulate a rename while an ACP connection is being established."""
-            job = await super().dispatch(*args, **kwargs)  # type: ignore[arg-type]
-            service.update(experiment.id, name="Renamed during setup")
-            return job
-
-    async def run_test() -> None:
-        """Accept the worker after a newer experiment record has been saved."""
-        prompt = "Train the candidate." if subagent == "developer" else None
-        await service.dispatch(experiment.id, subagent, message=prompt)  # type: ignore[arg-type]
-
-        current = service.get(experiment.id)
-        assert current.name == "Renamed during setup"
-        expected_status = ExperimentStatus.DEVELOP if subagent == "developer" else ExperimentStatus.EVALUATE
-        assert current.status is expected_status
-
-    service = _service(tmp_path, subagents=EditingSubagents())
-    experiment = service.create(name="Initial name", slug="metadata-edit")
-    service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-    _evaluation_inputs(tmp_path)
-    asyncio.run(run_test())
-
-
-def test_continuing_experiment_job_appends_role_history(tmp_path: Path) -> None:
-    """An interrupted job continuation remains linked under the original experiment role."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "developer", message="Implement policies.")
-
-        continued = await service.continue_job(experiment.id, original.run_id, "Finish the report.")
-
-        jobs = subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment.id})
-        assert [job for job in jobs if job.experiment_role == "developer"] == [original, continued]
-        assert continued.parent_run_id == original.run_id
-        assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
+        restarted = build_service(tmp_path, subagents, progressing=False)
+        restarted.scan()
+        await asyncio.sleep(0)
+        assert restarted.get(experiment_id).status is DEVELOP
+        restarted.start_progression()
+        restarted.scan()
+        await asyncio.gather(*restarted._tasks)
+        assert restarted.get(experiment_id).status is EVALUATE
+        await restarted.close()
 
     asyncio.run(run_test())
 
 
-def test_continuing_developer_job_retains_report_destination(tmp_path: Path) -> None:
-    """A developer continuation receives the experiment-owned report path."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        original = await service.dispatch(experiment.id, "developer", message="Implement the policy.")
-        original.status = SubagentJobStatus.INTERRUPTED
-
-        continued = await service.continue_job(experiment.id, original.run_id, "Finish the evaluation.")
-
-        assert continued.prompt == ""
-        assert continued.messages[-1].content == "Finish the evaluation."
-        assert continued.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
-        assert continued.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
-
-    asyncio.run(run_test())
-
-
-def test_developer_continuation_refreshes_missing_experiment_paths(tmp_path: Path) -> None:
-    """Older jobs receive current artifact paths when their work resumes."""
-
-    async def run_test() -> None:
-        """Continue a persisted job that predates experiment path metadata."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Resume development", slug="resume-development")
-        original = SubagentJob(
-            subagent="developer",
-            thread_id="previous-thread",
-            status=SubagentJobStatus.INTERRUPTED,
-            prompt="Implement the policy.",
-            launch_metadata={
-                EXPERIMENT_ID_METADATA_KEY: experiment.id,
-                EXPERIMENT_JOB_ROLE_METADATA_KEY: "developer",
-            },
-        )
-        subagents.jobs[original.run_id] = original
-
-        continued = await service.continue_job(experiment.id, original.run_id, "Finish the policy.")
-
-        assert continued.prompt == ""
-        assert continued.messages[-1].content == "Finish the policy."
-        assert continued.parent_run_id == original.run_id
-        assert continued.launch_metadata[EXPERIMENT_ID_METADATA_KEY] == experiment.id
-        assert continued.launch_metadata[EXPERIMENT_JOB_ROLE_METADATA_KEY] == "developer"
-        assert continued.launch_metadata["run_dir"] == experiment.run_dir_path.as_posix()
-        assert continued.launch_metadata["src_dir"] == experiment.src_dir_path.as_posix()
-        assert continued.launch_metadata["report_path"] == experiment.report_md_path.as_posix()
-        assert continued.launch_metadata["plan_path"] == experiment.plan_md_path.as_posix()
-
-    asyncio.run(run_test())
-
-
-def test_experiment_rejects_unlinked_job_continuation(tmp_path: Path) -> None:
-    """Experiment continuation cannot attach a run owned by another workflow."""
-    service = _service(tmp_path, subagents=_FakeSubagents())
-    experiment = service.create(name="Policy search", slug="policy-search")
-
-    with pytest.raises(ValueError, match="not linked"):
-        asyncio.run(service.continue_job(experiment.id, "missing-run", "continue"))
-
-
-def test_status_event_includes_previous_status(tmp_path: Path) -> None:
-    """Lifecycle events identify both sides of a transition."""
+def test_pipeline_publishes_status_result_and_block_events(tmp_path: Path) -> None:
+    """Subscribers see status changes with their previous status, new results, and blocks."""
 
     async def run_test() -> None:
         event_bus = EventBus()
-        service = _service(tmp_path, event_bus)
-        experiment = service.create(name="Policy search", slug="policy-search")
-        event_future = event_bus.wait_for(ExperimentStatusChanged)
+        received: list[tuple[str, dict[str, object]]] = []
+        event_bus.listen("experiments.*", lambda event: received.append((event.topic, event.payload)))
+        subagents, service, experiment_id = _pipeline(tmp_path, event_bus=event_bus)
 
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        event = await event_future
+        judge = await reach_judge(service, subagents, experiment_id)
+        await service.block(experiment_id, "Needs a person.", actor_run_id=judge.run_id)
+        await wait_for_callbacks(event_bus)
 
-        assert event.payload["id"] == experiment.id
-        assert event.payload["previous_status"] == "DRAFT"
-        assert event.payload["status"] == "DEVELOP"
-        assert service.get(experiment.id).updated_at >= experiment.created_at
+        changes = [payload["previous_status"] for topic, payload in received if topic == ExperimentStatusChanged.topic]
+        assert changes == ["DRAFT", "DEVELOP", "EVALUATE"]
+        assert any(topic == ExperimentResultsChanged.topic for topic, _payload in received)
+        blocked = [payload for topic, payload in received if topic == ExperimentBlocked.topic]
+        assert len(blocked) == 1 and blocked[0]["block"]["reason"] == "Needs a person."
 
     asyncio.run(run_test())
 
 
 def test_service_uses_default_reconcile_and_closes(tmp_path: Path) -> None:
-    """Experiment startup needs no reconciliation and shutdown publishes its stop event."""
+    """Startup needs no reconciliation; shutdown stops progression and publishes its stop event."""
 
     async def run_test() -> None:
         event_bus = EventBus()
-        service = _service(tmp_path, event_bus)
+        service = build_service(tmp_path, event_bus=event_bus)
 
         assert await service.reconcile() is None
         stop_future = event_bus.wait_for("experiments.stop")
         await service.close()
         assert (await stop_future).topic == "experiments.stop"
-
-    asyncio.run(run_test())
-
-
-
-def test_dispatch_leaves_candidate_validation_to_runner(tmp_path: Path) -> None:
-    """Missing tool-specific candidate files cannot prevent generic process dispatch."""
-
-    async def run_test() -> None:
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Custom evaluator", slug="custom-evaluator")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-
-        job = await service.dispatch(experiment.id, "evaluator")
-
-        assert job.experiment_role == "evaluator"
-        assert service.get(experiment.id).status is ExperimentStatus.EVALUATE
-        assert not (tmp_path / experiment.run_dir_path / "policy-bundle").exists()
-
-    asyncio.run(run_test())
-
-
-def test_policy_bundle_symlink_does_not_prevent_reading_history_or_cancelling(tmp_path: Path) -> None:
-    """New bundle requirements leave saved jobs and their receipts accessible."""
-
-    async def run_test() -> None:
-        """Keep an old attempt readable after its directory becomes a symlink."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Historical model", slug="historical-model")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        bundle_path, _ = _evaluation_inputs(tmp_path)
-        job = await service.dispatch(experiment.id, "evaluator")
-        _write_evaluation_receipt(service, experiment.id)
-        spec = service.get(experiment.id).evaluation
-        assert spec is not None
-        receipt = _receipt_path(service, spec).read_bytes()
-        bundle = tmp_path / bundle_path
-        actual = tmp_path / "historical-model"
-        bundle.rename(actual)
-        bundle.symlink_to(actual, target_is_directory=True)
-
-        restored = service.get(experiment.id)
-
-        assert restored.evaluation == spec
-        assert _receipt_path(service, spec).read_bytes() == receipt
-        assert EvaluationRequest.model_validate_json(job.prompt).request_id == spec.request_id
-        await service.cancel(experiment.id)
-        assert service.get(experiment.id).status is ExperimentStatus.FAIL
-        assert job.status is SubagentJobStatus.CANCELLED
-
-    asyncio.run(run_test())
-
-
-def test_new_development_uses_updated_fixed_handoff_and_preserves_old_receipt(tmp_path: Path) -> None:
-    """New evaluation reads the latest fixed handoff rather than a previous input path."""
-
-    async def run_test() -> None:
-        """Replace the frozen candidate while keeping earlier attempt artifacts."""
-        subagents = _FakeSubagents()
-        service = _service(tmp_path, subagents=subagents)
-        experiment = service.create(name="Updated final model", slug="updated-final-model")
-        service.set_status(experiment.id, ExperimentStatus.DEVELOP)
-        _evaluation_inputs(tmp_path)
-        old_job = await service.dispatch(experiment.id, "evaluator")
-        old_spec = service.get(experiment.id).evaluation
-        assert old_spec is not None
-        _write_evaluation_receipt(service, experiment.id)
-        old_receipt = _receipt_path(service, old_spec)
-        receipt_bytes = old_receipt.read_bytes()
-        old_job.status = SubagentJobStatus.DONE
-
-        development = await service.dispatch(experiment.id, "developer", message="Train the improved final model.")
-        assert service.get(experiment.id).evaluation is None
-        assert experiment.run_dir_path is not None
-        handoff = tmp_path / experiment.run_dir_path / "policy-bundle"
-        (handoff / "model.json").write_text('{"improved": true}', encoding="utf-8")
-        (handoff / "loader.py").write_text("# New final model\n", encoding="utf-8")
-        development.status = SubagentJobStatus.DONE
-
-        await service.dispatch(experiment.id, "evaluator")
-        current = service.get(experiment.id).evaluation
-        assert current is not None
-        assert current.run_dir_path == old_spec.run_dir_path == experiment.run_dir_path
-        assert current.request_id != old_spec.request_id
-        assert not _receipt_path(service, current).exists()
-        assert old_receipt.read_bytes() == receipt_bytes
-        assert _receipt_path(service, old_spec) == old_receipt
-        historical_request = EvaluationRequest.model_validate_json(old_job.prompt)
-        assert _receipt_path(service, historical_request).read_bytes() == receipt_bytes
-        assert old_job.response is not None
-        assert json.loads(old_job.response)["request_id"] == old_spec.request_id
+        assert service.progression_enabled is False
 
     asyncio.run(run_test())

@@ -14,8 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from ..experiments.conversation import ConversationMessage
 
-EXPERIMENT_JOB_ROLE_METADATA_KEY = "experiment_job_role"
-ExperimentJobRole: TypeAlias = Literal["developer", "evaluator"]
 SubagentPermissionOptionKind: TypeAlias = Literal[
     "allow_once", "allow_always", "reject_once", "reject_always"
 ]
@@ -24,7 +22,7 @@ SubagentPermissionOptionKind: TypeAlias = Literal[
 class SubagentPermissionOption(BaseModel):
     """One user-selectable response to a subagent permission request."""
 
-    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     option_id: str = Field(min_length=1)
     name: str = Field(min_length=1)
@@ -61,9 +59,12 @@ TERMINAL_SUBAGENT_JOB_STATUSES = {
 
 
 class SubagentJob(BaseModel):
-    """Persisted subagent job state."""
+    """Persisted subagent job state.
 
-    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid", validate_assignment=True)
+    Unknown fields are ignored so records saved by earlier versions still load.
+    """
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="ignore", validate_assignment=True)
 
     subagent: str = Field(min_length=1)
     thread_id: str | None = Field(default=None, min_length=1)
@@ -77,27 +78,24 @@ class SubagentJob(BaseModel):
     prompt: str = ""
     messages: list[ConversationMessage] = Field(default_factory=list)
     response: str | None = None
+    metrics: dict[str, float] | None = Field(
+        default=None, description="Metrics returned by a completed evaluation run; other runs have none."
+    )
     launch_metadata: dict[str, object] = Field(default_factory=dict)
-    parent_run_id: str | None = Field(default=None, min_length=1)
-    resolution_run_id: str | None = Field(default=None, min_length=1)
-    remote_job_id: str | None = Field(default=None, min_length=1)
     response_path: str | None = Field(
         default=None, min_length=1, description="Cached response path relative to the project root."
     )
-
-    @property
-    def experiment_role(self) -> ExperimentJobRole:
-        """Return and validate the persisted experiment role metadata."""
-        role = self.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY)
-        if role in ("developer", "evaluator"):
-            return role  # pyright: ignore[reportReturnType]
-        raise ValueError(f"Subagent job {self.run_id} has invalid experiment role metadata: {role!r}.")
+    session_dir: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Working directory of an isolated run's session, removed when the run ends.",
+    )
 
 
 class SubagentActivity(BaseModel):
     """Ephemeral, job-scoped activity shown while a subagent runs."""
 
-    model_config: ClassVar[ConfigDict]  = ConfigDict(extra="forbid")
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     run_id: str = Field(min_length=1)
     thread_id: str = Field(min_length=1)

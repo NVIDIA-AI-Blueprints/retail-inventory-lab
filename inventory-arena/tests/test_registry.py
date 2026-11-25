@@ -11,10 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from inventory_arena.services.experiments import Experiment
-from inventory_arena.services.inbox.models import JudgeInboxItem
 from inventory_arena.services.registry import AppendLog, Registry
 from inventory_arena.services.subagents import SubagentActivity, SubagentActivityKind, SubagentJob
 
@@ -109,21 +108,26 @@ def test_failed_delete_preserves_memory(tmp_path: Path) -> None:
     assert (tmp_path / "one.json").exists()
 
 
+class _RecordWithTransientState(BaseModel):
+    """Record whose excluded field must not survive persistence."""
+
+    event_id: str
+    payload: dict[str, object]
+    transient: dict[str, object] | None = Field(default=None, exclude=True)
+
+
 def test_registry_encodes_ids_and_preserves_excluded_fields(tmp_path: Path) -> None:
     """Event IDs remain safe filenames and excluded state is not cached either."""
-    registry = Registry(tmp_path, record_type=JudgeInboxItem, key=lambda record: record.event_id)
-    item = JudgeInboxItem(
-        event_id="../event:one",
-        experiment_id="experiment",
-        sequence=1,
-        payload={"nested": [1]},
-        decision={"transient": True},
-    )
+    registry = Registry(tmp_path, record_type=_RecordWithTransientState, key=lambda record: record.event_id)
+    item = _RecordWithTransientState(event_id="../event:one", payload={"nested": [1]}, transient={"cached": True})
     registry.save(item)
     assert (tmp_path / "..%2Fevent%3Aone.json").exists()
-    restored = Registry(tmp_path, record_type=JudgeInboxItem, key=lambda record: record.event_id)
+    restored = Registry(tmp_path, record_type=_RecordWithTransientState, key=lambda record: record.event_id)
     assert restored.get(item.event_id) == registry.get(item.event_id)
-    assert registry.get(item.event_id).decision is None
+    saved = registry.get(item.event_id)
+    assert saved is not None
+    assert saved.transient is None
+    assert saved.payload == {"nested": [1]}
 
 
 def test_registry_ignores_legacy_storage_without_migrating(tmp_path: Path) -> None:

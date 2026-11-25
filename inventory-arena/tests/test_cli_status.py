@@ -61,10 +61,6 @@ def test_status_uses_localhost_for_wildcard_bind(monkeypatch: pytest.MonkeyPatch
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-judge:
-  model:
-    url: https://example.test/v1
-    name: model
 api:
   host: 0.0.0.0
   port: 9123
@@ -95,10 +91,6 @@ def test_status_distinguishes_unready_from_unreachable(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-judge:
-  model:
-    url: https://example.test/v1
-    name: model
 api:
   port: 9123
 subagents:

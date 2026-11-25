@@ -19,6 +19,7 @@ from inventory_arena.services.subagents import (
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
+    SubagentSessionContext,
     SubagentTurnResult,
 )
 
@@ -26,20 +27,18 @@ from inventory_arena.services.subagents import (
 class _YieldingStopBackend(ACPSubagentBackend):
     """Keep work active while a simulated asynchronous stop request completes."""
 
-    def __init__(self, reported_status: SubagentJobStatus = SubagentJobStatus.PENDING) -> None:
+    def __init__(self) -> None:
         super().__init__(
             name="developer",
             config=ACPSubagentConfig(type="acp", command="unused-test-backend"),
             description="Developer test backend",
         )
-        self.reported_status = reported_status
         self.invoked = asyncio.Event()
-        self.status_checked = asyncio.Event()
         self.invocation_cancelled = asyncio.Event()
         self.stopped_threads: list[str] = []
         self.cancelled_before_stop_return = False
 
-    async def new(self) -> str:
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
         """Return a local thread without launching an ACP process."""
         return "thread-1"
 
@@ -52,11 +51,6 @@ class _YieldingStopBackend(ACPSubagentBackend):
             self.invocation_cancelled.set()
             raise
         raise AssertionError("The test backend must be cancelled.")
-
-    async def job_status(self, thread_id: str) -> SubagentJobStatus:
-        """Expose submitted work that may still appear pending to the backend."""
-        self.status_checked.set()
-        return self.reported_status
 
     async def stop(self, thread_id: str) -> None:
         """Yield enough turns for an incorrectly queued invocation to start."""
@@ -103,15 +97,12 @@ def test_stop_cancels_unsubmitted_work_before_awaiting_backend(tmp_path: Path) -
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("reported_status", [SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING])
-def test_stop_waits_for_backend_before_cancelling_submitted_work(
-    tmp_path: Path,
-    reported_status: SubagentJobStatus,
-) -> None:
+@pytest.mark.parametrize("stop", ["thread", "run"])
+def test_stop_waits_for_backend_before_cancelling_submitted_work(tmp_path: Path, stop: str) -> None:
     """Submitted work keeps its local watcher until the backend has stopped."""
 
     async def run_test() -> None:
-        backend = _YieldingStopBackend(reported_status)
+        backend = _YieldingStopBackend()
         service = SubagentService(
             backends={"developer": backend},
             registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
@@ -120,10 +111,14 @@ def test_stop_waits_for_backend_before_cancelling_submitted_work(
         try:
             job = await service.dispatch("developer", "Train a policy.")
             await asyncio.wait_for(backend.invoked.wait(), timeout=1)
-            await asyncio.wait_for(backend.status_checked.wait(), timeout=1)
-            assert service.get_job(job.run_id).submission_started
+            submitted = service.get_job(job.run_id)
+            assert submitted.submission_started
+            assert submitted.status is SubagentJobStatus.RUNNING
 
-            await service.stop_thread("developer", "thread-1")
+            if stop == "thread":
+                await service.stop_thread("developer", "thread-1")
+            else:
+                await service.stop_run(job.run_id)
 
             assert not backend.cancelled_before_stop_return
             assert backend.stopped_threads == ["thread-1"]

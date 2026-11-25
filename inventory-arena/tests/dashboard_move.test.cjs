@@ -1,0 +1,295 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const source = fs.readFileSync(
+  path.join(__dirname, "../inventory_arena/services/api/static/move.js"), "utf8",
+).replace(/^import .*$/gm, "").replace(/\bexport\s+/g, "");
+
+class Element extends EventTarget {
+  constructor(tag) {
+    super();
+    this.tag = tag;
+    this.children = [];
+    this.dataset = {};
+    this.value = "";
+    this.disabled = false;
+    this.attributes = new Map();
+  }
+
+  append(...children) {
+    for (const child of children) {
+      child.parentElement = this;
+      this.children.push(child);
+    }
+  }
+
+  setAttribute(name, value) { this.attributes.set(name, value); }
+  removeAttribute(name) { this.attributes.delete(name); }
+  focus() { this.focused = true; }
+
+  matches(selector) {
+    if (selector === "[name=message]") return this.name === "message";
+    if (selector === "[type=submit]") return this.type === "submit";
+    const data = /^\[data-([a-z-]+)\]$/.exec(selector);
+    if (data) {
+      const key = data[1].replace(/-([a-z])/g, (_match, letter) => letter.toUpperCase());
+      return Object.hasOwn(this.dataset, key);
+    }
+    return this.tag === selector;
+  }
+
+  querySelector(selector) {
+    for (const child of this.children) {
+      if (child.matches(selector)) return child;
+      const match = child.querySelector(selector);
+      if (match) return match;
+    }
+    return null;
+  }
+
+  get elements() {
+    return this.children.flatMap((child) => [
+      ...(["input", "textarea", "button"].includes(child.tag) ? [child] : []), ...child.elements,
+    ]);
+  }
+}
+
+function harness({ confirmed = true } = {}) {
+  const dialog = new Element("dialog");
+  dialog.open = false;
+  dialog.showModal = function () { this.open = true; };
+  dialog.close = function (value) {
+    if (!this.open) return;
+    this.open = false;
+    this.returnValue = value;
+    queueMicrotask(() => this.dispatchEvent(new Event("close")));
+  };
+  const field = (tag, name) => {
+    const element = new Element(tag);
+    if (name) element.dataset[name] = "";
+    return element;
+  };
+  const title = field("h2");
+  const form = field("form");
+  const messageSection = field("div");
+  const message = field("textarea");
+  message.name = "message";
+  messageSection.append(message);
+  const note = field("p", "moveNote");
+  const cancel = field("button", "cancelMove");
+  const submit = field("button");
+  submit.type = "submit";
+  const feedback = field("p", "moveFeedback");
+  form.append(messageSection, note, feedback, cancel, submit);
+  dialog.append(title, field("p", "moveExperiment"), form);
+  const confirmations = [];
+  let messageCount = 0;
+  const context = vm.createContext({
+    AbortController,
+    crypto: { randomUUID: () => `message-${++messageCount}` },
+    document: { querySelector: () => dialog },
+    confirmAction: async (...args) => { confirmations.push(args); return confirmed; },
+  });
+  vm.runInContext(source, context);
+  return {
+    context, dialog, title, form, message, note, feedback, cancel, submitButton: submit, confirmations,
+    submit: () => form.dispatchEvent(new Event("submit", { cancelable: true })),
+    clickSubmit: () => submit.dispatchEvent(new Event("click", { cancelable: true })),
+    escape: () => dialog.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })),
+  };
+}
+
+function nextTask() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+test("a Develop move keeps an optional conversation message", async () => {
+  const view = harness();
+  const payloads = [];
+  const pending = view.context.requestMove({ name: "Candidate", status: "DRAFT" }, "DEVELOP", "Develop", async (payload) => {
+    payloads.push({ ...payload });
+  });
+  assert.equal(view.dialog.open, true);
+  assert.equal(view.title.textContent, "Move to Develop");
+  assert.equal(view.submitButton.textContent, "Start developer");
+  assert.equal(view.note.hidden, true);
+  view.message.value = "  Train and validate the candidate.  ";
+  view.submit();
+
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads, [{ column: "DEVELOP", message: "  Train and validate the candidate.  ", message_id: "message-1" }]);
+  assert.equal(view.confirmations.length, 0);
+});
+
+test("a move without a message submits only its column", async () => {
+  const view = harness();
+  const payloads = [];
+  const pending = view.context.requestMove({ name: "Candidate" }, "DEVELOP", "Develop", async (payload) => {
+    payloads.push({ ...payload });
+  });
+
+  view.submit();
+
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads, [{ column: "DEVELOP" }]);
+});
+
+test("a rejected move stays open, shows the reason, and reuses its message id", async () => {
+  const view = harness();
+  const payloads = [];
+  const pending = view.context.requestMove({ name: "Candidate" }, "JUDGE", "Judge", async (payload) => {
+    payloads.push({ ...payload });
+    if (payloads.length === 1) throw new Error("Moving to Judge requires metrics from this run's evaluation.");
+  });
+  view.message.value = "Check the reported fill rate.";
+
+  view.submit();
+  await nextTask();
+
+  assert.equal(view.dialog.open, true);
+  assert.match(view.feedback.textContent, /requires metrics/);
+  assert.equal(view.form.elements.every((control) => !control.disabled), true);
+  view.submit();
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads, [
+    { column: "JUDGE", message: "Check the reported fill rate.", message_id: "message-1" },
+    { column: "JUDGE", message: "Check the reported fill rate.", message_id: "message-1" },
+  ]);
+});
+
+test("agent moves describe what their agent does and that active work stops first", async () => {
+  const cases = [
+    [{ name: "Candidate", run_dir_path: "runs/candidate" }, "EVALUATE", "Evaluate", "Run evaluation",
+      "Evaluate runs/candidate/policy-bundle."],
+    [{ name: "Candidate" }, "EVALUATE", "Evaluate", "Run evaluation", "Evaluate this experiment’s final policy bundle."],
+    [{ name: "Candidate" }, "JUDGE", "Judge", "Start judge",
+      "The judge reviews this run’s evaluation and moves the experiment."],
+    [{ name: "Candidate", is_running: true }, "DEVELOP", "Develop", "Start developer", "Active work will stop first."],
+    [{ name: "Candidate", is_judging: true }, "EVALUATE", "Evaluate", "Run evaluation",
+      "Evaluate this experiment’s final policy bundle. Active work will stop first."],
+  ];
+  for (const [experiment, column, label, action, note] of cases) {
+    const view = harness();
+    const pending = view.context.requestMove(experiment, column, label, async () => {});
+    assert.equal(view.title.textContent, `Move to ${label}`);
+    assert.equal(view.submitButton.textContent, action);
+    assert.equal(view.note.hidden, false);
+    assert.equal(view.note.textContent, note);
+    view.cancel.dispatchEvent(new Event("click"));
+    assert.equal(await pending, false);
+  }
+});
+
+test("moving a blocked experiment into its own column is titled as a retry", async () => {
+  const view = harness();
+  const payloads = [];
+  const experiment = { name: "Candidate", status: "JUDGE", is_blocked: true };
+  const pending = view.context.requestMove(experiment, "JUDGE", "Judge", async (payload) => { payloads.push(payload); });
+
+  assert.equal(view.title.textContent, "Retry Judge");
+  view.submit();
+
+  assert.equal(await pending, true);
+  assert.deepEqual(payloads.map((payload) => ({ ...payload })), [{ column: "JUDGE" }]);
+  const other = harness();
+  const moving = other.context.requestMove(experiment, "DEVELOP", "Develop", async () => {});
+  assert.equal(other.title.textContent, "Move to Develop");
+  other.cancel.dispatchEvent(new Event("click"));
+  assert.equal(await moving, false);
+});
+
+for (const operation of ["cancel", "escape"]) {
+  test(`${operation} dismisses a move without submitting it`, async () => {
+    const view = harness();
+    let submissions = 0;
+    const pending = view.context.requestMove({ name: "Candidate" }, "EVALUATE", "Evaluate", async () => { submissions++; });
+    if (operation === "cancel") view.cancel.dispatchEvent(new Event("click"));
+    else view.escape();
+
+    assert.equal(await pending, false);
+    assert.equal(submissions, 0);
+    assert.equal(view.dialog.open, false);
+  });
+}
+
+test("a pending move blocks repeated submissions, Escape, and overlapping move dialogs", async () => {
+  const view = harness();
+  let release;
+  let submissions = 0;
+  const response = new Promise((resolve) => { release = resolve; });
+  const pending = view.context.requestMove({ name: "Candidate" }, "DEVELOP", "Develop", async () => {
+    submissions++;
+    await response;
+  });
+  view.message.value = "Train the candidate.";
+  view.submit();
+  view.submit();
+  view.escape();
+
+  assert.equal(submissions, 1);
+  assert.equal(view.dialog.open, true);
+  assert.equal(await view.context.requestMove({ name: "Other" }, "EVALUATE", "Evaluate", async () => {}), false);
+  assert.equal(view.message.value, "Train the candidate.");
+  release();
+  assert.equal(await pending, true);
+});
+
+for (const column of ["DEVELOP", "EVALUATE", "JUDGE"]) {
+  test(`the ${column} move button submits once without requiring native form submission`, async () => {
+    const view = harness();
+    const payloads = [];
+    let release;
+    const response = new Promise((resolve) => { release = resolve; });
+    const pending = view.context.requestMove({ name: "Candidate" }, column, column, async (payload) => {
+      payloads.push({ ...payload });
+      await response;
+    });
+    view.message.value = "Train the candidate.";
+
+    assert.equal(view.clickSubmit(), false);
+    // Some embeds block native form submission; others may still emit submit.
+    view.submit();
+    view.clickSubmit();
+
+    assert.equal(payloads.length, 1);
+    assert.equal(view.dialog.open, true);
+    assert.deepEqual(payloads[0], { column, message: "Train the candidate.", message_id: "message-1" });
+    release();
+    assert.equal(await pending, true);
+  });
+}
+
+for (const [column, label] of [["DRAFT", "Draft"], ["SUCCESS", "Success"], ["FAIL", "Fail"]]) {
+  test(`a ${label} move is confirmed instead of asking for a message`, async () => {
+    const declined = harness({ confirmed: false });
+    let submissions = 0;
+    assert.equal(await declined.context.requestMove({ name: "Candidate" }, column, label, async () => { submissions++; }), false);
+    assert.equal(submissions, 0);
+    assert.equal(declined.dialog.open, false);
+    assert.equal(declined.confirmations.length, 1);
+    const [title, message, action] = declined.confirmations[0];
+    assert.equal(title, `Move to ${label}?`);
+    assert.match(message, /^Active work will stop/);
+    assert.equal(action, `Move to ${label}`);
+
+    const accepted = harness();
+    const payloads = [];
+    assert.equal(await accepted.context.requestMove({ name: "Candidate" }, column, label, async (payload) => {
+      payloads.push({ ...payload });
+    }), true);
+    assert.deepEqual(payloads, [{ column }]);
+    assert.equal(accepted.dialog.open, false);
+
+    const rejected = harness();
+    await assert.rejects(
+      rejected.context.requestMove({ name: "Candidate" }, column, label, async () => { throw new Error("Arena is shutting down."); }),
+      /shutting down/,
+    );
+  });
+}

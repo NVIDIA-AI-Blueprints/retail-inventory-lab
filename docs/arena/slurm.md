@@ -4,7 +4,7 @@ Arena and your manager run in the project workspace. Developer agents use SSH
 to stage files, submit Slurm jobs, and retrieve results. Record developer
 cluster settings in a project-local skill.
 
-When the chosen cluster scope includes Arena's official Evaluation stage,
+When the chosen cluster scope includes Arena's official Evaluate stage,
 cluster setup also configures the project's `evaluation/run.sh` to stage inputs,
 submit and wait for the Slurm job, and retrieve its complete output. Keep a
 local evaluation runner local when the cluster is only for development or

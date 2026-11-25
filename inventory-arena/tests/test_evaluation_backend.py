@@ -18,7 +18,7 @@ import pytest
 import inventory_arena.services.subagents.backends.evaluation.backend as evaluation_module
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction, SubagentTurnResult
 from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
 _RUNNER_SOURCE = """
@@ -52,7 +52,21 @@ if mode == 'wait':
     while True:
         time.sleep(1)
 print('worker finished', file=sys.stderr, flush=True)
-print('arbitrary output' if mode == 'text' else json.dumps({'score': 3.25}), flush=True)
+result = {
+    'status': 'complete',
+    'request_id': os.environ['ARENA_EVALUATION_REQUEST_ID'],
+    'metrics': {'score': 3.25},
+    'schema_version': 'runner-owned',
+}
+if mode == 'wrong_request':
+    result['request_id'] = 'older-request'
+if mode == 'incomplete':
+    result['status'] = 'running'
+if mode == 'nonfinite':
+    result['metrics'] = {'score': float('nan')}
+if mode == 'text_metric':
+    result['metrics'] = {'score': '3.25'}
+print('arbitrary output' if mode == 'text' else json.dumps(result), flush=True)
 raise SystemExit(7 if mode == 'nonzero' else 0)
 """
 
@@ -136,7 +150,7 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
         """Run one command and inspect its final service status."""
         thread_id = await backend.new()
         result = await backend.prompt(thread_id, _request(tmp_path).model_dump_json())
-        assert await backend.job_status(thread_id) is SubagentJobStatus.DONE
+        assert result.metrics == {"score": 3.25}
         assert backend.status().state == "idle"
         return thread_id, result.state
 
@@ -145,6 +159,8 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
     assert state == "completed"
     assert backend.type == "process"
     assert backend.resumable is False
+    assert backend.isolated is False
+    assert backend.arena_mcp is None
     assert backend.response_cache is None
     assert len(calls) == 1
     assert calls[0][1]["cwd"] == tmp_path
@@ -170,7 +186,6 @@ def test_evaluation_backend_passes_absolute_paths_and_literal_arguments(tmp_path
         thread_id = await backend.new()
         result = await backend.prompt(thread_id, request.model_dump_json())
         assert result.state == "completed"
-        assert await backend.job_status(thread_id) is SubagentJobStatus.DONE
         return thread_id
 
     thread_id = asyncio.run(run())
@@ -186,25 +201,59 @@ def test_evaluation_backend_passes_absolute_paths_and_literal_arguments(tmp_path
     assert backend._read_record(thread_id).request.runner == request.runner
 
 
-@pytest.mark.parametrize("mode", ["success", "text", "nonzero"])
-def test_process_completion_does_not_interpret_runner_output(tmp_path: Path, mode: str) -> None:
-    """The backend uses exit status, even when stdout is arbitrary non-JSON text."""
+def test_successful_evaluation_returns_its_exact_output_and_metrics(tmp_path: Path) -> None:
+    """A complete result for the request completes the turn with its finite metrics."""
     backend = _backend(tmp_path)
-    request = _request(tmp_path, mode)
+    request = _request(tmp_path)
 
-    async def run() -> None:
-        result = await backend.prompt(await backend.new(), request.model_dump_json())
-        assert result.state == ("failed" if mode == "nonzero" else "completed")
-        if mode == "text":
-            assert result.output == "arbitrary output\n"
-        elif mode == "success":
-            assert json.loads(result.output) == {"score": 3.25}
-        else:
-            assert "code 7" in result.output
-            assert "worker ready\nworker finished" in result.output
-            assert '"score"' not in result.output
+    result = asyncio.run(_run_request(backend, request))
 
-    asyncio.run(run())
+    assert result.state == "completed"
+    assert result.metrics == {"score": 3.25}
+    # Runner-owned fields stay in the saved response.
+    assert json.loads(result.output)["schema_version"] == "runner-owned"
+    assert json.loads(result.output)["request_id"] == request.request_id
+
+
+@pytest.mark.parametrize(
+    ("mode", "reason"),
+    [
+        ("text", "stdout is not a complete JSON evaluation result"),
+        ("incomplete", "status: Input should be 'complete'"),
+        ("wrong_request", "the result is for request 'older-request', not 'request-1'"),
+        ("nonfinite", "Metric values must be finite JSON numbers"),
+        ("text_metric", "Metric values must be finite JSON numbers"),
+    ],
+)
+def test_successful_exit_with_an_invalid_result_fails_the_turn(tmp_path: Path, mode: str, reason: str) -> None:
+    """Only a complete result for this request with finite numeric metrics completes the turn."""
+    backend = _backend(tmp_path)
+
+    result = asyncio.run(_run_request(backend, _request(tmp_path, mode)))
+
+    assert result.state == "failed"
+    assert result.metrics is None
+    assert result.output.startswith("Evaluation command exited successfully, but ")
+    assert reason in result.output
+    assert "Log: evaluation.log." in result.output
+    # The script's stdout follows the reason for diagnosis.
+    assert ("arbitrary output" if mode == "text" else '"status"') in result.output
+
+
+def test_nonzero_exit_fails_with_its_code_and_stderr(tmp_path: Path) -> None:
+    """A failed command reports its exit code and log without interpreting stdout."""
+    result = asyncio.run(_run_request(_backend(tmp_path), _request(tmp_path, "nonzero")))
+
+    assert result.state == "failed"
+    assert result.metrics is None
+    assert "code 7" in result.output
+    assert "worker ready\nworker finished" in result.output
+    assert '"score"' not in result.output
+
+
+async def _run_request(backend: EvaluationProcessBackend, request: EvaluationRequest) -> SubagentTurnResult:
+    """Run one request on a fresh evaluation thread."""
+    return await backend.prompt(await backend.new(), request.model_dump_json())
 
 
 @pytest.mark.parametrize("field", ["run_dir_path", "src_dir_path", "log_path"])
@@ -294,7 +343,8 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(
         assert decision.action is SubagentReconciliationAction.COMPLETE
         assert decision.result is not None
         assert decision.result.state == "completed"
-        assert json.loads(decision.result.output) == {"score": 3.25}
+        assert decision.result.metrics == {"score": 3.25}
+        assert json.loads(decision.result.output)["metrics"] == {"score": 3.25}
         assert "Saved process identity could not be verified" in decision.reason
 
     asyncio.run(run())
@@ -325,7 +375,6 @@ def test_evaluation_backend_stops_worker_and_children(
             assert (await task).state == "cancelled"
         await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
         assert not backend._processes
-        assert await backend.job_status(thread_id) is SubagentJobStatus.CANCELLED
         record = backend._read_record(thread_id)
         assert record.phase == "cancelled"
 
@@ -449,6 +498,31 @@ def test_evaluation_backend_reconcile_does_not_replay_submitted_command(
 
     asyncio.run(run())
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("mode", ["nonzero", "text"])
+def test_evaluation_backend_recovers_a_failed_exit_as_its_failed_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+) -> None:
+    """A recorded failure is recovered with its reason instead of becoming an interruption."""
+    backend = _backend(tmp_path)
+    request = _request(tmp_path, mode)
+
+    async def run() -> None:
+        thread_id = await backend.new()
+        assert (await backend.prompt(thread_id, request.model_dump_json())).state == "failed"
+        decision = await _backend(tmp_path).reconcile(
+            SubagentJob(
+                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
+                submission_started=True, prompt=request.model_dump_json(),
+            )
+        )
+        assert decision.action is SubagentReconciliationAction.COMPLETE
+        assert decision.result is not None
+        assert decision.result.state == "failed"
+        assert decision.result.metrics is None
+
+    asyncio.run(run())
 
 
 def test_evaluation_backend_reconcile_redispatches_only_unsubmitted_job(tmp_path: Path) -> None:

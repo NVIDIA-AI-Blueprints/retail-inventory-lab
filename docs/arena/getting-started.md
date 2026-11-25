@@ -1,8 +1,9 @@
 # Get Started With Arena
 
 Arena coordinates AI agents that design, implement, and evaluate inventory
-policies. An external manager works with you on a plan; Arena runs developer
-workers and an automated judge, and records results in the Dashboard.
+policies. An external manager works with you on a plan; Arena moves each
+experiment through development, official evaluation, and a read-only judge
+review, and records results in the Dashboard.
 
 For a hosted development environment with Slurm compute, start with
 [Deploy on Nebius](../../deploy/nebius/README.md).
@@ -12,8 +13,10 @@ For a hosted development environment with Slurm compute, start with
 - macOS, Linux, or Windows with WSL2.
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
-- Node.js/npm with `npx` for Inventory Lab initialization and developer integrations.
-- A supported external manager and its credentials, plus credentials for the judge endpoint.
+- Node.js/npm with `npx` for Inventory Lab initialization and the developer and judge agents.
+- A supported external manager and its credentials, plus credentials for the
+  developer and judge agents. The default Codex agents use `OPENAI_API_KEY` or
+  an existing Codex login.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -60,7 +63,7 @@ inventory-arena project update
 See [update details](operations.md#update-or-remove) for what the project
 update replaces and preserves.
 
-## Configure the Judge and Developer
+## Configure the Subagents
 
 ```bash
 inventory-arena edit config
@@ -72,11 +75,15 @@ content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
 secret editor. Default paths are `~/.inventory-agent/config.yaml` and
 `~/.inventory-agent/.env`.
 
-Choose the judge model endpoint and developer backend in the configuration.
-`judge.model` configures the internal judge; external managers and coding
-agents use their own model settings. See the [Arena reference](reference.md)
-for configuration fields and [custom endpoints](reference.md#custom-model-endpoints).
-For optional judge tracing, see [LangSmith tracing](operations.md#langsmith-tracing).
+Each agent stage runs one `subagents` entry. Choose the developer backend in
+`subagents.developer`. `subagents.evaluator` runs the project's evaluation
+script, and `subagents.judge` defaults to a read-only Codex ACP agent; neither
+needs an entry. Besides basics such as `PATH` and `HOME`, agents receive only
+the environment variables named in their configuration, so add
+`OPENAI_API_KEY` to the secrets file unless the agents can use an existing
+Codex login. See the [Arena reference](reference.md) for
+[configuration fields](reference.md#configuration-fields) and the
+[judge subagent](reference.md#judge-subagent).
 
 ## Initialize a Project
 
@@ -112,8 +119,8 @@ missing `evaluation/` files and refresh bundled project guidance, including
 `AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
 project. Existing scripts and evaluator settings are preserved during update;
-migrate custom commands and any `evaluation.runner` override explicitly when
-adopting the new directory layout.
+migrate custom commands and any `subagents.evaluator.runner` override
+explicitly when adopting the new directory layout.
 
 ## Start Arena and Your Manager
 
@@ -128,10 +135,10 @@ codex
 Launch your chosen manager normally if you selected another client. Arena
 serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
 `http://127.0.0.1:57341/mcp` by default. `start` waits up to 45 seconds for API
-health and judge readiness. If startup fails or times out, follow the
+health and readiness. If startup fails or times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
 
-Continue with [run experiments](experiments.md) to draft and dispatch your first
+Continue with [run experiments](experiments.md) to draft and start your first
 policy experiment.
 
 ## Optional: Set Up Slurm

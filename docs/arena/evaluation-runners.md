@@ -41,9 +41,11 @@ Developers publish the final candidate in `runs/<slug>/policy-bundle/`.
 For Inventory Lab, it contains `policy.py` and its inference assets; see the
 [policy interface](../lab/evaluation.md#bundle-contract). Export or copy real
 files into the handoff; symlinks in its path or contents are rejected.
-Official evaluation executes separately from the developer's own checks.
-Its backend accepts the experiment conversation alongside the run metadata,
-but the script uses the supplied paths and project settings as needed.
+Arena runs official evaluation when development completes or the experiment is
+moved to Evaluate, separately from the developer's own checks, through the
+`subagents.evaluator` process backend.
+The script receives the run and source directories and uses the project
+settings; it never sees the experiment conversation.
 
 Each Inventory Lab attempt writes to
 `runs/<slug>/policy-bundle/eval/<request-id>/`:

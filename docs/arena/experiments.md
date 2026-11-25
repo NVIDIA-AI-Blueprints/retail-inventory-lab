@@ -1,10 +1,11 @@
 # Run Policy Discovery Experiments
 
 An external manager agent turns your inventory strategy into an experiment plan
-and dispatches a developer through Arena’s MCP tools. Developers implement
-policy code, validate it, and train models when needed. A separate evaluation
-process runs the frozen policy through Inventory Lab before finalization. Arena
-manages experiment state, worker execution, permissions, and artifacts.
+and starts a developer through Arena’s MCP tools. Developers implement policy
+code, validate it, and train models when needed. Arena then runs the frozen
+policy through the project's official evaluation and has a read-only judge
+review the result. Arena manages experiment state, worker execution,
+permissions, and artifacts.
 
 ## Draft Your First Experiment
 
@@ -18,10 +19,23 @@ falsifiable experiment. For example:
 
 Review the goal, constraints, proposed approach, evaluation criteria, expected
 artifacts, and open questions. The experiment stays in **Draft** until you
-approve proceeding. The manager dispatches one initial developer job through
-Arena and returns control to you. The judge reviews completed jobs and requests
-follow-up development, dispatches evaluation, records success or failure, or
-pauses for human intervention.
+approve proceeding. The manager then moves it to **Develop** once and returns
+control to you. From there, Arena advances the experiment itself:
+
+| Column | Runs | When the run completes | When the run fails, is stopped, or is interrupted |
+| --- | --- | --- | --- |
+| **Draft** | Nothing | — | — |
+| **Develop** | The developer agent | Moves to Evaluate | Blocks Develop |
+| **Evaluate** | The project's evaluation script | Records the metrics and moves to Judge | Returns to Develop with the error |
+| **Judge** | The read-only judge agent | Waits for the judge's move | Blocks Judge |
+| **Success**, **Fail** | Nothing; the experiment is finished | — | — |
+
+The judge checks the evaluated candidate's integrity and the evidence the plan
+requests. It then moves the experiment to **Success**, back to **Develop** with
+what to fix, or to **Fail**, or blocks it for human intervention. A judge run
+that ends without a decision is repeated once before Judge is blocked. Returns to
+Develop, from failed evaluations and the judge's feedback, are limited to three
+per experiment run; the next one fails the experiment.
 
 The developer must run its own native development evaluation: smoke checks and
 a comparison with a matched parent or heuristic baseline, at a budget
@@ -45,14 +59,14 @@ regular files throughout its contents. Symlinks are rejected, including links
 inside the project. Export or copy the final inference files into this portable
 folder and use the project's Git LFS rules when staging binary assets.
 
-Once the handoff is ready, the judge dispatches evaluation as a managed process.
-Evaluation consumes the final candidate without training, tuning, or changing
-it. It writes results and a receipt without editing the developer's report.
-Candidate changes return to development before another evaluation. Customize
-the runner to use SSH, transfers, or Slurm; developer execution settings are not
-inherited. The [evaluation runners guide](evaluation-runners.md) covers these
-options and replacing Inventory Lab with another tool. For programmatic
-dispatch, see the [MCP reference](reference.md#dispatch-experiment-work).
+Evaluation runs as a managed process. It consumes the final candidate without
+training, tuning, or changing it, and writes results and a receipt without
+editing the developer's report. Candidate changes return to development before
+another evaluation. Customize the runner to use SSH, transfers, or Slurm;
+developer execution settings are not inherited. The
+[evaluation runners guide](evaluation-runners.md) covers these options and
+replacing Inventory Lab with another tool. For programmatic moves, see the
+[MCP reference](reference.md#move-experiments).
 
 ## Follow Activity in the Dashboard
 
@@ -60,21 +74,30 @@ Open the [Dashboard](http://127.0.0.1:57341/) at your configured address.
 
 | View | Use it to |
 | --- | --- |
-| **Board** | Track experiments across Draft, Develop, Evaluation, Success, and Fail |
-| **Leaderboard** | Compare promoted evaluation results |
+| **Board** | Track experiments across Draft, Develop, Evaluate, Judge, Success, and Fail |
+| **Leaderboard** | Compare successful experiments by their evaluation results |
 | **Lineage** | Follow parent/child experiment history |
-| **Metrics** | Explore experiment performance over time |
+| **Metrics** | Explore the primary metric of successful experiments over time |
 
 Cards show current activity and the configured evaluation metrics. The default
 catalog covers mean total cost, fill rate, service level, cost variability, and
-conditional value at risk (CVaR). Workflow status and activity are separate:
-judging is activity, rather than an additional Board column.
+conditional value at risk (CVaR). Only experiments that finish in **Success**
+with recorded metrics are ranked and plotted. A blocked card shows its stage
+and reason, and Arena raises a notification when an experiment is blocked.
+
+Drag a card to another column, or onto its own column to retry a blocked stage.
+Moves to Develop, Evaluate, and Judge start that column's subagent and accept an
+optional message; moves to Draft, Success, and Fail ask for confirmation. Every
+move first stops the experiment's active work.
 
 Open an experiment to read its conversation, plan, and report. The conversation
-contains user messages, worker final responses, and judge replies, labelled by
-author with distinct avatars and colors. Add a message to guide the next worker;
-each agent receives the shared history when it starts. Evaluation keeps using
-the project scripts and settings.
+contains user messages, worker final responses, judge replies, and Arena
+notices, such as automatic returns and blocks, labelled by author with distinct
+avatars and colors. **Save message** adds a message for the next run.
+**Send to developer**, available while no work is active, moves the experiment
+to Develop with the message; each agent receives the shared history when it
+starts. Evaluation keeps using the project
+scripts and settings.
 Evaluation replies show the process outcome, with formatted JSON on success or
 the exit code and stderr on failure.
 Running workers show a pending message with a spinner. Select a worker message
@@ -99,16 +122,15 @@ reproducible comparisons. Compare policies with the same evaluation protocol,
 batching, execution topology, and runtime. Read the evaluation report and its
 provenance before interpreting a lower cost as an improvement.
 
-The judge discovers the configured metric catalog and reads the persisted
-evaluation receipt and developer's report independently before promoting
-results. Final metrics come from the receipt; the report may leave final
-evaluation pending without copying its final numbers. Development smoke results
-and worker prose cannot replace the receipt. The matching runner job must also
-have finished successfully; a receipt written before runner failure is insufficient.
-A failed developer or evaluator job does not automatically make an experiment
-**Fail**: the judge decides whether to request more work,
-block for intervention, or end it. Reports record both successful and failed
-experiments, including what was tried and the supporting evidence.
+Arena records an experiment's metrics only from a successful evaluation whose
+JSON result matches the attempt and supplies every configured metric within
+its bounds. Development smoke results and worker prose cannot replace that
+result, and the report may leave final evaluation pending without copying its
+numbers. The judge reads the receipt, report, and project files independently
+before deciding. A failed developer or judge run blocks its stage rather than
+failing the experiment, so you can resolve the cause and retry. Reports record
+both successful and failed experiments, including what was tried and the
+supporting evidence.
 
 Final report authoring is defined by the policy-development skill's
 [experiment report reference](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-policy-development/references/experiment-report.md).
@@ -142,7 +164,7 @@ runs/<slug>/
 
 Slugs must be unique; creation rejects existing artifact paths. The first
 experiment may omit its parent; subsequent experiments reference an existing
-parent so lineage remains traceable. Finalization preserves the plan.
+parent so lineage remains traceable. Finishing an experiment preserves the plan.
 
 Each attempt gets a fresh output directory, preserving earlier results. The
 receipt records metrics and hashes identifying the policy and evaluation code.
