@@ -4,14 +4,28 @@
 // A dragged card near the board's left or right edge scrolls the columns, faster closer to the edge.
 const EDGE_SCROLL_ZONE = 80;
 const EDGE_SCROLL_MAX_SPEED = 24;
+const DRAG_HINT = "Drop in a highlighted column to move the experiment.";
 
-/** Return whether dropping the experiment on a column moves it: any other column, or its own to retry a block. */
-export function canMoveExperiment(experiment, status) {
-  return Boolean(experiment && status) && (experiment.status !== status || Boolean(experiment.is_blocked));
+/** Return why a stage cannot take the experiment yet, such as a missing evaluation, or null when it can. */
+export function moveBlocker(experiment, stage) {
+  return stage?.requires_evaluation && !experiment?.evaluation
+    ? `${stage.label} needs the evaluation of this experiment run first.`
+    : null;
+}
+
+/**
+ * Return whether dropping the experiment on a column moves it: any other column whose stage accepts it, or its own
+ * to retry a block.
+ */
+export function canMoveExperiment(experiment, status, stage) {
+  return Boolean(experiment && status) && (experiment.status !== status || Boolean(experiment.is_blocked))
+    && !moveBlocker(experiment, stage);
 }
 
 /** Connect pointer dragging and keyboard movement to the same move action. */
-export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback, isBusy, onInteractionEnd }) {
+export function attachExperimentBoard({
+  board, getExperiment, getStage, onMove, onFeedback, isBusy, onInteractionEnd,
+}) {
   let experimentId = null;
   let keyboard = false;
   let targetStatus = null;
@@ -24,7 +38,13 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
 
   const columns = () => [...board.querySelectorAll("[data-drop-status]")];
   const eligible = (column) => !isBusy()
-    && canMoveExperiment(getExperiment(experimentId), column?.dataset.dropStatus);
+    && canMoveExperiment(getExperiment(experimentId), column?.dataset.dropStatus, getStage(column?.dataset.dropStatus));
+
+  // Report the drag hint, or why a column cannot take the card, once per change.
+  let notice = null;
+  function say(message) {
+    if (message !== notice) onFeedback(notice = message);
+  }
 
   function highlight(status) {
     targetStatus = status;
@@ -75,7 +95,7 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
 
   function finish(status) {
     const id = experimentId;
-    const allowed = !isBusy() && canMoveExperiment(getExperiment(id), status);
+    const allowed = !isBusy() && canMoveExperiment(getExperiment(id), status, getStage(status));
     reset();
     if (allowed) onMove(id, status);
   }
@@ -93,7 +113,8 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     event.dataTransfer.setData("text/plain", experimentId);
     board.style.scrollSnapType = "none";
     highlight(null);
-    onFeedback("Drop in a highlighted column to move the experiment.");
+    notice = null;
+    say(DRAG_HINT);
   });
 
   board.addEventListener("dragover", (event) => {
@@ -101,8 +122,12 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     if (!experimentId || keyboard || !eligible(column)) {
       if (event.dataTransfer) event.dataTransfer.dropEffect = "none";
       highlight(null);
+      if (experimentId && !keyboard) {
+        say(moveBlocker(getExperiment(experimentId), getStage(column?.dataset.dropStatus)) ?? DRAG_HINT);
+      }
       return;
     }
+    say(DRAG_HINT);
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     highlight(column.dataset.dropStatus);

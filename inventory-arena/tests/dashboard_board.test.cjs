@@ -8,7 +8,11 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const staticDirectory = path.join(__dirname, "../inventory_arena/services/api/static");
-const COLUMNS = ["DRAFT", "DEVELOP", "EVALUATE", "JUDGE", "SUCCESS", "FAIL"];
+// The status list Arena serves, generated from its stage table and checked against it by test_dashboard_stages.
+const STAGES = Object.fromEntries(
+  JSON.parse(fs.readFileSync(path.join(__dirname, "dashboard_stages.json"), "utf8")).map((stage) => [stage.status, stage]),
+);
+const COLUMNS = Object.keys(STAGES);
 
 function boardModule() {
   const source = fs.readFileSync(path.join(staticDirectory, "board.js"), "utf8");
@@ -17,14 +21,14 @@ function boardModule() {
   return context;
 }
 
-function interactionHarness(status = "DEVELOP") {
+function interactionHarness(status = "DEVELOP", { evaluated = true } = {}) {
   const listeners = new Map();
   const moves = [];
   const feedback = [];
   const endedIds = [];
   let busy = false;
   let ended = 0;
-  const experiment = { id: "experiment-1", status };
+  const experiment = { id: "experiment-1", status, evaluation: evaluated ? { request_id: "request-1" } : null };
   const element = (dataset = {}, parent = null) => ({
     dataset,
     parent,
@@ -70,6 +74,7 @@ function interactionHarness(status = "DEVELOP") {
   const controller = boardModule().attachExperimentBoard({
     board,
     getExperiment: (id) => id === experiment.id ? experiment : null,
+    getStage: (status) => STAGES[status],
     onMove: (...args) => { moves.push(args); },
     onFeedback: (message) => { feedback.push(message); },
     isBusy: () => busy,
@@ -101,13 +106,17 @@ function interactionHarness(status = "DEVELOP") {
   };
 }
 
-function actionHarness({ status = "DEVELOP", blocked = false, move = null, requestError = null, receipt = null } = {}) {
+function actionHarness({
+  status = "DEVELOP", blocked = false, evaluated = true, move = null, requestError = null, receipt = null,
+} = {}) {
   const dashboard = fs.readFileSync(path.join(staticDirectory, "dashboard.js"), "utf8");
   const source = [
     ["function blockedSummary(", "function renderExperimentCard("],
     ["async function moveExperiment(", "async function deleteExperiment("],
   ].map(([start, end]) => dashboard.slice(dashboard.indexOf(start), dashboard.indexOf(end))).join("\n");
-  const experiment = { id: "experiment/a b", name: "Candidate", status, is_blocked: blocked };
+  const experiment = {
+    id: "experiment/a b", name: "Candidate", status, is_blocked: blocked, evaluation: evaluated ? {} : null,
+  };
   const requests = [];
   const prompts = [];
   const focusedSelectors = [];
@@ -120,12 +129,13 @@ function actionHarness({ status = "DEVELOP", blocked = false, move = null, reque
     },
     CSS: { escape: (value) => value },
     canMoveExperiment: boardModule().canMoveExperiment,
-    statusLabel: (column) => `${column.charAt(0)}${column.slice(1).toLowerCase()}`,
-    // The column's confirmation or message dialog resolves to Arena's receipt, or null when cancelled.
+    stageOf: (column) => STAGES[column],
+    statusLabel: (column) => STAGES[column].label,
+    // The stage's confirmation or message dialog resolves to Arena's receipt, or null when cancelled.
     // By default the move is confirmed without a message.
-    requestMove: async (record, column, label, submit) => {
-      prompts.push({ experiment: record, column, label });
-      return move ? move(record, column, submit) : submit({ column });
+    requestMove: async (record, stage, submit) => {
+      prompts.push({ experiment: record, column: stage.status, label: stage.label });
+      return move ? move(record, stage.status, submit) : submit({ column: stage.status });
     },
     appUrl: (suffix) => `/proxy/8081/${suffix}`,
     fetchJson: async (url, options) => {
@@ -142,14 +152,53 @@ function actionHarness({ status = "DEVELOP", blocked = false, move = null, reque
 
 test("every other column accepts a drop, and a blocked experiment's own column retries it", () => {
   const { canMoveExperiment } = boardModule();
+  const evaluation = { request_id: "request-1" };
   for (const status of COLUMNS) {
     for (const target of COLUMNS) {
-      assert.equal(canMoveExperiment({ status }, target), status !== target, `${status} to ${target}`);
+      assert.equal(
+        canMoveExperiment({ status, evaluation }, target, STAGES[target]), status !== target, `${status} to ${target}`,
+      );
     }
-    assert.equal(canMoveExperiment({ status, is_blocked: true }, status), true, `${status} retry`);
+    assert.equal(canMoveExperiment({ status, is_blocked: true, evaluation }, status, STAGES[status]), true, `${status} retry`);
   }
-  assert.equal(canMoveExperiment(null, "DEVELOP"), false);
+  assert.equal(canMoveExperiment(null, "DEVELOP", STAGES.DEVELOP), false);
   assert.equal(canMoveExperiment({ status: "DEVELOP" }, undefined), false);
+});
+
+test("a stage that requires an evaluation refuses an experiment without one", () => {
+  const { canMoveExperiment, moveBlocker } = boardModule();
+  const unevaluated = { status: "DEVELOP", evaluation: null };
+  for (const column of COLUMNS.filter((item) => item !== "DEVELOP")) {
+    const required = STAGES[column].requires_evaluation;
+    assert.equal(canMoveExperiment(unevaluated, column, STAGES[column]), !required, column);
+    assert.equal(
+      moveBlocker(unevaluated, STAGES[column]),
+      required ? `${STAGES[column].label} needs the evaluation of this experiment run first.` : null,
+    );
+  }
+  assert.deepEqual(COLUMNS.filter((column) => STAGES[column].requires_evaluation), ["JUDGE", "SUCCESS"]);
+  assert.equal(moveBlocker({ evaluation: { request_id: "request-1" } }, STAGES.JUDGE), null);
+});
+
+test("dragging an unevaluated card explains why Judge and Success will not take it", () => {
+  const board = interactionHarness("DEVELOP", { evaluated: false });
+  board.emit("dragstart");
+  for (const column of board.columns) {
+    const name = column.dataset.dropStatus;
+    assert.equal(column.classes.has("kanban-column--available"), !["DEVELOP", "JUDGE", "SUCCESS"].includes(name), name);
+  }
+
+  const judge = board.column("JUDGE");
+  assert.equal(board.emit("dragover", judge).prevented, false);
+  assert.equal(board.feedback.at(-1), "Judge needs the evaluation of this experiment run first.");
+  const messages = board.feedback.length;
+  board.emit("dragover", judge);
+  assert.equal(board.feedback.length, messages, "an unchanged reason is reported once");
+
+  board.emit("dragover", board.column("EVALUATE"));
+  assert.match(board.feedback.at(-1), /Drop in a highlighted column/);
+  board.emit("drop", judge);
+  assert.equal(board.moves.length, 0);
 });
 
 test("dragging delegates valid drops to the move action without changing experiment status", () => {
@@ -337,6 +386,16 @@ test("a declined move and unsupported drops perform no mutation", async () => {
   assert.equal(harness.refreshes(), 0);
   assert.equal(harness.experiment.status, "DEVELOP");
   assert.equal(harness.context.state.movingExperimentId, null);
+});
+
+test("an unevaluated experiment is not offered Judge or Success", async () => {
+  const harness = actionHarness({ evaluated: false });
+  for (const column of ["JUDGE", "SUCCESS"]) await harness.context.moveExperiment(harness.experiment.id, column);
+
+  assert.equal(harness.prompts.length, 0);
+  assert.equal(harness.requests.length, 0);
+  await harness.context.moveExperiment(harness.experiment.id, "FAIL");
+  assert.equal(harness.prompts.length, 1);
 });
 
 test("one pending board move blocks duplicate moves", async () => {

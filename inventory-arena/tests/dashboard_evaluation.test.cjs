@@ -13,7 +13,7 @@ const source = fs.readFileSync(
   "utf8",
 );
 const statusLabelSource = source.slice(
-  source.indexOf("function statusLabel("),
+  source.indexOf("function stageOf("),
   source.indexOf("function jobStatusTone("),
 );
 const blockSource = source.slice(

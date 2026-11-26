@@ -5,38 +5,30 @@ import { confirmAction } from "./confirmation.js";
 
 let pending = false;
 
-// Moves to these columns stop active work without starting an agent, so they are confirmed first.
-const CONFIRMATIONS = {
-  DRAFT: "Active work will stop and the experiment will wait in Draft. Its recorded metrics, evaluation, and any block will be cleared; associated files will be kept.",
-  SUCCESS: "Active work will stop and the experiment will finish. Successful experiments with recorded metrics are ranked on the leaderboard.",
-  FAIL: "Active work will stop and the experiment will finish as failed.",
-};
-
-// Moves to other columns start the column's agent, which receives the optional message.
-const AGENT_MOVES = {
-  DEVELOP: { action: "Start developer" },
-  EVALUATE: {
-    action: "Run evaluation",
-    note: (experiment) => (experiment.run_dir_path
-      ? `Evaluate ${experiment.run_dir_path}/policy-bundle.`
-      : "Evaluate this experiment’s final policy bundle."),
-  },
-  JUDGE: { action: "Start judge", note: () => "The judge reviews this run’s evaluation and moves the experiment." },
-};
-
-/**
- * Confirm a move, or ask for an optional conversation message when the column starts an agent, then submit it.
- *
- * Resolves to Arena's move receipt, or null when the move is cancelled. A rejected confirmed move throws; the
- * message dialog shows a rejection itself and stays open so the move can be retried with the same message id.
- */
-export async function requestMove(experiment, column, label, submit) {
-  if (!Object.hasOwn(CONFIRMATIONS, column)) return requestMessage(experiment, column, label, submit);
-  if (!await confirmAction(`Move to ${label}?`, CONFIRMATIONS[column], `Move to ${label}`)) return null;
-  return submit({ column });
+/** Describe a move into a column that starts no agent, from the rules of its stage. */
+function confirmation(stage) {
+  return [
+    `Active work will stop and the experiment will ${stage.terminal ? "finish" : `wait in ${stage.label}`}.`,
+    stage.clears_results && "Its recorded metrics, evaluation, and any block will be cleared; associated files will be kept.",
+    stage.resets_counters && "Its automatic return and rerun counts start over.",
+  ].filter(Boolean).join(" ");
 }
 
-function requestMessage(experiment, column, label, submit) {
+/**
+ * Confirm a move into a stage, or ask for an optional conversation message when the stage starts an agent, then
+ * submit it.
+ *
+ * ``stage`` is the stage's entry from the status list. Resolves to Arena's move receipt, or null when the move is
+ * cancelled. A rejected confirmed move throws; the message dialog shows a rejection itself and stays open so the
+ * move can be retried with the same message id.
+ */
+export async function requestMove(experiment, stage, submit) {
+  if (stage.subagent) return requestMessage(experiment, stage, submit);
+  if (!await confirmAction(`Move to ${stage.label}?`, confirmation(stage), `Move to ${stage.label}`)) return null;
+  return submit({ column: stage.status });
+}
+
+function requestMessage(experiment, stage, submit) {
   if (pending) return Promise.resolve(null);
   pending = true;
   const dialog = document.querySelector("#experiment-move");
@@ -48,17 +40,13 @@ function requestMessage(experiment, column, label, submit) {
   const feedback = dialog.querySelector("[data-move-feedback]");
   const controller = new AbortController();
   const options = { signal: controller.signal };
-  const move = Object.hasOwn(AGENT_MOVES, column) ? AGENT_MOVES[column] : {};
-  const notes = [
-    move.note?.(experiment),
-    experiment.is_running ? "Active work will stop first." : "",
-  ].filter(Boolean);
+  const notes = [stage.description, experiment.is_running ? "Active work will stop first." : ""].filter(Boolean);
   let submitting = false;
   let receipt = null;
 
   // Moving a blocked experiment into its own column retries the blocked stage.
-  const retry = experiment.is_blocked && experiment.status === column;
-  dialog.querySelector("h2").textContent = `${retry ? "Retry" : "Move to"} ${label}`;
+  const retry = experiment.is_blocked && experiment.status === stage.status;
+  dialog.querySelector("h2").textContent = `${retry ? "Retry" : "Move to"} ${stage.label}`;
   dialog.querySelector("[data-move-experiment]").textContent = experiment.name;
   noteSection.hidden = !notes.length;
   noteSection.textContent = notes.join(" ");
@@ -66,7 +54,7 @@ function requestMessage(experiment, column, label, submit) {
   let messageId;
   message.addEventListener("input", () => { messageId = undefined; }, options);
   feedback.textContent = "";
-  submitButton.textContent = move.action ?? `Move to ${label}`;
+  submitButton.textContent = `Start ${stage.subagent}`;
 
   cancelButton.addEventListener("click", () => dialog.close(), options);
   dialog.addEventListener("cancel", (event) => {
@@ -83,7 +71,7 @@ function requestMessage(experiment, column, label, submit) {
     event.preventDefault();
     if (submitting) return;
     const content = message.value;
-    const payload = { column };
+    const payload = { column: stage.status };
     if (content.trim()) {
       messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
       payload.message = content;

@@ -142,10 +142,14 @@ function statusPill(status) {
   return `<span class="status-pill ${toneClass(status.tone)}">${escapeHtml(status.label)}</span>`;
 }
 
+/** Return a column's entry in the status list, which carries the rules of its stage. */
+function stageOf(status) {
+  return state.statuses.find((item) => item.status === status);
+}
+
 /** Return a column's label, such as "Judge" for JUDGE, also before the statuses have loaded. */
 function statusLabel(status) {
-  return state.statuses.find((item) => item.status === status)?.label
-    ?? `${status.charAt(0)}${status.slice(1).toLowerCase()}`;
+  return stageOf(status)?.label ?? `${status.charAt(0)}${status.slice(1).toLowerCase()}`;
 }
 
 function jobStatusTone(status) {
@@ -1429,7 +1433,7 @@ async function fetchJson(url, options = undefined) {
 /** Apply a board drop or keyboard move. */
 async function moveExperiment(experimentId, column) {
   const experiment = state.experiments.find((item) => item.id === experimentId);
-  if (state.movingExperimentId || !canMoveExperiment(experiment, column)) return;
+  if (state.movingExperimentId || !canMoveExperiment(experiment, column, stageOf(column))) return;
   state.movingExperimentId = experimentId;
   renderKanban();
   boardFeedback.textContent = "";
@@ -1468,7 +1472,7 @@ async function retryExperiment(button) {
  * move receipt, or null when the move is cancelled.
  */
 function promptMove(experiment, column) {
-  return requestMove(experiment, column, statusLabel(column), (payload) => fetchJson(
+  return requestMove(experiment, stageOf(column), (payload) => fetchJson(
     appUrl(`api/experiments/${encodeURIComponent(experiment.id)}/move`),
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
   ));
@@ -1761,6 +1765,7 @@ function applyTheme(dark) {
 boardControls = attachExperimentBoard({
   board,
   getExperiment: (id) => state.experiments.find((experiment) => experiment.id === id),
+  getStage: stageOf,
   onMove: moveExperiment,
   onFeedback: (message) => { boardFeedback.textContent = message; },
   isBusy: () => Boolean(state.movingExperimentId),

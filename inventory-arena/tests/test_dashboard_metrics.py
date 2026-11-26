@@ -5,10 +5,13 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
+
+from inventory_arena.services.experiments.service import experiment_statuses
 
 
 @pytest.mark.parametrize(
@@ -30,3 +33,10 @@ def test_dashboard_javascript(filename: str) -> None:
     )
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_dashboard_stage_fixture_matches_the_stage_table() -> None:
+    """The Node tests' status list is what Arena serves for its stages; regenerate the file when they change."""
+    fixture = json.loads(Path(__file__).with_name("dashboard_stages.json").read_text(encoding="utf-8"))
+
+    assert fixture == [status.model_dump(mode="json") for status in experiment_statuses()]

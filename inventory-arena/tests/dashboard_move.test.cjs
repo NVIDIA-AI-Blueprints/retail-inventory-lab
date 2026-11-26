@@ -7,6 +7,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+// The status list Arena serves, generated from its stage table and checked against it by test_dashboard_stages.
+const STAGES = Object.fromEntries(
+  JSON.parse(fs.readFileSync(path.join(__dirname, "dashboard_stages.json"), "utf8")).map((stage) => [stage.status, stage]),
+);
+
 const source = fs.readFileSync(
   path.join(__dirname, "../inventory_arena/services/api/static/move.js"), "utf8",
 ).replace(/^import .*$/gm, "").replace(/\bexport\s+/g, "");
@@ -114,14 +119,14 @@ const RECEIPT = { experiment: { name: "Candidate" }, job: null };
 test("a Develop move keeps an optional conversation message", async () => {
   const view = harness();
   const payloads = [];
-  const pending = view.context.requestMove({ name: "Candidate", status: "DRAFT" }, "DEVELOP", "Develop", async (payload) => {
+  const pending = view.context.requestMove({ name: "Candidate", status: "DRAFT" }, STAGES.DEVELOP, async (payload) => {
     payloads.push({ ...payload });
     return RECEIPT;
   });
   assert.equal(view.dialog.open, true);
   assert.equal(view.title.textContent, "Move to Develop");
   assert.equal(view.submitButton.textContent, "Start developer");
-  assert.equal(view.note.hidden, true);
+  assert.equal(view.note.textContent, STAGES.DEVELOP.description);
   view.message.value = "  Train and validate the candidate.  ";
   view.submit();
 
@@ -133,7 +138,7 @@ test("a Develop move keeps an optional conversation message", async () => {
 test("a move without a message submits only its column", async () => {
   const view = harness();
   const payloads = [];
-  const pending = view.context.requestMove({ name: "Candidate" }, "DEVELOP", "Develop", async (payload) => {
+  const pending = view.context.requestMove({ name: "Candidate" }, STAGES.DEVELOP, async (payload) => {
     payloads.push({ ...payload });
     return RECEIPT;
   });
@@ -152,7 +157,7 @@ test("a rejected move stays open with Arena's reason, and its retry reuses the m
   ];
   // A column whose run cannot start is still entered, so its blocked receipt closes the dialog.
   const blocked = { experiment: { name: "Candidate", status: "JUDGE", is_blocked: true }, job: null };
-  const pending = view.context.requestMove({ name: "Candidate" }, "JUDGE", "Judge", async (payload) => {
+  const pending = view.context.requestMove({ name: "Candidate" }, STAGES.JUDGE, async (payload) => {
     payloads.push({ ...payload });
     if (payloads.length <= rejections.length) throw new Error(rejections[payloads.length - 1]);
     return blocked;
@@ -174,26 +179,21 @@ test("a rejected move stays open with Arena's reason, and its retry reuses the m
   assert.deepEqual(payloads, [sent, sent, sent]);
 });
 
-test("agent moves describe what their agent does and that active work stops first", async () => {
-  const cases = [
-    [{ name: "Candidate", run_dir_path: "runs/candidate" }, "EVALUATE", "Evaluate", "Run evaluation",
-      "Evaluate runs/candidate/policy-bundle."],
-    [{ name: "Candidate" }, "EVALUATE", "Evaluate", "Run evaluation", "Evaluate this experiment’s final policy bundle."],
-    [{ name: "Candidate" }, "JUDGE", "Judge", "Start judge",
-      "The judge reviews this run’s evaluation and moves the experiment."],
-    [{ name: "Candidate", is_running: true }, "DEVELOP", "Develop", "Start developer", "Active work will stop first."],
-    [{ name: "Candidate", is_running: true }, "EVALUATE", "Evaluate", "Run evaluation",
-      "Evaluate this experiment’s final policy bundle. Active work will stop first."],
-  ];
-  for (const [experiment, column, label, action, note] of cases) {
-    const view = harness();
-    const pending = view.context.requestMove(experiment, column, label, async () => {});
-    assert.equal(view.title.textContent, `Move to ${label}`);
-    assert.equal(view.submitButton.textContent, action);
-    assert.equal(view.note.hidden, false);
-    assert.equal(view.note.textContent, note);
-    view.cancel.dispatchEvent(new Event("click"));
-    assert.equal(await pending, null);
+test("agent moves describe their stage and that active work stops first", async () => {
+  for (const status of ["DEVELOP", "EVALUATE", "JUDGE"]) {
+    for (const running of [false, true]) {
+      const stage = STAGES[status];
+      const view = harness();
+      const pending = view.context.requestMove({ name: "Candidate", is_running: running }, stage, async () => {});
+      assert.equal(view.title.textContent, `Move to ${stage.label}`);
+      assert.equal(view.submitButton.textContent, `Start ${stage.subagent}`);
+      assert.equal(view.note.hidden, false);
+      assert.equal(
+        view.note.textContent, running ? `${stage.description} Active work will stop first.` : stage.description,
+      );
+      view.cancel.dispatchEvent(new Event("click"));
+      assert.equal(await pending, null);
+    }
   }
 });
 
@@ -201,7 +201,7 @@ test("moving a blocked experiment into its own column is titled as a retry", asy
   const view = harness();
   const payloads = [];
   const experiment = { name: "Candidate", status: "JUDGE", is_blocked: true };
-  const pending = view.context.requestMove(experiment, "JUDGE", "Judge", async (payload) => {
+  const pending = view.context.requestMove(experiment, STAGES.JUDGE, async (payload) => {
     payloads.push(payload);
     return RECEIPT;
   });
@@ -212,7 +212,7 @@ test("moving a blocked experiment into its own column is titled as a retry", asy
   assert.equal(await pending, RECEIPT);
   assert.deepEqual(payloads.map((payload) => ({ ...payload })), [{ column: "JUDGE" }]);
   const other = harness();
-  const moving = other.context.requestMove(experiment, "DEVELOP", "Develop", async () => {});
+  const moving = other.context.requestMove(experiment, STAGES.DEVELOP, async () => {});
   assert.equal(other.title.textContent, "Move to Develop");
   other.cancel.dispatchEvent(new Event("click"));
   assert.equal(await moving, null);
@@ -222,7 +222,7 @@ for (const operation of ["cancel", "escape"]) {
   test(`${operation} dismisses a move without submitting it`, async () => {
     const view = harness();
     let submissions = 0;
-    const pending = view.context.requestMove({ name: "Candidate" }, "EVALUATE", "Evaluate", async () => { submissions++; });
+    const pending = view.context.requestMove({ name: "Candidate" }, STAGES.EVALUATE, async () => { submissions++; });
     if (operation === "cancel") view.cancel.dispatchEvent(new Event("click"));
     else view.escape();
 
@@ -237,7 +237,7 @@ test("a pending move blocks repeated submissions, Escape, and overlapping move d
   let release;
   let submissions = 0;
   const response = new Promise((resolve) => { release = resolve; });
-  const pending = view.context.requestMove({ name: "Candidate" }, "DEVELOP", "Develop", async () => {
+  const pending = view.context.requestMove({ name: "Candidate" }, STAGES.DEVELOP, async () => {
     submissions++;
     await response;
     return RECEIPT;
@@ -249,7 +249,7 @@ test("a pending move blocks repeated submissions, Escape, and overlapping move d
 
   assert.equal(submissions, 1);
   assert.equal(view.dialog.open, true);
-  assert.equal(await view.context.requestMove({ name: "Other" }, "EVALUATE", "Evaluate", async () => {}), null);
+  assert.equal(await view.context.requestMove({ name: "Other" }, STAGES.EVALUATE, async () => {}), null);
   assert.equal(view.message.value, "Train the candidate.");
   release();
   assert.equal(await pending, RECEIPT);
@@ -261,7 +261,7 @@ for (const column of ["DEVELOP", "EVALUATE", "JUDGE"]) {
     const payloads = [];
     let release;
     const response = new Promise((resolve) => { release = resolve; });
-    const pending = view.context.requestMove({ name: "Candidate" }, column, column, async (payload) => {
+    const pending = view.context.requestMove({ name: "Candidate" }, STAGES[column], async (payload) => {
       payloads.push({ ...payload });
       await response;
       return RECEIPT;
@@ -281,11 +281,12 @@ for (const column of ["DEVELOP", "EVALUATE", "JUDGE"]) {
   });
 }
 
-for (const [column, label] of [["DRAFT", "Draft"], ["SUCCESS", "Success"], ["FAIL", "Fail"]]) {
+for (const column of ["DRAFT", "SUCCESS", "FAIL"]) {
+  const { label } = STAGES[column];
   test(`a ${label} move is confirmed instead of asking for a message`, async () => {
     const declined = harness({ confirmed: false });
     let submissions = 0;
-    assert.equal(await declined.context.requestMove({ name: "Candidate" }, column, label, async () => { submissions++; }), null);
+    assert.equal(await declined.context.requestMove({ name: "Candidate" }, STAGES[column], async () => { submissions++; }), null);
     assert.equal(submissions, 0);
     assert.equal(declined.dialog.open, false);
     assert.equal(declined.confirmations.length, 1);
@@ -296,7 +297,7 @@ for (const [column, label] of [["DRAFT", "Draft"], ["SUCCESS", "Success"], ["FAI
 
     const accepted = harness();
     const payloads = [];
-    assert.equal(await accepted.context.requestMove({ name: "Candidate" }, column, label, async (payload) => {
+    assert.equal(await accepted.context.requestMove({ name: "Candidate" }, STAGES[column], async (payload) => {
       payloads.push({ ...payload });
       return RECEIPT;
     }), RECEIPT);
@@ -305,8 +306,25 @@ for (const [column, label] of [["DRAFT", "Draft"], ["SUCCESS", "Success"], ["FAI
 
     const rejected = harness();
     await assert.rejects(
-      rejected.context.requestMove({ name: "Candidate" }, column, label, async () => { throw new Error("Arena is shutting down."); }),
+      rejected.context.requestMove({ name: "Candidate" }, STAGES[column], async () => { throw new Error("Arena is shutting down."); }),
       /shutting down/,
     );
   });
 }
+
+test("a confirmation says what the stage's rules do to the experiment", async () => {
+  const messages = {};
+  for (const column of ["DRAFT", "SUCCESS", "FAIL"]) {
+    const view = harness({ confirmed: false });
+    await view.context.requestMove({ name: "Candidate" }, STAGES[column], async () => {});
+    messages[column] = view.confirmations[0][1];
+  }
+
+  assert.match(messages.DRAFT, /will wait in Draft\./);
+  assert.match(messages.DRAFT, /metrics, evaluation, and any block will be cleared/);
+  assert.match(messages.DRAFT, /return and rerun counts start over/);
+  for (const column of ["SUCCESS", "FAIL"]) {
+    assert.match(messages[column], /will finish\./);
+    assert.doesNotMatch(messages[column], /cleared|start over/);
+  }
+});
