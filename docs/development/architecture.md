@@ -222,6 +222,14 @@ connection, fails the run. Only restart reconciliation marks runs
 interrupted, except an evaluation whose process had already exited, whose
 recorded result it recovers; a run whose reconciliation raises an error fails.
 
+Each backend reports its agents' activity, by thread, to `RunActivity` in
+`services/subagents/activity.py`. It attributes each report to the run linked
+to that thread when the run's session opened, merges streamed text, saves and
+publishes changed entries once a second, and tracks unanswered permission
+requests; a permission request makes the job `WAITING` through the subagent
+service. When a run ends, closing it saves its remaining activity and unlinks
+its thread.
+
 The service selects a backend from its dictionary and passes it into the
 scheduled runner coroutine, which holds one of the shared capacity slots for
 the whole run. The three runner boxes below are concurrent calls on one
@@ -243,6 +251,7 @@ reused PID never receives a signal.
 ```mermaid
 flowchart TB
     Service["service.SubagentService"]
+    Activity["activity.RunActivity"]
     Registry[("registry.Registry")]
     ActivityLog[("registry.AppendLog")]
     Backends["backend dict"]
@@ -263,7 +272,9 @@ flowchart TB
     EvalProcess["External subprocess<br/>evaluation/run.sh"]
 
     Service -->|reads and saves jobs| Registry
-    Service -->|appends and reads run activity| ActivityLog
+    Service -->|links threads, closes runs, reads pages| Activity
+    Activity -->|appends and reads run activity| ActivityLog
+    Activity -->|reports permission waiting| Service
     Service -->|owns and selects from| Backends
     Service -->|schedules work with selected backend| Tasks
 
@@ -278,6 +289,8 @@ flowchart TB
     Runner1 -->|opens session, invokes, releases| ACP1
     Runner2 -->|opens session, invokes, releases| ACP2
     Runner3 -->|opens session, invokes, releases| Eval
+
+    ACP1 & ACP2 & Eval -->|report activity by thread| Activity
 
     ACP1 -->|owns| Client1
     ACP2 -->|owns| Client2

@@ -4,7 +4,8 @@ Status: partly done. The generic stage pipeline
 ([judge-subagent-plan.md](judge-subagent-plan.md)) removed the embedded judge,
 the judge inbox, and the remote-job monitoring abstraction, which settles items
 A1, B1, and section D below. Its follow-up cleanup also settled A2, A3, A5, and
-B2. The remaining items are still proposals.
+B2, and extracted the subagent service's run activity into `activity.py`. The
+remaining items are still proposals.
 
 ## Goal and scope
 
@@ -211,23 +212,23 @@ or reduction target by line count is required.
 
 | Module | Responsibility |
 | --- | --- |
-| `activity.py` | Internal run activity component: buffering, chunk merging, sequence allocation, append-log access, flush timers, and pending permission tracking. |
+| `activity.py` | Done: `RunActivity` attributes backend activity to the run linked to each thread and owns buffering, chunk merging, sequence allocation, append-log access, flush timers, and pending permission tracking. |
 | `lifecycle.py` | Pure rules that produce an updated job and explicit effects from a lifecycle update. Extract only after activity and session work clarifies the remaining coupling. |
-| `service.py` | Public methods, registry access, active thread/run association, lifecycle persistence and event publication. |
+| `service.py` | Public methods, registry access, lifecycle persistence and event publication. |
 
 Retain the existing `runner.py`, `reconciler.py`, `task_manager.py`, and backend
 boundaries. `runner.py` owns each run's session: it opens it (new, resumed, or
 isolated, with any Arena MCP credential), invokes the backend, and releases the
-session before the run's end is recorded. Do not introduce another scheduler, recovery coordinator, or public
-service.
+session before the run's end is recorded. Do not introduce another scheduler,
+recovery coordinator, or public service.
 
-The activity component owns the activity append log and its associated caches,
-timers, and live permission index. Give it a narrow interface for recording,
-reading, flushing, closing a run, and querying pending permissions. It must not
-receive the service or its registry. The service associates backend updates
-with a run, applies permission-driven lifecycle updates, and resolves choices
-through the backend. Preserve event ordering by making recording results
-explicit and leaving service coordination visible.
+`RunActivity` owns the activity append log, its caches and flush timers, the
+live permission index, and the links from backend threads to runs. Its
+interface links a thread to a run, records an update, flushes, closes a run,
+pages a run's activity, and lists pending permissions. It receives neither the
+service nor its registry: it reports a run's permission-waiting state through
+one callback, and the service applies that lifecycle update and resolves
+choices through the backend.
 
 The runner calculates replay against the session ID that the backend returns,
 so a backend that creates a fresh session receives the needed history.

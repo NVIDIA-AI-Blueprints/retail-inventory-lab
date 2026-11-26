@@ -702,7 +702,7 @@ def test_subagent_service_buffers_and_publishes_job_scoped_activity(tmp_path: Pa
         assert isinstance(full_batch, list)
         assert [item["sequence"] for item in full_batch] == list(range(1, 101))
         assert full_batch[-1]["message"] == "tool-96"
-        service._flush_activity(job.run_id)
+        service._activity.flush(job.run_id)
         await wait_for_callbacks(event_bus)
 
         activity = service.list_job_activity(job.run_id)
@@ -743,7 +743,7 @@ def test_subagent_service_saves_growing_assistant_text_without_an_event_bus(tmp_
         job = await _dispatch(service)
         await backend.prompt_started.wait()
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "First "))
-        service._flush_activity(job.run_id)
+        service._activity.flush(job.run_id)
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, "response"))
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="completed"))
         backend.finish_prompt.set()
@@ -843,7 +843,7 @@ def test_restarted_service_pages_every_saved_entry_once(tmp_path: Path) -> None:
         for chunk in ("Reading ", "the ", "plan."):
             backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.ASSISTANT, chunk))
             # Save each partial state, as timed flushes do while text streams.
-            service._flush_activity(job.run_id)
+            service._activity.flush(job.run_id)
         for index in range(250):
             backend.emit_activity(
                 SubagentActivityUpdate(SubagentActivityKind.TOOL, f"tool-{index}", tool_status="completed")
@@ -971,7 +971,7 @@ def test_pending_permission_outlives_activity_eviction(tmp_path: Path) -> None:
         backend.emit_activity(_permission_update("permission-2"))
         backend.emit_activity(_permission_update("permission-2", "allow_once"))
 
-        assert all(item.permission_id != "permission-1" for item in service._activity_by_run[job.run_id])
+        assert all(item.permission_id != "permission-1" for item in service._activity._items[job.run_id])
         assert [item.permission_id for item in service.list_pending_permissions(job.run_id)] == ["permission-1"]
         assert [item.permission_id for item in service.list_pending_permissions()] == ["permission-1"]
         assert service.get_job(job.run_id).status is SubagentJobStatus.WAITING
@@ -1915,7 +1915,7 @@ def test_shutdown_while_a_worker_session_starts_leaves_the_run_for_the_next_star
 
 
 def test_ended_runs_keep_no_live_bookkeeping(tmp_path: Path) -> None:
-    """Stopped and finished runs drop their activity buffers and sequences; their logs remain."""
+    """Stopped and finished runs drop their activity buffers, sequences, and thread links; their logs remain."""
 
     async def scenario() -> None:
         backend = _StoppableBackend()
@@ -1933,7 +1933,8 @@ def test_ended_runs_keep_no_live_bookkeeping(tmp_path: Path) -> None:
         backend.finish_prompt.set()
         await _wait_for_job(service, finished.run_id)
 
-        assert (service._activity_by_run, service._activity_sequences) == ({}, {})
+        activity = service._activity
+        assert (activity._items, activity._sequences, activity._runs_by_thread) == ({}, {}, {})
         for job in (stopped, finished):
             assert [item.message for item in service.list_job_activity(job.run_id)] == ["Run tests"]
         await service.stop_all()

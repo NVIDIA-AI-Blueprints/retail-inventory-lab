@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from collections import deque
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
@@ -21,15 +20,15 @@ from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
 from ..experiments.conversation import ConversationMessage
-from ..registry import AppendLog, Registry
-from .backends import SubagentActivityUpdate, SubagentBackend, SubagentStatus, build_subagent_backends
+from ..registry import Registry
+from .activity import ACTIVITY_PAGE_SIZE, RunActivity
+from .backends import SubagentBackend, SubagentStatus, build_subagent_backends
 from .backends.protocol import SubagentTurnState
 from .errors import SubagentNotConnectedError, SubagentPermissionError
-from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart
+from .events import JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
-    SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
 )
@@ -48,13 +47,7 @@ from .runner import (
 from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
-_MAX_ACTIVITY_ITEMS = 100
-_MAX_ACTIVITY_MESSAGE_CHARS = 4_000
-_ACTIVITY_FLUSH_INTERVAL_SECONDS = 1.0
 _ACTIVITY_LOG_DIR = "activity"
-# Run logs are bulky local diagnostics; keep them out of Git while the rest of
-# .arena/ can be committed. The file keeps itself tracked so the rule travels.
-_ACTIVITY_LOG_GITIGNORE = "*\n!.gitignore\n"
 _CLOSING_MESSAGE = "Arena is shutting down; the subagent service accepts no new work."
 
 
@@ -82,25 +75,19 @@ class SubagentService(ApplicationService):
         arena_mcp_urls: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
+
+        # Initialize core service components.
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
-        # Keep run activity beside job records; the registry loads only top-level *.json files.
-        activity_dir = registry.path / _ACTIVITY_LOG_DIR
-        self._activity_log: AppendLog[SubagentActivity] = AppendLog(activity_dir, record_type=SubagentActivity)
-        gitignore = activity_dir / ".gitignore"
-        if not gitignore.exists():
-            gitignore.write_text(_ACTIVITY_LOG_GITIGNORE, encoding="utf-8")
+
+        # Initialize and create the activity log to store subagent traces.
+        self._activity: RunActivity = RunActivity(
+            registry.path / _ACTIVITY_LOG_DIR, on_waiting=self._set_waiting, event_bus=event_bus,
+        )
+
         self._task_manager: RunTaskManager = RunTaskManager()
-        self._active_runs_by_thread: dict[tuple[str, str], str] = {}
-        self._activity_by_run: dict[str, deque[SubagentActivity]] = {}
-        self._activity_sequences: dict[str, int] = {}
-        self._pending_activity_by_run: dict[str, dict[int, SubagentActivity]] = {}
-        # Unresolved permission requests by run and permission ID. They live only
-        # in this process, which is the only one that can deliver a choice.
-        self._pending_permissions_by_run: dict[str, dict[str, SubagentActivity]] = {}
-        self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
         # Set first by shutdown; afterwards no dispatch may start backend work.
         self._closing: bool = False
         # Reject external cache destinations before starting any backend.
@@ -109,7 +96,8 @@ class SubagentService(ApplicationService):
                 resolve_project_path(root, backend.response_cache)
         for subagent_name, backend in self._backends.items():
             backend.set_workspace_root(root)
-            backend.set_activity_sink(partial(self._record_activity, subagent_name))
+            # Each backend reports its agents' activity straight to the run activity.
+            backend.set_activity_sink(partial(self._activity.record, subagent_name))
         self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             experiment_jobs=lambda experiment_id: self.list_jobs(launch_metadata={"experiment_id": experiment_id}),
@@ -176,16 +164,14 @@ class SubagentService(ApplicationService):
         """
         self._closing = True
         _LOGGER.info("Stopping subagent tasks and %d backends.", len(self._backends))
-        for run_id in tuple(self._pending_activity_by_run):
-            self._flush_activity(run_id)
+        self._activity.flush_all()
         try:
             await self._task_manager.cancel_all()
             for backend in self._backends.values():
                 await backend.close()
         finally:
             # Backends can still report activity while their turns and processes shut down.
-            for run_id in tuple(self._pending_activity_by_run):
-                self._flush_activity(run_id)
+            self._activity.flush_all()
 
     ## SUBAGENT/BACKEND INTERACTIONS
 
@@ -242,43 +228,17 @@ class SubagentService(ApplicationService):
         run_id: str,
         *,
         before: int | None = None,
-        limit: int = _MAX_ACTIVITY_ITEMS,
+        limit: int = ACTIVITY_PAGE_SIZE,
     ) -> list[SubagentActivity]:
-        """Return one page of a job's activity in sequence order.
-
-        The page holds the latest ``limit`` entries, or the latest entries with
-        a sequence below ``before``. Saved entries are combined with this
-        process's newer in-memory copies; a job without a log has none saved.
-        """
-        if limit < 1:
-            raise ValueError("limit must be at least 1.")
+        """Return one page of a job's activity in sequence order: the latest entries, or those before a sequence."""
         self.get_job(run_id)
-        try:
-            saved = self._activity_log.read(run_id)
-        except Exception:
-            # A damaged log must not hide the job or its live activity.
-            _LOGGER.warning("Unable to read saved activity for subagent job %s.", run_id, exc_info=True)
-            saved = []
-        # Later lines and in-memory copies hold the current state of each sequence.
-        latest = {item.sequence: item for item in saved}
-        latest.update((item.sequence, item) for item in self._activity_by_run.get(run_id, ()))
-        sequences = sorted(sequence for sequence in latest if before is None or sequence < before)
-        return [latest[sequence] for sequence in sequences[-limit:]]
+        return self._activity.page(run_id, before=before, limit=limit)
 
     def list_pending_permissions(self, run_id: str | None = None) -> list[SubagentActivity]:
-        """Return unresolved permission requests, oldest first, optionally for one job.
-
-        Requests are tracked as they arrive in this process and dropped when
-        their job ends. A request saved by an earlier process is never pending.
-        """
+        """Return unresolved permission requests, oldest first, optionally for one job."""
         if run_id is not None:
             self.get_job(run_id)
-            requests = list(self._pending_permissions_by_run.get(run_id, {}).values())
-        else:
-            requests = [
-                request for pending in self._pending_permissions_by_run.values() for request in pending.values()
-            ]
-        return sorted(requests, key=lambda activity: activity.created_at)
+        return self._activity.pending_permissions(run_id)
 
     async def resolve_permission(self, run_id: str, permission_id: str, option_id: str) -> None:
         """Send a user's permission choice to the backend running the job."""
@@ -388,8 +348,7 @@ class SubagentService(ApplicationService):
                 job.messages = update.messages
             job.updated_at = datetime.now(UTC)
             self._registry.save(job)
-            # The session's activity now belongs to this run.
-            self._active_runs_by_thread[(job.subagent, update.thread_id)] = run_id
+            self._activity.link(job.subagent, update.thread_id, run_id)
             return job
         if isinstance(update, JobFinished):
             status = _job_status_from_turn_state(update.result.state)
@@ -444,9 +403,7 @@ class SubagentService(ApplicationService):
         job.updated_at = now
         job.finished_at = now
         self._registry.save(job)
-        if job.thread_id is not None:
-            self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
-        self._close_run_activity(job.run_id)
+        self._activity.close(job.run_id)
 
     def _publish_job_terminal(self, job: SubagentJob) -> None:
         """Publish a job's end; only the code that ended the job publishes it."""
@@ -455,142 +412,9 @@ class SubagentService(ApplicationService):
         event_type = JobCancelled if job.status is SubagentJobStatus.CANCELLED else JobEnd
         event_type(job_event_payload(job)).publish(self._event_bus)
 
-    ## RUN ACTIVITY
-
-    def _record_activity(
-        self,
-        subagent_name: str,
-        thread_id: str,
-        update: SubagentActivityUpdate,
-    ) -> None:
-        """Associate backend activity with its active job and publish it."""
-        run_id = self._active_runs_by_thread.get((subagent_name, thread_id))
-        if run_id is None:
-            # Nothing runs on this thread, for example while a resumed session replays its history.
-            return
-
-        if update.kind is SubagentActivityKind.ASSISTANT:
-            # Whitespace between streamed chunks is part of the text, but alone it
-            # cannot start a new entry.
-            items = self._activity_by_run.get(run_id)
-            continues_text = bool(items) and items is not None and items[-1].kind is SubagentActivityKind.ASSISTANT
-            if not update.message or (not update.message.strip() and not continues_text):
-                return
-            message = update.message
-        else:
-            if not update.message.strip():
-                return
-            message = update.message.strip()
-        changed = self._append_activity(run_id, thread_id, update, message)
-        if update.kind is SubagentActivityKind.PERMISSION:
-            self._track_permission(run_id, changed[-1])
-            waiting = update.tool_status == "pending" or run_id in self._pending_permissions_by_run
-            _ = self._update_lifecycle(run_id, PermissionStateChanged(waiting=waiting))
-        # Every created or extended entry is saved and published; none is dropped.
-        for activity in changed:
-            pending = self._pending_activity_by_run.setdefault(run_id, {})
-            pending[activity.sequence] = activity
-            if len(pending) >= _MAX_ACTIVITY_ITEMS:
-                # Save and publish a full batch now instead of dropping unsaved entries.
-                self._flush_activity(run_id)
-        if run_id in self._pending_activity_by_run and run_id not in self._activity_flush_handles:
-            # flush cached events periodically.
-            loop = asyncio.get_running_loop()
-            self._activity_flush_handles[run_id] = loop.call_later(
-                _ACTIVITY_FLUSH_INTERVAL_SECONDS,
-                self._flush_activity,
-                run_id,
-            )
-
-    def _track_permission(self, run_id: str, activity: SubagentActivity) -> None:
-        """Record a live permission request, or resolve it with a later entry for the same ID."""
-        if activity.permission_id is None:
-            return
-        requests = self._pending_permissions_by_run.setdefault(run_id, {})
-        if activity.tool_status == "pending" and activity.permission_options:
-            requests[activity.permission_id] = activity
-        else:
-            requests.pop(activity.permission_id, None)
-        if not requests:
-            del self._pending_permissions_by_run[run_id]
-
-    def _close_run_activity(self, run_id: str) -> None:
-        """Save an ended job's remaining activity and drop its live state; its log keeps the activity."""
-        self._pending_permissions_by_run.pop(run_id, None)
-        self._flush_activity(run_id)
-        self._activity_by_run.pop(run_id, None)
-        self._activity_sequences.pop(run_id, None)
-
-    def _flush_activity(self, run_id: str) -> None:
-        """Save, then publish, one batch of changed activity entries for a job.
-
-        Streamed assistant text is saved again under the same sequence as it
-        grows, so the last saved line for a sequence is its current state.
-        """
-        handle = self._activity_flush_handles.pop(run_id, None)
-        if handle is not None:
-            handle.cancel()
-        pending = self._pending_activity_by_run.pop(run_id, {})
-        if not pending:
-            return
-        batch = [pending[sequence] for sequence in sorted(pending)]
-        try:
-            self._activity_log.append(run_id, batch)
-        except Exception:
-            # Lifecycle changes flush before publishing job events; a failed write must not block them.
-            _LOGGER.warning("Unable to save activity for subagent job %s.", run_id, exc_info=True)
-        if self._event_bus is not None:
-            activity = [item.model_dump(mode="json") for item in batch]
-            JobActivity({"run_id": run_id, "activity": activity}).publish(self._event_bus)
-
-    def _append_activity(
-        self,
-        run_id: str,
-        thread_id: str,
-        update: SubagentActivityUpdate,
-        message: str,
-    ) -> list[SubagentActivity]:
-        """Append an update and return each activity item it created or changed.
-
-        Streamed assistant text extends the latest assistant item only while
-        that item stays within the message limit, then continues in new items,
-        so the items concatenate to the exact text. Other updates are bounded.
-        """
-        items = self._activity_by_run.setdefault(run_id, deque(maxlen=_MAX_ACTIVITY_ITEMS))
-        changed: list[SubagentActivity] = []
-        if update.kind is not SubagentActivityKind.ASSISTANT:
-            messages = [_bounded_activity_message(message)]
-        else:
-            if items and items[-1].kind is update.kind and len(items[-1].message) < _MAX_ACTIVITY_MESSAGE_CHARS:
-                previous = items[-1]
-                room = _MAX_ACTIVITY_MESSAGE_CHARS - len(previous.message)
-                items[-1] = previous.model_copy(
-                    update={"message": previous.message + message[:room], "created_at": datetime.now(UTC)}
-                )
-                changed.append(items[-1])
-                message = message[room:]
-            messages = [
-                message[start : start + _MAX_ACTIVITY_MESSAGE_CHARS]
-                for start in range(0, len(message), _MAX_ACTIVITY_MESSAGE_CHARS)
-            ]
-
-        for part in messages:
-            # A run reports activity in one process only, so the counter lives in memory.
-            sequence = self._activity_sequences[run_id] = self._activity_sequences.get(run_id, 0) + 1
-            activity = SubagentActivity(
-                run_id=run_id,
-                thread_id=thread_id,
-                sequence=sequence,
-                kind=update.kind,
-                message=part,
-                tool_call_id=update.tool_call_id,
-                tool_status=update.tool_status,
-                permission_id=update.permission_id,
-                permission_options=list(update.permission_options),
-            )
-            items.append(activity)
-            changed.append(activity)
-        return changed
+    def _set_waiting(self, run_id: str, waiting: bool) -> None:
+        """Record whether a run waits for a permission choice, as its activity reports."""
+        _ = self._update_lifecycle(run_id, PermissionStateChanged(waiting=waiting))
 
 
 def _job_status_from_turn_state(state: SubagentTurnState) -> SubagentJobStatus:
@@ -600,12 +424,3 @@ def _job_status_from_turn_state(state: SubagentTurnState) -> SubagentJobStatus:
     if state == "cancelled":
         return SubagentJobStatus.CANCELLED
     return SubagentJobStatus.FAIL
-
-
-def _bounded_activity_message(message: str) -> str:
-    """Keep the end of an oversized update after a marker counting the omitted characters."""
-    if len(message) <= _MAX_ACTIVITY_MESSAGE_CHARS:
-        return message
-    # Reserve room for the longest marker this message could need, then report the exact count.
-    kept = _MAX_ACTIVITY_MESSAGE_CHARS - len(f"[{len(message)} earlier characters omitted] ")
-    return f"[{len(message) - kept} earlier characters omitted] {message[-kept:]}"
