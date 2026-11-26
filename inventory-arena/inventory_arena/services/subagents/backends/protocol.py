@@ -80,6 +80,8 @@ class SubagentSessionContext:
     read-only session mode where it has one. ``on_created`` receives the
     session ID as soon as the session exists, before the backend configures
     it, so activity reported during configuration can reach its run.
+    ``on_exit`` receives the exit code of the process an evaluation session
+    runs, as soon as it exits and before the backend reports the turn's result.
     """
 
     cwd: Path | None = None
@@ -87,6 +89,7 @@ class SubagentSessionContext:
     title: str | None = None
     read_only: bool = False
     on_created: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
+    on_exit: Callable[[int], None] | None = field(default=None, repr=False, compare=False)
 
 
 class SubagentReconciliationAction(StrEnum):

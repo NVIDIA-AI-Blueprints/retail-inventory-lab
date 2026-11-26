@@ -19,7 +19,6 @@
         └── arena.pid
 
 <project-root>/.arena/
-├── evaluation-processes/
 ├── experiments/
 └── subagents/
 ```
@@ -154,8 +153,6 @@ projects. Nested Arena projects within one Git repository are independent.
 
 - `.arena/experiments/`: experiment registry.
 - `.arena/subagents/`: subagent registry.
-- `.arena/evaluation-processes/`: evaluation process records for restart
-  recovery.
 - Repository `AGENTS.md`: instructions consumed by the selected external manager.
 - Repository `.agents/skills/`: workflows consumed by supported external agents.
 - Repository `evaluation/run.sh`: customizable evaluation execution.

@@ -15,17 +15,13 @@ from __future__ import annotations
 
 import asyncio
 import os
-import re
 import signal
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import Literal, TypeVar
 from uuid import uuid4
-
-from pydantic import BaseModel, ConfigDict
 
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
@@ -43,17 +39,7 @@ from ..protocol import (
 from .contract import EvaluationRequest, parse_evaluation_metrics
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
-_THREAD_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}\Z")
 _TaskResult = TypeVar("_TaskResult")
-
-
-class _ProcessRecord(BaseModel):
-    """Persist a launch before its process starts and the process's exit code once it has exited."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    request: EvaluationRequest
-    return_code: int | None = None
 
 
 @dataclass(slots=True)
@@ -70,6 +56,7 @@ class EvaluationProcessBackend:
     _cancelled_threads: set[str] = field(default_factory=set)
     _processes: dict[str, asyncio.subprocess.Process] = field(default_factory=dict)
     _locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    _exit_reports: dict[str, Callable[[int], None]] = field(default_factory=dict)
     _closed: bool = False
 
     def __post_init__(self) -> None:
@@ -113,19 +100,22 @@ class EvaluationProcessBackend:
     async def new(self, context: SubagentSessionContext | None = None) -> str:
         """Allocate an evaluation thread without launching external work.
 
-        The command always runs from the project root, so a session context does not apply.
+        The command always runs from the project root, so only the context's exit
+        callback applies.
         """
-        del context
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
-        return f"evaluation-{uuid4()}"
+        thread_id = f"evaluation-{uuid4()}"
+        if context is not None and context.on_exit is not None:
+            self._exit_reports[thread_id] = context.on_exit
+        return thread_id
 
     async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
 
     async def release(self, thread_id: str) -> None:
-        """Keep process records; an evaluation thread has no session to release."""
+        """Release nothing; an evaluation thread has no session."""
         del thread_id
 
     async def invoke(self, job: SubagentJob) -> SubagentTurnResult:
@@ -138,30 +128,26 @@ class EvaluationProcessBackend:
         """Validate and execute a JSON request as a managed process group."""
         request = EvaluationRequest.model_validate_json(message)
         self._validate_request(request)
-        state_path = self._state_path(thread_id)
         if self._closed:
             raise RuntimeError("Evaluation backend is closed.")
-        if thread_id in self._active_threads or state_path.exists():
+        if thread_id in self._active_threads:
             raise ValueError(f"Evaluation thread {thread_id} has already been submitted.")
 
         self._active_threads.add(thread_id)
-        record = _ProcessRecord(request=request)
         try:
             async with self._lock(thread_id):
-                # Persist intent before spawning so restart recovery can detect
-                # an attempted launch even if the process ID was never saved.
-                self._write_record(thread_id, record)
                 if thread_id in self._cancelled_threads or self._closed:
                     return self._cancelled_result(thread_id, request)
                 await self._launch(thread_id, request)
             self._emit(thread_id, "Evaluation command started")
-            record.return_code = await self._processes[thread_id].wait()
+            return_code = await self._processes[thread_id].wait()
             if thread_id in self._cancelled_threads:
                 return self._cancelled_result(thread_id, request)
-            # Save the exit code before publishing stdout as the final message.
-            # Recovery can finish this handoff without executing the script twice.
-            self._write_record(thread_id, record)
-            result = self._completed_result(thread_id, record)
+            # The service saves the exit code before stdout is published as the final
+            # message, so a restart can finish this handoff without running the script twice.
+            if (report_exit := self._exit_reports.get(thread_id)) is not None:
+                report_exit(return_code)
+            result = self._completed_result(thread_id, request, return_code)
             self._emit(thread_id, "Evaluation completed" if result.state == "completed" else "Evaluation failed")
             return result
         except asyncio.CancelledError:
@@ -192,6 +178,7 @@ class EvaluationProcessBackend:
                 self._active_threads.discard(thread_id)
                 self._cancelled_threads.discard(thread_id)
                 self._locks.pop(thread_id, None)
+                self._exit_reports.pop(thread_id, None)
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
         """Recover a result that an exited evaluation recorded; interrupt any other submitted run.
@@ -200,25 +187,18 @@ class EvaluationProcessBackend:
         its attempt writes only to its own request's files, and the stage starts
         a new attempt.
         """
-        reason = "Evaluation command was interrupted after submission."
-        if job.thread_id is not None:
-            try:
-                # Match the durable sidecar to this job before trusting its saved exit code.
-                record = self._read_record(job.thread_id)
-                expected = EvaluationRequest.model_validate_json(job.prompt)
-                if record.request != expected:
-                    raise ValueError("Saved process request does not match the managed job.")
-            except (OSError, ValueError) as error:
-                reason += f" Its process record could not be read: {error}"
-            else:
-                if record.return_code is not None:
-                    # A recorded exit code and captured stdout complete the run without rerunning project code.
-                    return SubagentReconciliation(
-                        action=SubagentReconciliationAction.COMPLETE,
-                        reason="Evaluation process exited; its captured response was recovered.",
-                        result=self._completed_result(job.thread_id, record),
-                    )
-        return SubagentReconciliation(action=SubagentReconciliationAction.INTERRUPT, reason=reason)
+        if job.return_code is not None and job.thread_id is not None:
+            # A recorded exit code and captured stdout complete the run without rerunning project code.
+            request = EvaluationRequest.model_validate_json(job.prompt)
+            return SubagentReconciliation(
+                action=SubagentReconciliationAction.COMPLETE,
+                reason="Evaluation process exited; its captured response was recovered.",
+                result=self._completed_result(job.thread_id, request, job.return_code),
+            )
+        return SubagentReconciliation(
+            action=SubagentReconciliationAction.INTERRUPT,
+            reason="Evaluation command was interrupted after submission.",
+        )
 
     async def stop(self, thread_id: str) -> None:
         """Cancel a running thread, including one whose subprocess launch is pending."""
@@ -305,15 +285,14 @@ class EvaluationProcessBackend:
                 raise
         self._processes[thread_id] = process
 
-    def _completed_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
+    def _completed_result(self, thread_id: str, request: EvaluationRequest, return_code: int) -> SubagentTurnResult:
         """Return stdout and its metrics on success, or why the evaluation failed.
 
         A zero exit succeeds only when stdout is a complete JSON result for this
         request; the response keeps the script's exact stdout either way.
         """
-        request = record.request
-        if record.return_code != 0:
-            output = f"Evaluation command exited with code {record.return_code}. Log: {request.log_path.as_posix()}."
+        if return_code != 0:
+            output = f"Evaluation command exited with code {return_code}. Log: {request.log_path.as_posix()}."
             try:
                 stderr = resolve_project_path(self._workspace_root, request.log_path).read_text(
                     encoding="utf-8", errors="replace",
@@ -354,35 +333,6 @@ class EvaluationProcessBackend:
             state="cancelled",
             output=f"Evaluation command was cancelled. Log: {request.log_path.as_posix()}.",
         )
-
-    def _state_path(self, thread_id: str) -> Path:
-        """Resolve a traversal-safe per-thread process ownership record."""
-        if not _THREAD_ID_PATTERN.fullmatch(thread_id):
-            raise ValueError("Invalid evaluation thread ID.")
-        relative = Path(".arena/evaluation-processes") / thread_id / "state.json"
-        return resolve_project_path(self._workspace_root, relative)
-
-    def _write_record(self, thread_id: str, record: _ProcessRecord) -> None:
-        """Atomically publish a complete process record before continuing."""
-        path = self._state_path(thread_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                stream.write(record.model_dump_json(indent=2))
-                stream.flush()
-                os.fsync(stream.fileno())
-            except BaseException:
-                temporary.unlink(missing_ok=True)
-                raise
-        try:
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-    def _read_record(self, thread_id: str) -> _ProcessRecord:
-        """Read a thread's process record; only the contained sidecar path is accessed."""
-        return _ProcessRecord.model_validate_json(self._state_path(thread_id).read_text(encoding="utf-8"))
 
     def _lock(self, thread_id: str) -> asyncio.Lock:
         """Serialize launch and cancellation for one managed thread."""

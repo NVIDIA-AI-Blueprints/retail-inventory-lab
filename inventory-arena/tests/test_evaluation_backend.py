@@ -18,7 +18,11 @@ import pytest
 import inventory_arena.services.subagents.backends.evaluation.backend as evaluation_module
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import SubagentReconciliationAction, SubagentTurnResult
+from inventory_arena.services.subagents.backends.protocol import (
+    SubagentReconciliationAction,
+    SubagentSessionContext,
+    SubagentTurnResult,
+)
 from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
 _RUNNER_SOURCE = """
@@ -145,16 +149,17 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
     """A successful process returns stdout and retains stderr in its log."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
+    exits: list[int] = []
 
-    async def run() -> tuple[str, str]:
+    async def run() -> str:
         """Run one command and inspect its final service status."""
-        thread_id = await backend.new()
+        thread_id = await backend.new(SubagentSessionContext(on_exit=exits.append))
         result = await backend.prompt(thread_id, _request(tmp_path).model_dump_json())
         assert result.metrics == {"score": 3.25}
         assert backend.status().state == "idle"
-        return thread_id, result.state
+        return result.state
 
-    thread_id, state = asyncio.run(run())
+    state = asyncio.run(run())
 
     assert state == "completed"
     assert backend.type == "process"
@@ -166,9 +171,7 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
     assert calls[0][1]["start_new_session"] is True
     assert "shell" not in calls[0][1]
     assert "worker finished" in (tmp_path / "evaluation.log").read_text()
-    record_path = tmp_path / ".arena/evaluation-processes" / thread_id / "state.json"
-    record = json.loads(record_path.read_text())
-    assert record["return_code"] == 0
+    assert exits == [0]
 
 
 def test_evaluation_backend_passes_absolute_paths_and_literal_arguments(tmp_path: Path) -> None:
@@ -177,14 +180,13 @@ def test_evaluation_backend_passes_absolute_paths_and_literal_arguments(tmp_path
     request = _request(tmp_path, runner=[sys.executable, "evaluation/runner.py", literal_argument])
     backend = _backend(tmp_path)
 
-    async def run() -> str:
+    async def run() -> None:
         """Launch the real runner without replacing subprocess creation."""
         thread_id = await backend.new()
         result = await backend.prompt(thread_id, request.model_dump_json())
         assert result.state == "completed"
-        return thread_id
 
-    thread_id = asyncio.run(run())
+    asyncio.run(run())
 
     invocation = json.loads((tmp_path / "runner-invocation.json").read_text())
     assert invocation["run_dir"] == str(tmp_path / request.run_dir_path)
@@ -194,7 +196,6 @@ def test_evaluation_backend_passes_absolute_paths_and_literal_arguments(tmp_path
     assert invocation["cwd"] == str(tmp_path)
     assert not (tmp_path / "unexpected-file").exists()
     assert "worker finished" in (tmp_path / "evaluation.log").read_text()
-    assert backend._read_record(thread_id).request.runner == request.runner
 
 
 def test_successful_evaluation_returns_its_exact_output_and_metrics(tmp_path: Path) -> None:
@@ -303,7 +304,6 @@ def test_evaluation_backend_stops_configured_runner_and_children(
         await backend.stop(thread_id)
         assert (await task).state == "cancelled"
         await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
-        assert backend._read_record(thread_id).request.runner == request.runner
 
     asyncio.run(run())
 
@@ -314,10 +314,11 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(
     """A completed runner keeps its exact command and can finalize after service restart."""
     backend = _backend(tmp_path)
     request = _request(tmp_path, runner=[sys.executable, "evaluation/runner.py"])
+    exits: list[int] = []
 
     async def run() -> None:
-        """Recover the durable successful exit without starting another script."""
-        thread_id = await backend.new()
+        """Recover the saved successful exit without starting another script."""
+        thread_id = await backend.new(SubagentSessionContext(on_exit=exits.append))
         assert (await backend.prompt(thread_id, request.model_dump_json())).state == "completed"
 
         async def fail_spawn(*args: object, **kwargs: object) -> asyncio.subprocess.Process:
@@ -328,7 +329,7 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(
         decision = await _backend(tmp_path).reconcile(
             SubagentJob(
                 subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=request.model_dump_json(),
+                submission_started=True, prompt=request.model_dump_json(), return_code=exits[0],
             )
         )
         assert decision.action is SubagentReconciliationAction.COMPLETE
@@ -349,10 +350,11 @@ def test_evaluation_backend_stops_worker_and_children(
     """Cancellation and service shutdown terminate the entire owned process group."""
     _install_worker(monkeypatch)
     backend = _backend(tmp_path)
+    exits: list[int] = []
 
     async def run() -> None:
         """Stop a SIGTERM-resistant worker after it has launched a child."""
-        thread_id = await backend.new()
+        thread_id = await backend.new(SubagentSessionContext(on_exit=exits.append))
         task = asyncio.create_task(backend.prompt(thread_id, _request(tmp_path, "wait").model_dump_json()))
         await _wait_for(lambda: _running_request_ready(tmp_path))
         process = backend._processes[thread_id]
@@ -366,7 +368,7 @@ def test_evaluation_backend_stops_worker_and_children(
             assert (await task).state == "cancelled"
         await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
         assert not backend._processes
-        assert backend._read_record(thread_id).return_code is None
+        assert exits == []
 
     asyncio.run(run())
 
@@ -398,7 +400,6 @@ def test_evaluation_backend_stops_owned_process_after_input_path_escapes(
 
             assert (await task).state == "cancelled"
             await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
-            assert backend._read_record(thread_id).return_code is None
         finally:
             if not task.done():
                 task.cancel()
@@ -447,7 +448,6 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert not backend._processes
-        assert backend._read_record(thread_id).return_code is None
 
     asyncio.run(run())
 
@@ -456,19 +456,16 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
 def test_evaluation_backend_reconcile_does_not_replay_submitted_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded_exit: bool
 ) -> None:
-    """Restart completes proven success and interrupts commands without a saved zero exit."""
+    """Restart completes a job whose exit was saved and interrupts one without, never rerunning the command."""
     calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
     request = _request(tmp_path)
+    exits: list[int] = []
 
     async def run() -> None:
         """Simulate recovery after a finished process but before service completion."""
-        thread_id = await backend.new()
+        thread_id = await backend.new(SubagentSessionContext(on_exit=exits.append))
         await backend.prompt(thread_id, request.model_dump_json())
-        if not recorded_exit:
-            record = backend._read_record(thread_id)
-            record.return_code = None
-            backend._write_record(thread_id, record)
         restarted = _backend(tmp_path)
         decision = await restarted.reconcile(
             SubagentJob(
@@ -477,6 +474,7 @@ def test_evaluation_backend_reconcile_does_not_replay_submitted_command(
                 status=SubagentJobStatus.RUNNING,
                 submission_started=True,
                 prompt=request.model_dump_json(),
+                return_code=exits[0] if recorded_exit else None,
             )
         )
         expected = SubagentReconciliationAction.COMPLETE if recorded_exit else SubagentReconciliationAction.INTERRUPT
@@ -493,14 +491,15 @@ def test_evaluation_backend_recovers_a_failed_exit_as_its_failed_result(
     """A recorded failure is recovered with its reason instead of becoming an interruption."""
     backend = _backend(tmp_path)
     request = _request(tmp_path, mode)
+    exits: list[int] = []
 
     async def run() -> None:
-        thread_id = await backend.new()
+        thread_id = await backend.new(SubagentSessionContext(on_exit=exits.append))
         assert (await backend.prompt(thread_id, request.model_dump_json())).state == "failed"
         decision = await _backend(tmp_path).reconcile(
             SubagentJob(
                 subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=request.model_dump_json(),
+                submission_started=True, prompt=request.model_dump_json(), return_code=exits[0],
             )
         )
         assert decision.action is SubagentReconciliationAction.COMPLETE
@@ -511,54 +510,23 @@ def test_evaluation_backend_recovers_a_failed_exit_as_its_failed_result(
     asyncio.run(run())
 
 
-def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp_path: Path) -> None:
-    """A launch that saved its intent but no process is interrupted, never replayed."""
-    backend = _backend(tmp_path)
-
-    async def run() -> None:
-        """Recover conservatively when a sidecar records an attempted launch without its process."""
-        thread_id = await backend.new()
-        request = _request(tmp_path)
-        backend._write_record(thread_id, evaluation_module._ProcessRecord(request=request))
-        decision = await backend.reconcile(
-            SubagentJob(
-                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=request.model_dump_json(),
-            )
-        )
-        assert decision.action is SubagentReconciliationAction.INTERRUPT
-        assert decision.reason == "Evaluation command was interrupted after submission."
-
-    asyncio.run(run())
-
-
-@pytest.mark.parametrize("damaged", [True, False], ids=["damaged", "other-request"])
-def test_evaluation_backend_interrupts_when_the_process_record_cannot_be_trusted(
-    tmp_path: Path, damaged: bool,
+def test_evaluation_backend_refuses_to_run_a_finished_request_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Recovery never completes a job from a record that is unreadable or belongs to another request."""
+    """The request's own log and response files make a second run of it fail before any command starts."""
+    calls = _install_worker(monkeypatch)
     backend = _backend(tmp_path)
     request = _request(tmp_path)
-    other = request.model_copy(update={"request_id": "another-request"})
-    content = "{" if damaged else evaluation_module._ProcessRecord(request=other, return_code=0).model_dump_json()
 
     async def run() -> None:
         thread_id = await backend.new()
-        state_path = backend._state_path(thread_id)
-        state_path.parent.mkdir(parents=True)
-        state_path.write_text(content, encoding="utf-8")
-        decision = await backend.reconcile(
-            SubagentJob(
-                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=request.model_dump_json(),
-            )
-        )
-        assert decision.action is SubagentReconciliationAction.INTERRUPT
-        assert "process record could not be read" in decision.reason
-        assert ("Invalid JSON" if damaged else "does not match the managed job") in decision.reason
-        assert not backend._processes
+        assert (await backend.prompt(thread_id, request.model_dump_json())).state == "completed"
+        again = await backend.prompt(thread_id, request.model_dump_json())
+        assert again.state == "failed"
+        assert "already exists" in again.output
 
     asyncio.run(run())
+    assert len(calls) == 1
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")

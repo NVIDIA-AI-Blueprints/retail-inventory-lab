@@ -37,6 +37,7 @@ from .runner import (
     BackendObserved,
     JobFinished,
     PermissionStateChanged,
+    ProcessExited,
     SessionOpened,
     SubagentJobRunner,
     SubagentLifecycleUpdate,
@@ -357,6 +358,13 @@ class SubagentService(ApplicationService):
             job.updated_at = datetime.now(UTC)
             self._registry.save(job)
             self._activity.link(job.subagent, update.thread_id, run_id)
+            return job
+
+        # Record the exit of an evaluation's process, so a restart can recover its result.
+        if isinstance(update, ProcessExited):
+            job.return_code = update.return_code
+            job.updated_at = datetime.now(UTC)
+            self._registry.save(job)
             return job
 
         response: str | None

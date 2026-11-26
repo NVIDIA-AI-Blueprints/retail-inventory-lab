@@ -99,6 +99,9 @@ class SubagentJob(BaseModel):
     prompt: str = ""
     messages: list[ConversationMessage] = Field(default_factory=list)
     response: str | None = None
+    return_code: int | None = Field(
+        default=None, description="Exit code of an evaluation process, saved when it exits for restart recovery."
+    )
     metrics: dict[str, float] | None = Field(
         default=None, description="Metrics returned by a completed evaluation run; other runs have none."
     )

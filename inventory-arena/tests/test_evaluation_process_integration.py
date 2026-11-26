@@ -161,6 +161,7 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
         assert finished.launch_metadata["evaluation_request_id"] == request.request_id
         assert finished.launch_metadata["evaluation_log_path"] == request.log_path.as_posix()
         assert "Project evaluator completed." in (tmp_path / request.log_path).read_text(encoding="utf-8")
+        assert finished.return_code == (9 if failure else 0)
         if failure:
             assert finished.status is SubagentJobStatus.FAIL
             assert finished.metrics is None
@@ -169,6 +170,35 @@ def test_project_evaluator_runs_without_inventory_lab(tmp_path: Path, failure: s
             assert finished.status is SubagentJobStatus.DONE, finished.response
             assert finished.metrics == {"score": 12.0}
             assert json.loads(finished.response or "")["request_id"] == request.request_id
+
+    asyncio.run(run_test())
+
+
+def test_a_restart_recovers_an_evaluation_whose_exit_was_saved(tmp_path: Path) -> None:
+    """The job keeps the exit code, so a restart finishes the run from its captured output without rerunning it."""
+    runner = _write_runner(tmp_path, "recovered_evaluator.py", "sum(numbers)", scale=2)
+    _write_candidate(tmp_path)
+    config = EvaluationConfig(runner=runner)
+
+    async def run_test() -> None:
+        subagents = _service(tmp_path, EvaluationProcessBackend(config=config))
+        try:
+            finished = await _wait_for_completion(subagents, (await _dispatch(subagents)).run_id)
+        finally:
+            await subagents.stop_all()
+        # Arena stopped after the process exited, before the job's ending was saved.
+        interrupted = finished.model_copy(update={
+            "status": SubagentJobStatus.RUNNING, "finished_at": None, "response": None, "metrics": None,
+        })
+        Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id).save(interrupted)
+
+        restarted = _service(tmp_path, EvaluationProcessBackend(config=config))
+        await restarted.reconcile()
+
+        recovered = restarted.get_job(finished.run_id)
+        assert recovered.status is SubagentJobStatus.DONE
+        assert recovered.metrics == {"score": 12.0}
+        assert recovered.response == finished.response
 
     asyncio.run(run_test())
 

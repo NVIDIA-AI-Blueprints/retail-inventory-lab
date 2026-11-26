@@ -378,9 +378,8 @@ Each kind of state has one storage target:
 | State | Stored in |
 | --- | --- |
 | Experiment records, with their conversation, block, counters, metrics, and current run | `<repo-root>/.arena/experiments/<experiment-id>.json` |
-| Subagent job records, with their saved prompt, history snapshot, and response | `<repo-root>/.arena/subagents/<run-id>.json` |
+| Subagent job records, with their saved prompt, history snapshot, response, and evaluation exit code | `<repo-root>/.arena/subagents/<run-id>.json` |
 | Run activity | `<repo-root>/.arena/subagents/activity/<run-id>.jsonl` |
-| Evaluation process records | `<repo-root>/.arena/evaluation-processes/<thread-id>/state.json` |
 | Evaluation logs and captured stdout | `<run-dir>/evaluation-<request-id>.log` and `.response.txt` |
 | Configuration, secrets, and logs | `$AGENT_ROOT/config.yaml`, `$AGENT_ROOT/.env`, and `$AGENT_ROOT/logs/` |
 | Isolated session directories, while their runs last | `$AGENT_ROOT/<subagent>-sessions/<run-id>/` |
@@ -392,8 +391,9 @@ Each kind of state has one storage target:
 move the global files and both registries. Each registry directory holds one
 JSON file per record. Arena loads and validates every record at startup and
 does not migrate records written by earlier versions; a record that fails
-validation stops startup. The evaluation backend's process record lets a
-restart recover a recorded result instead of running the evaluation again. An
+validation stops startup. An evaluation process's exit code is saved on its job
+as the process exits, which lets a restart recover the recorded result instead
+of running the evaluation again. An
 evaluation process that outlived a crashed Arena is left to finish on its own;
 its attempt writes only to its own request's files, and the stage starts a new
 attempt. Run activity covers assistant commentary, tool updates, and

@@ -44,6 +44,13 @@ class SessionOpened:
 
 
 @dataclass(frozen=True, slots=True)
+class ProcessExited:
+    """Record the exit code of the process an evaluation run launched."""
+
+    return_code: int
+
+
+@dataclass(frozen=True, slots=True)
 class SubmissionStarted:
     """Record that backend submission may have created external work."""
 
@@ -71,7 +78,7 @@ class PermissionStateChanged:
 
 
 SubagentLifecycleUpdate: TypeAlias = (
-    SessionOpened | SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
+    SessionOpened | ProcessExited | SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
 )
 GetSubagentJob: TypeAlias = Callable[[str], SubagentJob]
 ListExperimentJobs: TypeAlias = Callable[[str], list[SubagentJob]]
@@ -179,7 +186,10 @@ class SubagentJobRunner:
         read_only = job.session.read_only
         previous = self._latest_thread_run(job) if backend.resumable else None
         if previous is None or previous.thread_id is None:
-            thread_id = await backend.new(SubagentSessionContext(read_only=read_only))
+            def exited(return_code: int) -> None:
+                _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
+
+            thread_id = await backend.new(SubagentSessionContext(read_only=read_only, on_exit=exited))
             _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
             return
         thread_id = await backend.resume(previous.thread_id, read_only=read_only)

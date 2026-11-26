@@ -228,8 +228,8 @@ session with the judge endpoint; a custom `acp` agent should set
 | `AGENT_EXPERIMENT_STORE` | Override experiment registry location |
 | `AGENT_SUBAGENT_STORE` | Override subagent registry location |
 
-Project state lives in `<project-root>/.arena/`, with `experiments/`,
-`subagents/`, and `evaluation-processes/` directories. Arena searches the
+Project state lives in `<project-root>/.arena/`, with `experiments/` and
+`subagents/` directories. Arena searches the
 current directory and its parents for the nearest `.arena/`; the containing
 directory is the project root. Commands run inside a project's subdirectories
 use that same project. Discovery never searches child directories. Arena no
@@ -609,6 +609,9 @@ these interfaces without a compatibility path:
 - The root `judge:` and `evaluation:` configuration sections,
   `subagents.developer_description`, `AGENT_JUDGE_INBOX_STORE`, and
   `.arena/judge_inbox/` are no longer used.
+- `.arena/evaluation-processes/` is no longer used. A job record keeps the exit
+  code of its evaluation process, and a restart no longer recovers an evaluation
+  from an earlier version's process record.
 - The `response_cache` agent option and the job field `response_path` are gone.
   A run's final response stays in its job record and the experiment
   conversation, and a configuration that sets `response_cache` fails validation.
