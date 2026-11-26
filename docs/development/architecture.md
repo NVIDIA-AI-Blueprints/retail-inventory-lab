@@ -139,7 +139,7 @@ Services act through direct calls and report changes through events:
 ### Stage Pipeline
 
 Every Board column is a stage in one ordered table, `STAGES` in
-`services/experiments/service.py`. Each agent stage names the `subagents`
+`services/experiments/models.py`. Each agent stage names the `subagents`
 configuration entry it runs, and one completion handler applies the stage's
 rule when the experiment's current run ends:
 

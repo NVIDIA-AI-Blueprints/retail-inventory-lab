@@ -183,9 +183,9 @@ stops the experiment's running work and clears its block:
 - `DRAFT` pauses the experiment and starts a new experiment run: it clears
   the metrics, current evaluation, and block, and resets the return and judge
   rerun limits. Implementation, run, and report artifacts are preserved.
-- `SUCCESS` and `FAIL` finish the experiment. Finishing does not require
-  metrics; only successful experiments with recorded metrics reach the
-  leaderboard.
+- `SUCCESS` and `FAIL` finish the experiment. `SUCCESS` requires metrics from
+  this experiment run's evaluation, like `JUDGE`; `FAIL` does not. Only
+  successful experiments reach the leaderboard.
 - Moving into the experiment's current column retries that stage. Retry a
   blocked stage only after the reported cause is resolved. Repeating a move
   with the same message and `message_id` returns the current state even when

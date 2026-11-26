@@ -364,7 +364,8 @@ advances the experiment when the run of its current column ends:
 | `DEVELOP` | Clears metrics and evaluation, then starts the developer | Moves to Evaluate | Blocks Develop |
 | `EVALUATE` | Clears metrics and evaluation, then starts a new evaluation attempt | Records the metrics and moves to Judge | Returns to Develop with the error |
 | `JUDGE` | Requires metrics from this experiment run's evaluation, then starts the judge | Waits for the judge's move; reruns the judge once, then blocks Judge | Blocks Judge |
-| `SUCCESS`, `FAIL` | Finishes the experiment and keeps its metrics | — | — |
+| `SUCCESS` | Requires metrics from this experiment run's evaluation, then finishes the experiment and keeps them | — | — |
+| `FAIL` | Finishes the experiment and keeps its metrics | — | — |
 
 A run that someone stopped, for example with `stop_subagent`, blocks its column
 with the reason that it was stopped. A run that an Arena restart interrupted
@@ -461,7 +462,10 @@ that move changes nothing and can be repeated as is.
 `GET /api/experiments/{experiment_id}` returns the experiment summary,
 `messages`, `jobs` (every run of the experiment, oldest first),
 `plan_markdown`, and `report_markdown`. `GET /api/experiment-statuses` lists
-the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail.
+the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail. Each
+entry carries its stage's rules for the Dashboard: `subagent` (the entry it
+runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
+`terminal`.
 `/ready` succeeds once the API serves both MCP endpoints and Arena advances
 experiments; it does not check agent processes. `/events` streams service
 events, including `experiments.blocked` when an experiment is blocked.

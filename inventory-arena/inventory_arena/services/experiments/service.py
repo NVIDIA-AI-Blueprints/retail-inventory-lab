@@ -14,7 +14,6 @@ import asyncio
 import json
 import logging
 from collections.abc import Coroutine
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -27,7 +26,7 @@ from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.events import JobCancelled, JobEnd
-from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SessionOptions, SubagentJob, SubagentJobStatus
+from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .conversation import ConversationMessage
 from .errors import (
     ExperimentActionRejectedError,
@@ -43,7 +42,7 @@ from .events import (
     ExperimentStatusChanged,
     ExperimentUpdated,
 )
-from .models import Experiment, ExperimentBlock, ExperimentStatus, ExperimentStatusDetail
+from .models import STAGES, Experiment, ExperimentBlock, ExperimentStatus, ExperimentStatusDetail
 
 if TYPE_CHECKING:
     from ..subagents.service import SubagentService
@@ -54,44 +53,6 @@ ARENA_AUTHOR = "arena"
 RETURN_LIMIT = 3
 RERUN_LIMIT = 1
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True, slots=True)
-class Stage:
-    """One board column and the rules the engine applies to it.
-
-    ``subagent`` names the ``subagents`` configuration entry the stage runs. A
-    successful run moves the experiment to ``on_success``; without one, the
-    agent must move the experiment itself. A failed run blocks the stage, or
-    returns the experiment to Develop when ``returns_on_failure`` is set.
-    Entering a stage that ``clears_results`` discards this run's evaluation.
-    ``session`` says how the stage's runs open their sessions, whichever agent
-    the configuration names.
-    """
-
-    subagent: str | None = None
-    on_success: ExperimentStatus | None = None
-    returns_on_failure: bool = False
-    clears_results: bool = False
-    requires_evaluation: bool = False
-    starts_run: bool = False
-    terminal: bool = False
-    session: SessionOptions = field(default_factory=SessionOptions)
-
-
-STAGES: dict[ExperimentStatus, Stage] = {
-    ExperimentStatus.DRAFT: Stage(clears_results=True, starts_run=True),
-    ExperimentStatus.DEVELOP: Stage("developer", on_success=ExperimentStatus.EVALUATE, clears_results=True),
-    ExperimentStatus.EVALUATE: Stage(
-        "evaluator", on_success=ExperimentStatus.JUDGE, returns_on_failure=True, clears_results=True,
-    ),
-    ExperimentStatus.JUDGE: Stage(
-        "judge", requires_evaluation=True,
-        session=SessionOptions(read_only=True, isolated=True, arena_mcp="judge"),
-    ),
-    ExperimentStatus.SUCCESS: Stage(terminal=True),
-    ExperimentStatus.FAIL: Stage(terminal=True),
-}
 
 
 class ExperimentService(ApplicationService):
@@ -487,8 +448,8 @@ class ExperimentService(ApplicationService):
                 self._block(
                     experiment_id, f"The {stage.subagent} ended again without moving or blocking the experiment.",
                 )
-            elif stage.returns_on_failure:
-                await self._enter(experiment_id, ExperimentStatus.DEVELOP, return_reason=failure, note_id=note_id)
+            elif stage.on_failure is not None:
+                await self._enter(experiment_id, stage.on_failure, return_reason=failure, note_id=note_id)
             else:
                 self._block(experiment_id, failure)
 
@@ -521,7 +482,7 @@ class ExperimentService(ApplicationService):
         experiment = self.get(experiment_id)
         stage = STAGES[target]
         changes: dict[str, object] = {**counters, "status": target, "block": None, "current_run_id": None}
-        if stage.starts_run:
+        if stage.resets_counters:
             changes.update(returns=0, reruns=0)
         if stage.clears_results:
             changes.update(metrics={}, evaluation=None)
@@ -530,14 +491,14 @@ class ExperimentService(ApplicationService):
                 self._note(
                     experiment_id,
                     f"{return_reason} Arena failed the experiment because its {RETURN_LIMIT} automatic "
-                    "returns to Develop in this experiment run are used up.",
+                    f"returns to {target.value.title()} in this experiment run are used up.",
                     note_id=note_id,
                 )
                 return self._save(experiment_id, status=ExperimentStatus.FAIL, block=None, current_run_id=None), None
             changes["returns"] = experiment.returns + 1
             self._note(
                 experiment_id,
-                f"{return_reason} Arena returned the experiment to Develop "
+                f"{return_reason} Arena returned the experiment to {target.value.title()} "
                 f"(automatic return {experiment.returns + 1} of {RETURN_LIMIT}).",
                 note_id=note_id,
             )
@@ -674,9 +635,13 @@ def experiment_statuses() -> list[ExperimentStatusDetail]:
         ExperimentStatusDetail(
             status=status,
             label=status.value.title(),
-            description=status.description,
+            description=stage.description,
+            subagent=stage.subagent,
+            requires_evaluation=stage.requires_evaluation,
+            clears_results=stage.clears_results,
+            resets_counters=stage.resets_counters,
             terminal=stage.terminal,
-            tone=status.tone,
+            tone=stage.tone,
         )
         for status, stage in STAGES.items()
     ]

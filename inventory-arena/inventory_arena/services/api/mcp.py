@@ -171,7 +171,8 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
             ExperimentStatus,
             Field(description=(
                 "Target column. DEVELOP, EVALUATE, and JUDGE start that stage's subagent; DRAFT pauses and "
-                "starts a new experiment run; SUCCESS and FAIL finish. Moving into the current column retries it."
+                "starts a new experiment run; SUCCESS and FAIL finish, and SUCCESS requires this run's evaluation. "
+                "Moving into the current column retries it."
             )),
         ],
         message: Annotated[

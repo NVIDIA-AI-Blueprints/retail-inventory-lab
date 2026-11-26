@@ -15,11 +15,12 @@ if TYPE_CHECKING:
         ExperimentServiceUnavailableError,
     )
     from .models import (
+        STAGES,
         Experiment,
         ExperimentStatus,
         ExperimentStatusDetail,
     )
-    from .service import STAGES, ExperimentService
+    from .service import ExperimentService
 
 _EXPORT_MODULES = {
     "ConversationMessage": ".conversation",
@@ -31,7 +32,7 @@ _EXPORT_MODULES = {
     "ExperimentServiceUnavailableError": ".errors",
     "ExperimentStatus": ".models",
     "ExperimentStatusDetail": ".models",
-    "STAGES": ".service",
+    "STAGES": ".models",
 }
 
 __all__ = [

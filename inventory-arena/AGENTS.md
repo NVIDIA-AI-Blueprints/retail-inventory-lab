@@ -15,7 +15,7 @@ Dashboard includes experiment conversations.
 - `inventory_arena/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
 - `tests/`: focused unit and service tests.
 
-Every Board column is a stage in `STAGES` in `services/experiments/service.py`.
+Every Board column is a stage in `STAGES` in `services/experiments/models.py`.
 Develop runs the `subagents.developer` entry, Evaluate runs `evaluator`, and
 Judge runs `judge`. When an experiment's current run ends, one completion
 handler applies its stage's rule; completions of other runs are ignored.

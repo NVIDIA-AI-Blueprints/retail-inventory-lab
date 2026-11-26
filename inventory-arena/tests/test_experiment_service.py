@@ -510,8 +510,8 @@ def test_only_the_current_run_can_act_and_only_once(tmp_path: Path) -> None:
     asyncio.run(run_test())
 
 
-def test_moving_to_judge_requires_this_runs_evaluation(tmp_path: Path) -> None:
-    """Judge needs metrics from this experiment run; Success and Fail need nothing."""
+def test_moving_to_judge_or_success_requires_this_runs_evaluation(tmp_path: Path) -> None:
+    """Judge and Success need metrics from this experiment run; Fail needs nothing."""
 
     async def run_test() -> None:
         subagents, service, experiment_id = _pipeline(tmp_path)
@@ -520,10 +520,12 @@ def test_moving_to_judge_requires_this_runs_evaluation(tmp_path: Path) -> None:
         await service.move(experiment_id, DEVELOP)
         with pytest.raises(ExperimentActionRejectedError, match="requires metrics"):
             await service.move(experiment_id, JUDGE)
+        with pytest.raises(ExperimentActionRejectedError, match="requires metrics"):
+            await service.move(experiment_id, SUCCESS)
         assert subagents.stopped == []
 
-        finished, _job = await service.move(experiment_id, SUCCESS)
-        assert finished.status is SUCCESS and finished.metrics == {}
+        failed, _job = await service.move(experiment_id, FAIL)
+        assert failed.status is FAIL and failed.metrics == {}
 
         await service.move(experiment_id, DRAFT)
         await reach_judge(service, subagents, experiment_id)

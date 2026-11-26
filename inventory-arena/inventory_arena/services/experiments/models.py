@@ -5,53 +5,88 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import ClassVar, Literal, Self, TypeAlias
+from typing import ClassVar, Literal, TypeAlias
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
+from ..subagents.models import SessionOptions
 from .conversation import ConversationMessage as ConversationMessage
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 
 
 class ExperimentStatus(StrEnum):
-    """Lifecycle status for a policy discovery experiment."""
+    """Lifecycle status for a policy discovery experiment; ``STAGES`` describes each one."""
+
+    DRAFT = "DRAFT"
+    DEVELOP = "DEVELOP"
+    EVALUATE = "EVALUATE"
+    JUDGE = "JUDGE"
+    SUCCESS = "SUCCESS"
+    FAIL = "FAIL"
+
+
+@dataclass(frozen=True, slots=True)
+class Stage:
+    """One board column, how the Dashboard describes it, and the rules the engine applies to it.
+
+    ``description`` and ``tone`` describe the column to people and the Dashboard.
+    ``subagent`` names the ``subagents`` configuration entry the stage runs. A
+    successful run moves the experiment to ``on_success``; without one, the
+    agent must move the experiment itself. A failed run moves the experiment to
+    ``on_failure``, counted as an automatic return, or blocks the stage without one.
+    Entering a stage that ``clears_results`` discards this run's evaluation.
+    ``session`` says how the stage's runs open their sessions, whichever agent
+    the configuration names.
+    """
 
     description: str
     tone: ExperimentStatusTone
+    subagent: str | None = None
+    on_success: ExperimentStatus | None = None
+    on_failure: ExperimentStatus | None = None
+    clears_results: bool = False
+    requires_evaluation: bool = False
+    resets_counters: bool = False
+    terminal: bool = False
+    session: SessionOptions = field(default_factory=SessionOptions)
 
-    def __new__(cls, value: str, description: str, tone: ExperimentStatusTone) -> Self:
-        """Create a status with its manager-facing lifecycle description."""
-        member = str.__new__(cls, value)
-        member._value_ = value
-        member.description = description
-        member.tone = tone
-        return member
 
-    DRAFT = (
-        "DRAFT",
-        "Plan the experiment goal, approach, evaluation criteria, and expected artifacts.",
-        "neutral",
-    )
-    DEVELOP = ("DEVELOP", "Implement or train the approach described by the experiment plan.", "warning")
-    EVALUATE = ("EVALUATE", "Evaluate the frozen candidate with the configured runner and persist its results.", "info")
-    JUDGE = (
-        "JUDGE",
-        "Review the evaluated candidate's integrity and evidence, then move it on or send it back.",
-        "info",
-    )
-    SUCCESS = (
-        "SUCCESS",
-        "Terminal state: the experiment goal was met and the final report is written.",
-        "success",
-    )
-    FAIL = ("FAIL", "Terminal state: the experiment goal was not met and the final report is written.", "danger")
+STAGES: dict[ExperimentStatus, Stage] = {
+    ExperimentStatus.DRAFT: Stage(
+        description="Plan the experiment goal, approach, evaluation criteria, and expected artifacts.",
+        tone="neutral", clears_results=True, resets_counters=True,
+    ),
+    ExperimentStatus.DEVELOP: Stage(
+        description="Implement or train the approach described by the experiment plan.",
+        tone="warning", subagent="developer", on_success=ExperimentStatus.EVALUATE, clears_results=True,
+    ),
+    ExperimentStatus.EVALUATE: Stage(
+        description="Evaluate the frozen candidate with the configured runner and persist its results.",
+        tone="info", subagent="evaluator", on_success=ExperimentStatus.JUDGE, on_failure=ExperimentStatus.DEVELOP,
+        clears_results=True,
+    ),
+    ExperimentStatus.JUDGE: Stage(
+        description="Review the evaluated candidate's integrity and evidence, then move it on or send it back.",
+        tone="info", subagent="judge", requires_evaluation=True,
+        session=SessionOptions(read_only=True, isolated=True, arena_mcp="judge"),
+    ),
+    ExperimentStatus.SUCCESS: Stage(
+        description="Terminal state: the experiment goal was met and the final report is written.",
+        tone="success", terminal=True, requires_evaluation=True,
+    ),
+    ExperimentStatus.FAIL: Stage(
+        description="Terminal state: the experiment goal was not met and the final report is written.",
+        tone="danger", terminal=True,
+    ),
+}
 
 
 class ExperimentBlock(BaseModel):
@@ -101,10 +136,14 @@ class Experiment(BaseModel):
 
 
 class ExperimentStatusDetail(BaseModel):
-    """Dashboard metadata for an experiment lifecycle status."""
+    """Dashboard metadata for an experiment lifecycle status, with the rules of its stage."""
 
     status: ExperimentStatus
     label: str
     description: str
+    subagent: str | None
+    requires_evaluation: bool
+    clears_results: bool
+    resets_counters: bool
     terminal: bool
     tone: ExperimentStatusTone
