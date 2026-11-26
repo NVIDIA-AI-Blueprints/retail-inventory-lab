@@ -159,13 +159,13 @@ current run ended decides what happens:
 | Run ended | Effect |
 | --- | --- |
 | `DONE` | Records the run's metrics, if any, and applies the success rule. A rejected result, or an unmet entry requirement of the next stage, applies the failure rule instead. |
-| `FAIL`, or its job is missing | Applies the failure rule. |
+| `FAIL`, or its job is missing | Applies the failure rule. The reason ends with the first line of the run's response, which names the cause, such as a session that could not start. |
 | `CANCELLED`: someone stopped the run | Blocks the stage with the reason that the run was stopped. |
 | `INTERRUPTED`: an Arena restart ended the run | Adds an Arena note and starts the stage again without changing any counter. |
 
-A rule that shutdown cut off before its stage change was saved is applied again
-by the next startup scan. The Arena note a rule adds is keyed to the ended run,
-so it appears once.
+A rule adds its Arena note and saves the stage change without awaiting anything
+in between. If Arena crashes between the two, the next startup scan applies the
+rule again; the note is keyed to the ended run, so it appears once.
 
 Automatic returns to Develop share one counter per experiment run, limited to
 3; the next one fails the experiment. A judge run that ends `DONE` while still
@@ -208,8 +208,10 @@ its name.
 `stop_run` stops a submitted turn in its backend, cancels the run's task, waits
 for it to end, and only then records the run as cancelled. A run that has
 ended therefore no longer uses its thread, so the next run of that thread can
-resume it at once. Shutdown cancels every run's task the same way but records
-nothing, leaving the runs for the next startup's reconciliation.
+resume it at once. Shutdown instead cancels every run's task without stopping
+its turn first, then closes the backends. Each cancelled run still releases its
+isolated session, but nothing is recorded, so the next startup's reconciliation
+ends those runs.
 
 An ACP turn completes only when the agent ends it normally (`end_turn`). A
 refused or truncated turn (`refusal`, `max_tokens`, `max_turn_requests`) fails,
@@ -222,8 +224,8 @@ recorded result it recovers; a run whose reconciliation raises an error fails.
 
 The service selects a backend from its dictionary and passes it into the
 scheduled runner coroutine, which holds one of the shared capacity slots for
-the whole run. The three runner boxes below are concurrent calls
-on one `SubagentJobRunner` instance. Each ACP backend instance has its own
+the whole run. The three runner boxes below are concurrent calls on one
+`SubagentJobRunner` instance. Each ACP backend instance has its own
 client and one adapter subprocess that serves all of its sessions. The adapter
 leads its own process group. Arena bounds the adapter's start (300 seconds,
 enough for a first `npx -y` download) and each request that creates, loads, or
@@ -273,9 +275,9 @@ flowchart TB
     Backends -->|contains| ACP2
     Backends -->|contains| Eval
 
-    Runner1 -->|invokes and monitors| ACP1
-    Runner2 -->|invokes and monitors| ACP2
-    Runner3 -->|invokes and monitors| Eval
+    Runner1 -->|opens session, invokes, releases| ACP1
+    Runner2 -->|opens session, invokes, releases| ACP2
+    Runner3 -->|opens session, invokes, releases| Eval
 
     ACP1 -->|owns| Client1
     ACP2 -->|owns| Client2
