@@ -149,10 +149,6 @@ def test_service_updates_metadata_and_plan(tmp_path: Path) -> None:
             service.update(child.id)
         with pytest.raises(ValueError, match="cannot be its own ancestor"):
             service.update(root.id, parent_id=child.id)
-        planned = service.update_plan(root.id, "  # Plan\n\nEvaluate policy A.  ")
-        assert planned.plan_md_path is not None
-        assert planned.plan_md_path.read_text(encoding="utf-8") == "# Plan\n\nEvaluate policy A.\n"
-        assert service.update_plan(root.id, "# Plan\n\nEvaluate policy A.") == planned
 
     asyncio.run(run_test())
 

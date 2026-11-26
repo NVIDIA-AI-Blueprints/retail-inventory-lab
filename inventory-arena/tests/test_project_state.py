@@ -59,7 +59,7 @@ def test_experiment_state_survives_relocation_and_nested_startup(
     experiment = service.create(name="Portable", slug="portable")
     assert experiment.report_md_path is not None
     service.artifact_path(experiment.report_md_path).write_text("# Measured result\n", encoding="utf-8")
-    service.update_plan(experiment.id, "# Plan")
+    service.artifact_path(experiment.plan_md_path).write_text("# Plan\n", encoding="utf-8")
     record = next((source / ".arena/experiments").glob("*.json"))
     assert json.loads(record.read_text())["report_md_path"] == "src/portable/README.md"
 
@@ -73,7 +73,7 @@ def test_experiment_state_survives_relocation_and_nested_startup(
     )
     restored = reloaded.get(experiment.id)
     assert reloaded.read_artifact(restored.report_md_path) == "# Measured result"
-    reloaded.update_plan(experiment.id, "# Updated after moving")
+    reloaded.artifact_path(restored.plan_md_path).write_text("# Updated after moving\n", encoding="utf-8")
     assert (destination / "plans/portable.md").read_text() == "# Updated after moving\n"
 
 

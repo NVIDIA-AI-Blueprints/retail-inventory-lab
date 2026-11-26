@@ -238,7 +238,6 @@ class EvaluationProcessBackend:
 
     async def stop(self, thread_id: str) -> None:
         """Cancel a running thread, including one whose subprocess launch is pending."""
-        self._state_path(thread_id)
         if thread_id not in self._active_threads:
             # Nothing runs; the service cancels runs that were never submitted itself.
             return
@@ -460,10 +459,7 @@ async def _terminate_group(process_group: int) -> None:
 
 async def _stop_process_group(process: asyncio.subprocess.Process) -> None:
     """Stop an owned group, including children left after its leader exits."""
-    if os.name == "posix":
-        await _terminate_group(process.pid)
-    elif process.returncode is None:
-        process.terminate()
+    await _terminate_group(process.pid)
     if process.returncode is None:
         try:
             await asyncio.wait_for(process.wait(), timeout=_SHUTDOWN_TIMEOUT_SECONDS)

@@ -18,6 +18,7 @@ from acp import PROTOCOL_VERSION
 from acp.exceptions import RequestError
 from acp.schema import (
     AcpMcpServer,
+    AgentCapabilities,
     ClientCapabilities,
     HttpHeader,
     HttpMcpServer,
@@ -175,7 +176,7 @@ class ACPSubagentBackend:
         conn = await self._ensure_connected()
         if thread_id in self._known_threads:
             return thread_id
-        capabilities = self._init_response.agent_capabilities if self._init_response is not None else None
+        capabilities = self._agent_capabilities()
         if capabilities is None or not capabilities.load_session:
             _LOGGER.warning("ACP backend %s cannot load sessions; starting a new one for %s.", self.name, thread_id)
             return await self.new(SubagentSessionContext(read_only=read_only))
@@ -431,16 +432,20 @@ class ACPSubagentBackend:
             env[_INITIAL_AGENT_MODE_ENV_VAR] = self.config.session_mode
         return env
 
+    def _agent_capabilities(self) -> AgentCapabilities | None:
+        """Return what the connected agent advertises, or ``None`` before an agent connected."""
+        return self._init_response.agent_capabilities if self._init_response is not None else None
+
     def _session_capabilities(self) -> SessionCapabilities | None:
         """Return the session lifecycle capabilities of the current connection."""
-        capabilities = self._init_response.agent_capabilities if self._init_response is not None else None
+        capabilities = self._agent_capabilities()
         return capabilities.session_capabilities if capabilities is not None else None
 
     def _mcp_server_descriptors(self, context: SubagentSessionContext) -> list[_McpServerDescriptor]:
         """Build HTTP MCP descriptors, failing before session creation when HTTP MCP is unavailable."""
         if not context.mcp_servers:
             return []
-        capabilities = self._init_response.agent_capabilities if self._init_response is not None else None
+        capabilities = self._agent_capabilities()
         mcp_capabilities = capabilities.mcp_capabilities if capabilities is not None else None
         if mcp_capabilities is None or not mcp_capabilities.http:
             names = ", ".join(server.name for server in context.mcp_servers)

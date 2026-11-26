@@ -20,8 +20,8 @@ from inventory_arena.services.experiments.operations import ExperimentOperations
 _CASES = [
     ("list_experiments", {}, "experiments", "list_all", False),
     ("list_experiment_metrics", {}, "experiments", "list_metric_definitions", False),
-    ("get_experiment", {"experiment_id": "missing"}, "experiments", "get_messages", False),
-    ("get_experiment_activity", {"experiment_id": "missing"}, "experiments", "get_messages", False),
+    ("get_experiment", {"experiment_id": "missing"}, "experiments", "get", False),
+    ("get_experiment_activity", {"experiment_id": "missing"}, "experiments", "get", False),
     ("get_experiment_messages", {"experiment_id": "missing"}, "experiments", "get_messages", False),
     (
         "add_experiment_message",

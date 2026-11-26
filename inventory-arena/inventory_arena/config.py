@@ -455,6 +455,17 @@ class APIConfig(BaseModel):
         description="TCP port used by the Inventory Agent API server.",
     )
 
+    def local_url(self, path: str = "") -> str:
+        """Return the URL that local clients use to reach this API.
+
+        A wildcard bind is reached through the loopback address of its family; an
+        IPv6 wildcard listens on IPv6 only.
+        """
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1", "[::]": "::1"}.get(self.host, self.host)
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}{path}"
+
 
 class LoggingConfig(BaseModel):
     """Bounded file logging settings."""

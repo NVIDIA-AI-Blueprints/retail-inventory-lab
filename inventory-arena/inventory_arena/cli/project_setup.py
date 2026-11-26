@@ -99,14 +99,6 @@ def reinstall_project_guidance(project_root: Path) -> None:
             skill_target.unlink()
         _copy_template_tree(skill_source, skill_target)
 
-    # Arena operations now belong to inventory-agent-manager. Remove the old
-    # discovery entry only after its replacement and references are installed.
-    retired_skill = skills_target / "operate-inventory-agent"
-    if retired_skill.is_symlink() or retired_skill.is_file():
-        retired_skill.unlink()
-    elif retired_skill.is_dir():
-        shutil.rmtree(retired_skill)
-
 
 def configured_harnesses(project_root: Path) -> tuple[str, ...]:
     """Return supported harnesses with repository-scoped configuration."""

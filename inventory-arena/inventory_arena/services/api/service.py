@@ -231,14 +231,13 @@ class APIService(ApplicationService):
         @app.get("/api/experiments/{experiment_id}", response_model=ExperimentActivity)
         async def get_experiment(experiment_id: str) -> ExperimentActivity:
             try:
-                messages = self._experiments.get_messages(experiment_id)
                 experiment = self._experiments.get(experiment_id)
             except ExperimentNotFoundError:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_EXPERIMENT_NOT_FOUND) from None
             jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
             return ExperimentActivity.model_validate({
                 "experiment": self._summary(experiment, jobs),
-                "messages": messages,
+                "messages": experiment.messages,
                 "jobs": sorted(jobs, key=lambda job: job.created_at),
                 "plan_markdown": self._experiments.read_artifact(experiment.plan_md_path),
                 "report_markdown": self._experiments.read_artifact(experiment.report_md_path),

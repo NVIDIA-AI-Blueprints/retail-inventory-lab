@@ -1452,10 +1452,7 @@ def test_backend_observed_terminal_job_publishes_one_terminal_event(
         result_state = "cancelled" if status is SubagentJobStatus.CANCELLED else "failed"
         _ = service._update_lifecycle(
             job.run_id,
-            JobFinished(
-                result=SubagentTurnResult(thread_id="thread-1", state=result_state, output="late result"),
-                response="late result",
-            ),
+            JobFinished(result=SubagentTurnResult(thread_id="thread-1", state=result_state, output="late result")),
         )
         await wait_for_callbacks(event_bus)
 

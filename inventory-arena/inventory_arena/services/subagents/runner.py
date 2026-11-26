@@ -64,7 +64,6 @@ class JobFinished:
     """Record a completed backend turn."""
 
     result: SubagentTurnResult
-    response: str
     response_path: str | None = None
 
 
@@ -172,10 +171,7 @@ class SubagentJobRunner:
                 return
             except OSError:
                 _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
-        _ = self._update_lifecycle(
-            run_id,
-            JobFinished(result=turn_result, response=turn_result.output, response_path=response_path),
-        )
+        _ = self._update_lifecycle(run_id, JobFinished(result=turn_result, response_path=response_path))
 
     async def _open_and_invoke(
         self, job: SubagentJob, backend: SubagentBackend,

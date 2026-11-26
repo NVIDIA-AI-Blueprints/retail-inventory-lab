@@ -78,11 +78,7 @@ def status_command(json_output: bool) -> None:
 def _build_status_report() -> StatusReport:
     """Query health and readiness without starting services."""
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config.CONFIG_FILE)
-    host = runtime_config.api.host
-    browser_host = "127.0.0.1" if host in {"0.0.0.0", "::", "[::]"} else host
-    if ":" in browser_host and not browser_host.startswith("["):
-        browser_host = f"[{browser_host}]"
-    base_url = f"http://{browser_host}:{runtime_config.api.port}"
+    base_url = runtime_config.api.local_url()
     return StatusReport(
         dashboard_url=f"{base_url}/",
         health=_read_endpoint(f"{base_url}/health"),

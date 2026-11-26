@@ -192,7 +192,6 @@ def test_append_log_encodes_keys_as_single_filenames(tmp_path: Path) -> None:
     assert (tmp_path / "..%2Frun%3Aone.jsonl").exists()
     assert log.read("../run:one") == [_activity(1)]
     assert log.read("..") == []
-    assert not log.delete("../../outside")
 
 
 def test_storage_paths_refuse_filenames_outside_the_directory(tmp_path: Path) -> None:
@@ -251,11 +250,3 @@ def test_append_log_skips_damaged_complete_lines(tmp_path: Path, caplog: pytest.
     warnings = [record.getMessage() for record in caplog.records if record.name == "inventory_arena.services.registry"]
     assert warnings == [f"Skipped 3 unreadable line(s) in {path}."]
 
-
-def test_append_log_delete_reports_whether_a_log_existed(tmp_path: Path) -> None:
-    """Deleting removes the file and a second delete is a no-op."""
-    log = AppendLog(tmp_path, record_type=SubagentActivity)
-    log.append("run-1", [_activity(1)])
-    assert log.delete("run-1") is True
-    assert log.delete("run-1") is False
-    assert log.read("run-1") == []

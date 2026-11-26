@@ -152,6 +152,22 @@ def test_api_config_uses_local_defaults() -> None:
     assert config.port == 57341
 
 
+@pytest.mark.parametrize(
+    ("host", "url"),
+    [
+        ("127.0.0.1", "http://127.0.0.1:9000/mcp-judge/"),
+        ("0.0.0.0", "http://127.0.0.1:9000/mcp-judge/"),
+        ("::", "http://[::1]:9000/mcp-judge/"),
+        ("[::]", "http://[::1]:9000/mcp-judge/"),
+        ("::1", "http://[::1]:9000/mcp-judge/"),
+        ("arena.local", "http://arena.local:9000/mcp-judge/"),
+    ],
+)
+def test_api_local_url_reaches_the_bound_api(host: str, url: str) -> None:
+    """Local clients reach a wildcard bind through the loopback address of its family."""
+    assert APIConfig(host=host, port=9000).local_url("/mcp-judge/") == url
+
+
 def test_logging_config_has_bounded_defaults() -> None:
     """File logging is bounded without requiring explicit configuration."""
     config = LoggingConfig()

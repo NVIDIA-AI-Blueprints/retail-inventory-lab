@@ -21,18 +21,6 @@ _SHUTDOWN_TIMEOUT_SECONDS = 30.0
 _LOGGER = logging.getLogger(__name__)
 
 
-def arena_mcp_url(api: config.APIConfig, path: str) -> str:
-    """Return the URL that local agent sessions use to reach one of this Arena's MCP endpoints.
-
-    A wildcard bind is reached through the loopback address of its family; an
-    IPv6 wildcard listens on IPv6 only.
-    """
-    host = {"0.0.0.0": "127.0.0.1", "::": "::1", "[::]": "::1"}.get(api.host, api.host)
-    if ":" in host and not host.startswith("["):
-        host = f"[{host}]"
-    return f"http://{host}:{api.port}{path}"
-
-
 @dataclass(frozen=True)
 class Application:
     """Own the workflow services, the stage pipeline, the Dashboard, and the MCP endpoints."""
@@ -54,7 +42,7 @@ class Application:
         subagent_service = SubagentService.from_config(
             runtime_config.subagents,
             event_bus=event_bus,
-            arena_mcp_urls={"judge": arena_mcp_url(runtime_config.api, "/mcp-judge/")},
+            arena_mcp_urls={"judge": runtime_config.api.local_url("/mcp-judge/")},
         )
         experiment_service = ExperimentService.from_config(
             experiment_config=runtime_config.experiments,

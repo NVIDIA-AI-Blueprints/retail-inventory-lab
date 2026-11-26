@@ -151,15 +151,6 @@ class AppendLog(Generic[RecordT]):
             _LOGGER.warning("Skipped %d unreadable line(s) in %s.", skipped, path)
         return records
 
-    def delete(self, key: str) -> bool:
-        """Delete one log and report whether it existed."""
-        with self._lock:
-            try:
-                self._log_path(key).unlink()
-            except FileNotFoundError:
-                return False
-            return True
-
 
 def _contained_path(directory: Path, filename: str) -> Path:
     """Join an encoded filename to a storage directory, refusing any path outside it.

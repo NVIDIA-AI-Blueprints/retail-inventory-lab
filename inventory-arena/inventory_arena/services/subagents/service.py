@@ -246,11 +246,7 @@ class SubagentService(ApplicationService):
     async def resolve_permission(self, run_id: str, permission_id: str, option_id: str) -> None:
         """Send a user's permission choice to the backend running the job."""
         job = self.get_job(run_id)
-        if job.status not in {
-            SubagentJobStatus.PENDING,
-            SubagentJobStatus.RUNNING,
-            SubagentJobStatus.WAITING,
-        } or job.thread_id is None:
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES or job.thread_id is None:
             raise SubagentPermissionError("Subagent job is not awaiting a permission decision.")
         backend = self._get_backend(job.subagent)
         await backend.resolve_permission(job.thread_id, permission_id, option_id)
@@ -379,7 +375,7 @@ class SubagentService(ApplicationService):
             )
             # Only a completed turn's metrics are kept.
             metrics = update.result.metrics if status is SubagentJobStatus.DONE else None
-            self._finish(job, status, update.response, response_path=response_path, metrics=metrics)
+            self._finish(job, status, update.result.output, response_path=response_path, metrics=metrics)
         elif isinstance(update, BackendObserved):
             # A backend failure or a restart ends the job outside a finished turn.
             self._finish(job, update.status, update.response)

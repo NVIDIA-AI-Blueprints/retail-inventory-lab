@@ -479,12 +479,10 @@ def test_project_git_defaults_track_only_final_policy_bundles(tmp_path: Path, so
     ]
 
 
-@pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
 def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fake_uv: Path,
-    retired_skill_kind: str,
 ) -> None:
     """Project updates replace bundled guidance while preserving custom skills."""
     project = tmp_path / "existing-project"
@@ -501,12 +499,6 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     custom_skill.write_text("custom\n", encoding="utf-8")
     python_skill = project / ".agents" / "skills" / "python-development"
     shutil.rmtree(python_skill)
-    retired_skill = project / ".agents" / "skills" / "operate-inventory-agent"
-    if retired_skill_kind == "symlink":
-        retired_skill.symlink_to(custom_skill.parent, target_is_directory=True)
-    else:
-        retired_skill.mkdir()
-        (retired_skill / "SKILL.md").write_text("old operations skill\n", encoding="utf-8")
 
     # A second supported harness config should be detected and repaired in the same update.
     gemini_config = project / ".gemini" / "settings.json"
@@ -525,8 +517,6 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
         ".agents", "skills", "inventory-agent-manager", "SKILL.md"
     ).read_text(encoding="utf-8")
     assert not (manager_skill / "obsolete.md").exists()
-    assert not retired_skill.exists()
-    assert not retired_skill.is_symlink()
     assert custom_skill.read_text(encoding="utf-8") == "custom\n"
     assert (python_skill / "SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
         ".agents", "skills", "python-development", "SKILL.md"

@@ -70,19 +70,19 @@ class ExperimentOperations:
 
     async def get_experiment(self, experiment_id: str) -> str:
         """Return one tracked experiment with its bounded conversation."""
-        messages = self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(alive_only=True, launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
-        return tool_response_json({**self._summary(experiment, jobs), "conversation": format_conversation(messages)})
+        return tool_response_json({
+            **self._summary(experiment, jobs), "conversation": format_conversation(experiment.messages),
+        })
 
     async def get_experiment_activity(self, experiment_id: str) -> str:
         """Return bounded conversation context and linked worker summaries, oldest first."""
-        messages = self._experiments.get_messages(experiment_id)
         experiment = self._experiments.get(experiment_id)
         jobs = self._subagents.list_jobs(launch_metadata={EXPERIMENT_ID_METADATA_KEY: experiment_id})
         return tool_response_json({
             "experiment": self._summary(experiment, jobs),
-            "conversation": format_conversation(messages),
+            "conversation": format_conversation(experiment.messages),
             # Job snapshots and raw finals would repeat the full conversation.
             # Individual results remain available through get_subagent_job.
             "jobs": [

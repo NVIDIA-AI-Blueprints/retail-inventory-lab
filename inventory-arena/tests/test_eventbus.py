@@ -102,15 +102,6 @@ def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) 
     assert "do not log this" not in caplog.text
 
 
-def test_assistant_event_returns_text_payload_values() -> None:
-    """AssistantEvent normalizes optional text payload access."""
-    event = _ExperimentNew({"name": "baseline", "empty": "", "count": 1})
-
-    assert event.text_value("name") == "baseline"
-    assert event.text_value("empty", "fallback") == "fallback"
-    assert event.text_value("count") is None
-
-
 def test_event_bus_fires_glob_listeners() -> None:
     """EventBus delivers events to listeners for a matching topic glob."""
 

@@ -84,7 +84,7 @@ class RunActivity:
             # Whitespace between streamed chunks is part of the text, but alone it
             # cannot start a new entry.
             items = self._items.get(run_id)
-            continues_text = bool(items) and items is not None and items[-1].kind is SubagentActivityKind.ASSISTANT
+            continues_text = bool(items and items[-1].kind is SubagentActivityKind.ASSISTANT)
             if not update.message or (not update.message.strip() and not continues_text):
                 return
             message = update.message

@@ -284,8 +284,7 @@ class ExperimentService(ApplicationService):
             raise ExperimentActionRejectedError(
                 f"Cannot delete experiment {experiment_id} while jobs are active: {run_ids}."
             )
-        if not self._registry.delete(experiment_id):
-            raise ExperimentNotFoundError(experiment_id)
+        self._registry.delete(experiment_id)
         self._publish(ExperimentDeleted(experiment.to_dict()))
         _LOGGER.info("Deleted experiment record %s without removing artifacts.", experiment_id)
         return experiment
@@ -325,17 +324,6 @@ class ExperimentService(ApplicationService):
             return current
         _LOGGER.info("Updated experiment %s metadata.", experiment_id)
         return self._save(experiment_id, name=next_name, parent_id=next_parent_id)
-
-    def update_plan(self, experiment_id: str, markdown: str) -> Experiment:
-        """Replace an active experiment plan with normalized Markdown."""
-        current = self.get(experiment_id)
-        plan = markdown.strip()
-        if not plan:
-            raise ExperimentActionRejectedError("Experiment plan must not be empty.")
-        if self.read_artifact(current.plan_md_path) == plan:
-            return current
-        self.artifact_path(current.plan_md_path).write_text(f"{plan}\n", encoding="utf-8")
-        return self._save(experiment_id)
 
     def list_statuses(self) -> list[ExperimentStatusDetail]:
         """Return ordered lifecycle status metadata."""

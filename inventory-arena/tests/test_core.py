@@ -11,7 +11,6 @@ from pathlib import Path
 import pytest
 
 from inventory_arena import core
-from inventory_arena.config import APIConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 
 
@@ -60,22 +59,6 @@ def _application(calls: list[str]) -> core.Application:
             lambda event, selected=service: close_service(event, selected),  # type: ignore[arg-type,misc]
         )
     return application
-
-
-@pytest.mark.parametrize(
-    ("host", "url"),
-    [
-        ("127.0.0.1", "http://127.0.0.1:9000/mcp-judge/"),
-        ("0.0.0.0", "http://127.0.0.1:9000/mcp-judge/"),
-        ("::", "http://[::1]:9000/mcp-judge/"),
-        ("[::]", "http://[::1]:9000/mcp-judge/"),
-        ("::1", "http://[::1]:9000/mcp-judge/"),
-        ("arena.local", "http://arena.local:9000/mcp-judge/"),
-    ],
-)
-def test_arena_mcp_urls_reach_the_bound_api(host: str, url: str) -> None:
-    """Local sessions reach a wildcard bind through the loopback address of its family."""
-    assert core.arena_mcp_url(APIConfig(host=host, port=9000), "/mcp-judge/") == url
 
 
 def test_bootstrap_wires_services_and_the_judge_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
