@@ -82,22 +82,8 @@ class SubagentService(ApplicationService):
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
 
-        # Initialize and create the activity log to store subagent traces.
-        self._activity: RunActivity = RunActivity(
-            registry.path / _ACTIVITY_LOG_DIR, on_waiting=self._set_waiting, event_bus=event_bus,
-        )
-
+        # Initialize run execution: tasks, the runner, and restart reconciliation.
         self._task_manager: RunTaskManager = RunTaskManager()
-        # Set first by shutdown; afterwards no dispatch may start backend work.
-        self._closing: bool = False
-        # Reject external cache destinations before starting any backend.
-        for backend in self._backends.values():
-            if backend.response_cache is not None:
-                resolve_project_path(root, backend.response_cache)
-        for subagent_name, backend in self._backends.items():
-            backend.set_workspace_root(root)
-            # Each backend reports its agents' activity straight to the run activity.
-            backend.set_activity_sink(partial(self._activity.record, subagent_name))
         self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             experiment_jobs=lambda experiment_id: self.list_jobs(launch_metadata={"experiment_id": experiment_id}),
@@ -112,6 +98,22 @@ class SubagentService(ApplicationService):
             update_lifecycle=self._update_lifecycle,
             runner=self._runner,
         )
+
+        # Initialize and create the activity log to store subagent traces.
+        self._activity: RunActivity = RunActivity(
+            registry.path / _ACTIVITY_LOG_DIR, on_waiting=self._set_waiting, event_bus=event_bus,
+        )
+
+        # Set first by shutdown; afterwards no dispatch may start backend work.
+        self._closing: bool = False
+
+        # Prepare each backend; external cache destinations are rejected before any backend starts.
+        for subagent_name, backend in self._backends.items():
+            if backend.response_cache is not None:
+                resolve_project_path(root, backend.response_cache)
+            backend.set_workspace_root(root)
+            # Each backend reports its agents' activity straight to the run activity.
+            backend.set_activity_sink(partial(self._activity.record, subagent_name))
 
     @classmethod
     @override
