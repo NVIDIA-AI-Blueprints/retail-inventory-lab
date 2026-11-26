@@ -48,12 +48,11 @@ _TaskResult = TypeVar("_TaskResult")
 
 
 class _ProcessRecord(BaseModel):
-    """Persist launch ownership before recording a process or its exit code."""
+    """Persist a launch before its process starts and the process's exit code once it has exited."""
 
     model_config = ConfigDict(extra="forbid")
 
     request: EvaluationRequest
-    phase: Literal["launching", "running", "exited", "cancelled", "failed"] = "launching"
     return_code: int | None = None
 
 
@@ -153,14 +152,12 @@ class EvaluationProcessBackend:
                 # an attempted launch even if the process ID was never saved.
                 self._write_record(thread_id, record)
                 if thread_id in self._cancelled_threads or self._closed:
-                    return self._cancelled_result(thread_id, record)
-                await self._launch(thread_id, record)
+                    return self._cancelled_result(thread_id, request)
+                await self._launch(thread_id, request)
             self._emit(thread_id, "Evaluation command started")
-            return_code = await self._processes[thread_id].wait()
-            record.return_code = return_code
+            record.return_code = await self._processes[thread_id].wait()
             if thread_id in self._cancelled_threads:
-                return self._cancelled_result(thread_id, record)
-            record.phase = "exited"
+                return self._cancelled_result(thread_id, request)
             # Save the exit code before publishing stdout as the final message.
             # Recovery can finish this handoff without executing the script twice.
             self._write_record(thread_id, record)
@@ -168,13 +165,9 @@ class EvaluationProcessBackend:
             self._emit(thread_id, "Evaluation completed" if result.state == "completed" else "Evaluation failed")
             return result
         except asyncio.CancelledError:
-            # Persist cancellation before cleanup can yield to another task.
             self._cancelled_threads.add(thread_id)
-            self._cancelled_result(thread_id, record)
             raise
         except Exception as error:
-            record.phase = "failed"
-            self._write_record(thread_id, record)
             return SubagentTurnResult(
                 thread_id=thread_id,
                 state="failed",
@@ -191,7 +184,6 @@ class EvaluationProcessBackend:
                         await asyncio.shield(cleanup)
                     except asyncio.CancelledError:
                         self._cancelled_threads.add(thread_id)
-                        self._cancelled_result(thread_id, record)
                         await _await_cleanup(cleanup)
                         raise
             finally:
@@ -219,16 +211,13 @@ class EvaluationProcessBackend:
             except (OSError, ValueError) as error:
                 reason += f" Its process record could not be read: {error}"
             else:
-                if record.phase == "exited":
+                if record.return_code is not None:
                     # A recorded exit code and captured stdout complete the run without rerunning project code.
                     return SubagentReconciliation(
                         action=SubagentReconciliationAction.COMPLETE,
                         reason="Evaluation process exited; its captured response was recovered.",
                         result=self._completed_result(job.thread_id, record),
                     )
-                # Preserve an interrupted attempt for review and a fresh dispatch.
-                record.phase = "cancelled"
-                self._write_record(job.thread_id, record)
         return SubagentReconciliation(action=SubagentReconciliationAction.INTERRUPT, reason=reason)
 
     async def stop(self, thread_id: str) -> None:
@@ -239,11 +228,8 @@ class EvaluationProcessBackend:
         self._cancelled_threads.add(thread_id)
         async with self._lock(thread_id):
             process = self._processes.get(thread_id)
-            if process is None:
-                return
-            record = self._read_record(thread_id)
-            self._cancelled_result(thread_id, record)
-            await _stop_process_group(process)
+            if process is not None:
+                await _stop_process_group(process)
 
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
         """Reject interactive permissions because evaluation has no agent."""
@@ -282,9 +268,8 @@ class EvaluationProcessBackend:
         for path in (request.run_dir_path, request.src_dir_path, request.log_path, request.response_path):
             resolve_project_path(self._workspace_root, path)
 
-    async def _launch(self, thread_id: str, record: _ProcessRecord) -> None:
+    async def _launch(self, thread_id: str, request: EvaluationRequest) -> None:
         """Launch under the thread lock and retain ownership during cancellation."""
-        request = record.request
         run_directory = Path(os.path.abspath(self._workspace_root / request.run_dir_path))
         src_directory = Path(os.path.abspath(self._workspace_root / request.src_dir_path))
         argv = [*request.runner, str(run_directory), str(src_directory)]
@@ -317,13 +302,10 @@ class EvaluationProcessBackend:
                 # The OS may already have created the process. Obtain its handle
                 # before propagating cancellation so the caller can stop it.
                 self._cancelled_threads.add(thread_id)
-                self._cancelled_result(thread_id, record)
                 process = await _await_cleanup(launch)
                 self._processes[thread_id] = process
                 raise
         self._processes[thread_id] = process
-        record.phase = "running"
-        self._write_record(thread_id, record)
 
     def _completed_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
         """Return stdout and its metrics on success, or why the evaluation failed.
@@ -367,14 +349,12 @@ class EvaluationProcessBackend:
             )
         return SubagentTurnResult(thread_id=thread_id, state="completed", output=output, metrics=metrics)
 
-    def _cancelled_result(self, thread_id: str, record: _ProcessRecord) -> SubagentTurnResult:
-        """Persist cancellation before any asynchronous process cleanup."""
-        record.phase = "cancelled"
-        self._write_record(thread_id, record)
+    def _cancelled_result(self, thread_id: str, request: EvaluationRequest) -> SubagentTurnResult:
+        """Describe a cancelled turn."""
         return SubagentTurnResult(
             thread_id=thread_id,
             state="cancelled",
-            output=f"Evaluation command was cancelled. Log: {record.request.log_path.as_posix()}.",
+            output=f"Evaluation command was cancelled. Log: {request.log_path.as_posix()}.",
         )
 
     def _state_path(self, thread_id: str) -> Path:

@@ -168,7 +168,6 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
     assert "worker finished" in (tmp_path / "evaluation.log").read_text()
     record_path = tmp_path / ".arena/evaluation-processes" / thread_id / "state.json"
     record = json.loads(record_path.read_text())
-    assert record["phase"] == "exited"
     assert record["return_code"] == 0
 
 
@@ -367,8 +366,7 @@ def test_evaluation_backend_stops_worker_and_children(
             assert (await task).state == "cancelled"
         await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
         assert not backend._processes
-        record = backend._read_record(thread_id)
-        assert record.phase == "cancelled"
+        assert backend._read_record(thread_id).return_code is None
 
     asyncio.run(run())
 
@@ -400,7 +398,7 @@ def test_evaluation_backend_stops_owned_process_after_input_path_escapes(
 
             assert (await task).state == "cancelled"
             await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
-            assert backend._read_record(thread_id).phase == "cancelled"
+            assert backend._read_record(thread_id).return_code is None
         finally:
             if not task.done():
                 task.cancel()
@@ -438,7 +436,7 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
             await _wait_for(lambda: thread_id in backend._cancelled_threads)
         else:
             task.cancel()
-            await _wait_for(lambda: backend._read_record(thread_id).phase == "cancelled")
+            await _wait_for(lambda: thread_id in backend._cancelled_threads)
             if operation == "cancel-twice":
                 task.cancel()
         release.set()
@@ -449,8 +447,7 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
             with pytest.raises(asyncio.CancelledError):
                 await task
         assert not backend._processes
-        record = backend._read_record(thread_id)
-        assert record.phase == "cancelled"
+        assert backend._read_record(thread_id).return_code is None
 
     asyncio.run(run())
 
@@ -470,7 +467,6 @@ def test_evaluation_backend_reconcile_does_not_replay_submitted_command(
         await backend.prompt(thread_id, request.model_dump_json())
         if not recorded_exit:
             record = backend._read_record(thread_id)
-            record.phase = "running"
             record.return_code = None
             backend._write_record(thread_id, record)
         restarted = _backend(tmp_path)
@@ -536,30 +532,30 @@ def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp
     asyncio.run(run())
 
 
-def test_evaluation_backend_interrupts_submitted_legacy_request(tmp_path: Path) -> None:
-    """An older native CLI request cannot be interpreted or replayed as a generic runner."""
+@pytest.mark.parametrize("damaged", [True, False], ids=["damaged", "other-request"])
+def test_evaluation_backend_interrupts_when_the_process_record_cannot_be_trusted(
+    tmp_path: Path, damaged: bool,
+) -> None:
+    """Recovery never completes a job from a record that is unreadable or belongs to another request."""
     backend = _backend(tmp_path)
-    legacy_request = {
-        "argv": ["uv", "run", "python", "-m", "inventory_lab.evaluation"],
-        "request_id": "legacy-request",
-        "result_path": "legacy/evaluation.json",
-        "log_path": "legacy.log",
-    }
+    request = _request(tmp_path)
+    other = request.model_copy(update={"request_id": "another-request"})
+    content = "{" if damaged else evaluation_module._ProcessRecord(request=other, return_code=0).model_dump_json()
 
     async def run() -> None:
-        """Retain the interruption boundary when a saved sidecar uses the old schema."""
         thread_id = await backend.new()
         state_path = backend._state_path(thread_id)
         state_path.parent.mkdir(parents=True)
-        state_path.write_text(json.dumps({"request": legacy_request, "phase": "running"}), encoding="utf-8")
+        state_path.write_text(content, encoding="utf-8")
         decision = await backend.reconcile(
             SubagentJob(
                 subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=json.dumps(legacy_request),
+                submission_started=True, prompt=request.model_dump_json(),
             )
         )
         assert decision.action is SubagentReconciliationAction.INTERRUPT
         assert "process record could not be read" in decision.reason
+        assert ("Invalid JSON" if damaged else "does not match the managed job") in decision.reason
         assert not backend._processes
 
     asyncio.run(run())
