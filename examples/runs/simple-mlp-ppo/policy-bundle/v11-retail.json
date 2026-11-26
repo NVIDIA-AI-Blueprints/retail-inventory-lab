@@ -1,7 +1,0 @@
-{
-  "enabled": true,
-  "horizon": 3,
-  "delay_price": 0.5,
-  "compress_far": false,
-  "reserve": false
-}

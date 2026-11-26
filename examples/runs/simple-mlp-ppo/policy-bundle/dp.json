@@ -1,9 +1,0 @@
-{
-  "unit_cost": 0.7,
-  "alternate_mode": "none",
-  "quantity_scale": 1.0,
-  "inventory_bias_days": 0.0,
-  "allocation": "pair",
-  "interpolate_available": true,
-  "scale_values": false
-}
