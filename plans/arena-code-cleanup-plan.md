@@ -216,10 +216,11 @@ or reduction target by line count is required.
 | `lifecycle.py` | Pure rules that produce an updated job and explicit effects from a lifecycle update. Extract only after activity and session work clarifies the remaining coupling. |
 | `service.py` | Public methods, registry access, lifecycle persistence and event publication. |
 
-Retain the existing `runner.py`, `reconciler.py`, `task_manager.py`, and backend
-boundaries. `runner.py` owns each run's session: it opens it (new, resumed, or
-isolated, with any Arena MCP credential), invokes the backend, and releases the
-session before the run's end is recorded. Do not introduce another scheduler,
+Retain the existing `runner.py`, `reconciler.py`, and backend boundaries.
+`runner.py` owns each run's task and session: it starts and tracks the task,
+opens the session (new, resumed, or isolated, with any Arena MCP credential),
+invokes the backend, and releases the session before the run's end is
+recorded. The former `task_manager.py` is folded into it. Do not introduce another scheduler,
 recovery coordinator, or public service.
 
 `RunActivity` owns the activity append log, its caches and flush timers, the

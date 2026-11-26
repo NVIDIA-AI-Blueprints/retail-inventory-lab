@@ -230,12 +230,13 @@ requests; a permission request makes the job `WAITING` through the subagent
 service. When a run ends, closing it saves its remaining activity and unlinks
 its thread.
 
-The service selects a backend from its dictionary and passes it into the
-scheduled runner coroutine, which holds one of the shared capacity slots for
-the whole run. The three runner boxes below are concurrent calls on one
-`SubagentJobRunner` instance. Each ACP backend instance has its own
-client and one adapter subprocess that serves all of its sessions. The adapter
-leads its own process group. Arena bounds the adapter's start (300 seconds,
+The service selects a backend from its dictionary and asks the runner to start
+the run with it. The runner starts one asyncio task per run, tracks it until it
+ends, and cancels it for `stop_run` or shutdown; each run holds one of the
+shared capacity slots for its whole length. The three task boxes below are
+concurrent runs on one `SubagentJobRunner` instance. Each ACP backend instance
+has its own client and one adapter subprocess that serves all of its sessions.
+The adapter leads its own process group. Arena bounds the adapter's start (300 seconds,
 enough for a first `npx -y` download) and each request that creates, loads, or
 configures a session (60 seconds), and reports failures with the adapter's
 stderr; a prompt has no time limit. When the adapter exits or its connection is
@@ -255,11 +256,11 @@ flowchart TB
     Registry[("registry.Registry")]
     ActivityLog[("registry.AppendLog")]
     Backends["backend dict"]
-    Tasks["task_manager.RunTaskManager"]
+    Runner["runner.SubagentJobRunner"]
 
-    Runner1["runner.SubagentJobRunner<br/>task 1"]
-    Runner2["runner.SubagentJobRunner<br/>task 2"]
-    Runner3["runner.SubagentJobRunner<br/>task 3"]
+    Run1["run task 1"]
+    Run2["run task 2"]
+    Run3["run task 3"]
 
     ACP1["acp.backend.ACPSubagentBackend<br/>developer"]
     ACP2["acp.backend.ACPSubagentBackend<br/>judge"]
@@ -276,19 +277,19 @@ flowchart TB
     Activity -->|appends and reads run activity| ActivityLog
     Activity -->|reports permission waiting| Service
     Service -->|owns and selects from| Backends
-    Service -->|schedules work with selected backend| Tasks
+    Service -->|starts and cancels runs with the selected backend| Runner
 
-    Tasks -->|runs coroutine| Runner1
-    Tasks -->|runs coroutine| Runner2
-    Tasks -->|runs coroutine| Runner3
+    Runner -->|tracks| Run1
+    Runner -->|tracks| Run2
+    Runner -->|tracks| Run3
 
     Backends -->|contains| ACP1
     Backends -->|contains| ACP2
     Backends -->|contains| Eval
 
-    Runner1 -->|opens session, invokes, releases| ACP1
-    Runner2 -->|opens session, invokes, releases| ACP2
-    Runner3 -->|opens session, invokes, releases| Eval
+    Run1 -->|opens session, invokes, releases| ACP1
+    Run2 -->|opens session, invokes, releases| ACP2
+    Run3 -->|opens session, invokes, releases| Eval
 
     ACP1 & ACP2 & Eval -->|report activity by thread| Activity
 

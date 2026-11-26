@@ -104,6 +104,28 @@ class SubagentJobRunner:
         self._arena_mcp_urls: dict[str, str] = dict(arena_mcp_urls or {})
         # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
         self._credentials: dict[str, str] = {}
+        # The task of each run that has not finished yet.
+        self._tasks: dict[str, asyncio.Task[None]] = {}
+
+    def start(self, run_id: str, backend: SubagentBackend) -> None:
+        """Start a run's task without waiting for it; the task is tracked until it finishes."""
+        task = asyncio.create_task(self.run_job(run_id, backend))
+        self._tasks[run_id] = task
+        task.add_done_callback(lambda _task: self._tasks.pop(run_id, None))
+
+    async def cancel(self, run_id: str) -> None:
+        """Cancel a run's task, if it has one, and wait until the task has ended."""
+        task = self._tasks.get(run_id)
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def cancel_all(self) -> None:
+        """Cancel every run's task and wait until all of them have ended."""
+        tasks = tuple(self._tasks.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     def credential_owner(self, token: str | None) -> str | None:
         """Return the run whose session holds an Arena MCP credential, if any."""

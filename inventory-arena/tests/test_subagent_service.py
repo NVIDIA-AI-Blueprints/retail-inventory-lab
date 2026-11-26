@@ -1817,6 +1817,29 @@ def test_failed_isolated_session_fails_its_run_without_exposing_the_credential(
         asyncio.run(scenario())
 
 
+def test_the_runner_tracks_each_run_task_until_it_ends(tmp_path: Path) -> None:
+    """A finished run's task is dropped, and shutdown cancels the rest and leaves their jobs alive."""
+
+    async def scenario() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        finished = await _dispatch(service)
+        backend.finish_prompt.set()
+        await _wait_for_job(service, finished.run_id)
+        await asyncio.sleep(0)
+        assert service._runner._tasks == {}
+
+        backend.finish_prompt.clear()
+        held = await _dispatch(service, experiment_id="experiment-2")
+        assert list(service._runner._tasks) == [held.run_id]
+        await service.stop_all()
+
+        assert service._runner._tasks == {}
+        assert service.get_job(held.run_id).status is SubagentJobStatus.RUNNING
+
+    asyncio.run(scenario())
+
+
 def test_stop_run_stops_a_scheduled_run_through_its_thread(tmp_path: Path) -> None:
     """Stopping a running run cancels its backend turn and waits for the job to end."""
 

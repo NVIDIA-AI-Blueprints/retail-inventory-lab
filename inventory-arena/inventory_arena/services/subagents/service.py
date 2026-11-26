@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import secrets
 from collections.abc import Mapping, Sequence
@@ -44,7 +43,6 @@ from .runner import (
     job_event_payload,
     remove_session_dir,
 )
-from .task_manager import RunTaskManager
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVITY_LOG_DIR = "activity"
@@ -82,8 +80,7 @@ class SubagentService(ApplicationService):
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
 
-        # Initialize run execution: tasks, the runner, and restart reconciliation.
-        self._task_manager: RunTaskManager = RunTaskManager()
+        # Initialize run execution: the runner and restart reconciliation.
         self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             experiment_jobs=lambda experiment_id: self.list_jobs(launch_metadata={"experiment_id": experiment_id}),
@@ -166,9 +163,12 @@ class SubagentService(ApplicationService):
         """
         self._closing = True
         _LOGGER.info("Stopping subagent tasks and %d backends.", len(self._backends))
+
+        # Flush all pending activity file writes.
         self._activity.flush_all()
         try:
-            await self._task_manager.cancel_all()
+            # Cancel all running tasks and close all backends.
+            await self._runner.cancel_all()
             for backend in self._backends.values():
                 await backend.close()
         finally:
@@ -285,6 +285,8 @@ class SubagentService(ApplicationService):
         """
         if self._closing:
             raise SubagentNotConnectedError(_CLOSING_MESSAGE)
+
+        # Validate project paths and build the launch metadata before scheduling the run.
         backend = self._get_backend(subagent_name)
         metadata = {**(launch_metadata or {}), "experiment_id": experiment_id}
         paths = {"run_dir": run_dir, "src_dir": src_dir, "report_path": report_path, "plan_path": plan_path}
@@ -296,7 +298,11 @@ class SubagentService(ApplicationService):
         if backend.arena_mcp is not None:
             # A server name of the run's own, which no server from the agent's configuration can take.
             metadata["arena_mcp_server"] = f"arena_{backend.arena_mcp}_{secrets.token_hex(4)}"
+
+        # Prepare the prompt.
         prompt = backend.prepare_prompt(metadata)
+
+        # Create and save the job.
         job = SubagentJob(
             subagent=subagent_name,
             prompt=prompt,
@@ -305,9 +311,13 @@ class SubagentService(ApplicationService):
             submission_started=False,
         )
         self._registry.save(job)
+
+        # Publish the job scheduled event if an event bus is configured.
         if self._event_bus is not None:
             JobScheduled(job_event_payload(job)).publish(self._event_bus)
-        self._task_manager.schedule(job.run_id, self._runner.run_job(job.run_id, backend))
+
+        # Schedule the job run.
+        self._runner.start(job.run_id, backend)
         _LOGGER.info("Scheduled subagent job %s for %s.", job.run_id, subagent_name)
         return job
 
@@ -323,10 +333,7 @@ class SubagentService(ApplicationService):
             return
         if job.submission_started and job.thread_id is not None:
             await self._get_backend(job.subagent).stop(job.thread_id)
-        if self._task_manager.owns(run_id):
-            task = self._task_manager[run_id]
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+        await self._runner.cancel(run_id)
         job = self.get_job(run_id)
         if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
             self._finish(job, SubagentJobStatus.CANCELLED, f"cancelled by stop_run for {run_id}")
@@ -341,9 +348,12 @@ class SubagentService(ApplicationService):
         The first ending wins: a run that already ended ignores later updates,
         and whoever ended it published its end.
         """
+        # Ignore updates for a run that already ended.
         job = self.get_job(run_id)
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return job
+
+        # Record the run's session thread and route that thread's activity to the run.
         if isinstance(update, SessionOpened):
             job.thread_id = update.thread_id
             if update.messages is not None:
@@ -352,6 +362,8 @@ class SubagentService(ApplicationService):
             self._registry.save(job)
             self._activity.link(job.subagent, update.thread_id, run_id)
             return job
+
+        # End the run with its finished turn's result.
         if isinstance(update, JobFinished):
             status = _job_status_from_turn_state(update.result.state)
             root = self._workspace_root
@@ -367,6 +379,7 @@ class SubagentService(ApplicationService):
             # A backend failure or a restart ends the job outside a finished turn.
             self._finish(job, update.status, update.response)
         else:
+            # Mark the run as running, or as waiting for a permission choice.
             previous_status = job.status
             if isinstance(update, SubmissionStarted):
                 job.submission_started = True
@@ -378,11 +391,15 @@ class SubagentService(ApplicationService):
             job.started_at = job.started_at or now
             job.updated_at = now
             self._registry.save(job)
+
+            # Publish the start once, when the run leaves PENDING.
             if previous_status is SubagentJobStatus.PENDING and self._event_bus is not None:
                 JobStart(job_event_payload(job)).publish(self._event_bus)
             if job.status is not previous_status:
                 _LOGGER.info("Subagent job %s is %s.", run_id, job.status.value)
             return job
+
+        # Publish the run's end.
         self._publish_job_terminal(job)
         _LOGGER.info("Subagent job %s ended with status %s.", run_id, job.status.value)
         return job
