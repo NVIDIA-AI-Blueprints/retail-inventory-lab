@@ -9,7 +9,6 @@ import asyncio
 import logging
 from collections import deque
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -108,7 +107,6 @@ class SubagentService(ApplicationService):
         # in this process, which is the only one that can deliver a choice.
         self._pending_permissions_by_run: dict[str, dict[str, SubagentActivity]] = {}
         self._activity_flush_handles: dict[str, asyncio.TimerHandle] = {}
-        self._published_job_terminal_run_ids: set[str] = set()
         # Set first by shutdown; afterwards no dispatch may start backend work.
         self._closing: bool = False
         # Reject external cache destinations before starting any backend.
@@ -167,8 +165,6 @@ class SubagentService(ApplicationService):
         Every session directory that an ended run recorded is deleted,
         including those a crash left behind.
         """
-        if self._started:
-            return
         stats = await self._reconciler.reconcile()
         await self._sessions.wait()
         self._sessions.remove_leftovers(self._registry.list_all())
@@ -306,16 +302,11 @@ class SubagentService(ApplicationService):
         """Return the live run that an Arena MCP credential belongs to, if any.
 
         A credential is valid in this process only, from just before its run's
-        session is created until the run ends; any other value resolves to
-        ``None``. Resolution takes no lock, so it never waits on dispatch.
+        session is created until the run ends, when it is revoked; any other
+        value resolves to ``None``. Resolution takes no lock, so it never waits
+        on dispatch.
         """
-        run_id = self._sessions.resolve(token)
-        if run_id is None:
-            return None
-        job = self._registry.get(run_id)
-        if job is None or job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            return None
-        return run_id
+        return self._sessions.resolve(token)
 
     async def dispatch(
         self,
@@ -438,8 +429,7 @@ class SubagentService(ApplicationService):
             # Release everything first: saving the failed job can fail too.
             self._sessions.revoke(run_id)
             await self._sessions.release_session(backend, subagent_name, thread_id, session.directory)
-            with suppress(Exception):
-                await self._end_unscheduled(run_id, SubagentJobStatus.FAIL, reason)
+            await self._end_unscheduled(run_id, SubagentJobStatus.FAIL, reason)
             if self._closing:
                 # Shutdown may have closed the backend while it created this session.
                 await backend.close()
@@ -459,10 +449,8 @@ class SubagentService(ApplicationService):
         return self.get_job(job.run_id)
 
     async def _end_unscheduled(self, run_id: str, status: SubagentJobStatus, reason: str) -> None:
-        """End a run that was never scheduled and wait until its resources are released."""
+        """End a live run that was never scheduled and wait until its resources are released."""
         job = self.get_job(run_id)
-        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            return
         cleanup = self._finish(job, status, reason)
         if cleanup is not None:
             await asyncio.gather(cleanup, return_exceptions=True)
@@ -497,6 +485,7 @@ class SubagentService(ApplicationService):
             return
         backend = self._get_backend(job.subagent)
         key = (job.subagent, job.thread_id)
+        stopped = False
         cleanup: asyncio.Task[None] | None = None
         # Serialize stopping with dispatches that resume the same thread.
         async with self._thread_dispatch_locks.setdefault(key, asyncio.Lock()):
@@ -506,6 +495,7 @@ class SubagentService(ApplicationService):
             await backend.stop(job.thread_id)
             job = self.get_job(run_id)
             if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                stopped = True
                 cleanup = self._finish(job, SubagentJobStatus.CANCELLED, reason)
                 # The backend has stopped, so the run's local watcher is no longer needed.
                 self._task_manager.cancel(run_id)
@@ -518,7 +508,9 @@ class SubagentService(ApplicationService):
         if cleanup is not None:
             # Isolated sessions end with their runs; release them before reporting the stop.
             await asyncio.gather(cleanup, return_exceptions=True)
-        self._publish_job_terminal(job)
+        if stopped:
+            # A run that ended on its own while the backend stopped was published by its runner.
+            self._publish_job_terminal(job)
         _LOGGER.info("Stopped subagent job %s.", run_id)
 
     ## JOB STATE UPDATE CALLBACK FOR THE JOB RUNNER
@@ -526,17 +518,12 @@ class SubagentService(ApplicationService):
     def _update_lifecycle(self, run_id: str, update: SubagentLifecycleUpdate) -> SubagentJob:
         """Persist one lifecycle update and publish its resulting event.
 
-        The first ending wins: a run that already ended keeps its result, and
-        a later ending only makes sure that its end was published.
+        The first ending wins: a run that already ended ignores later updates,
+        and whoever ended it published its end.
         """
         job = self.get_job(run_id)
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            if isinstance(update, (JobFinished, BackendObserved)):
-                self._publish_job_terminal(job)
             return job
-        if job.thread_id is not None:
-            self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
-
         if isinstance(update, JobFinished):
             status = _job_status_from_turn_state(update.result.state)
             root = self._workspace_root
@@ -600,10 +587,9 @@ class SubagentService(ApplicationService):
         return self._sessions.release(self._backends.get(job.subagent), job)
 
     def _publish_job_terminal(self, job: SubagentJob) -> None:
-        """Publish one terminal event per job for this service process."""
-        if self._event_bus is None or job.run_id in self._published_job_terminal_run_ids:
+        """Publish a job's end; only the code that ended the job publishes it."""
+        if self._event_bus is None:
             return
-        self._published_job_terminal_run_ids.add(job.run_id)
         event_type = JobCancelled if job.status is SubagentJobStatus.CANCELLED else JobEnd
         event_type(job_event_payload(job)).publish(self._event_bus)
 
@@ -618,23 +604,14 @@ class SubagentService(ApplicationService):
         """Associate backend activity with its active job and publish it."""
         run_id = self._active_runs_by_thread.get((subagent_name, thread_id))
         if run_id is None:
-            active_jobs = [
-                job
-                for job in self._registry.list_all()
-                if job.subagent == subagent_name
-                and job.thread_id == thread_id
-                and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES
-            ]
-            if not active_jobs:
-                return
-            run_id = max(active_jobs, key=lambda job: job.created_at).run_id
-            self._active_runs_by_thread[(subagent_name, thread_id)] = run_id
+            # Nothing runs on this thread, for example while a resumed session replays its history.
+            return
 
         if update.kind is SubagentActivityKind.ASSISTANT:
             # Whitespace between streamed chunks is part of the text, but alone it
             # cannot start a new entry.
             items = self._activity_by_run.get(run_id)
-            continues_text = items is not None and bool(items) and items[-1].kind is SubagentActivityKind.ASSISTANT
+            continues_text = bool(items) and items is not None and items[-1].kind is SubagentActivityKind.ASSISTANT
             if not update.message or (not update.message.strip() and not continues_text):
                 return
             message = update.message
@@ -736,10 +713,12 @@ class SubagentService(ApplicationService):
             ]
 
         for part in messages:
+            # A run reports activity in one process only, so the counter lives in memory.
+            sequence = self._activity_sequences[run_id] = self._activity_sequences.get(run_id, 0) + 1
             activity = SubagentActivity(
                 run_id=run_id,
                 thread_id=thread_id,
-                sequence=self._next_activity_sequence(run_id),
+                sequence=sequence,
                 kind=update.kind,
                 message=part,
                 tool_call_id=update.tool_call_id,
@@ -750,12 +729,6 @@ class SubagentService(ApplicationService):
             items.append(activity)
             changed.append(activity)
         return changed
-
-    def _next_activity_sequence(self, run_id: str) -> int:
-        """Return a run's next activity sequence; a run reports activity in one process only."""
-        sequence = self._activity_sequences.get(run_id, 0) + 1
-        self._activity_sequences[run_id] = sequence
-        return sequence
 
     def _create_job(
         self,
@@ -768,7 +741,6 @@ class SubagentService(ApplicationService):
         session_dir: str | None = None,
     ) -> SubagentJob:
         """Create and persist a pending subagent job."""
-        now = datetime.now(UTC)
         job = SubagentJob(
             subagent=subagent_name,
             thread_id=thread_id,
@@ -777,8 +749,6 @@ class SubagentService(ApplicationService):
             launch_metadata=launch_metadata,
             submission_started=False,
             session_dir=session_dir,
-            created_at=now,
-            updated_at=now,
         )
         self._registry.save(job)
         return job

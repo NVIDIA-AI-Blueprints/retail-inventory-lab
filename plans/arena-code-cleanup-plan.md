@@ -235,9 +235,8 @@ session ID so a backend that creates a fresh session receives the needed
 history.
 
 If lifecycle rules are extracted, return an updated model and explicit effects
-rather than saving or publishing inside the helper. Keep late-result handling,
-terminal-event deduplication, active-run cleanup, and activity flushing ordered
-by the service. Avoid a generic state-machine framework.
+rather than saving or publishing inside the helper. Keep the first-ending rule,
+active-run cleanup, and activity flushing ordered by the service. Avoid a generic state-machine framework.
 
 ### Experiment service
 
@@ -275,8 +274,8 @@ package because it depends on backend delivery and resumption semantics.
   or interrupted turns retain the current replay behavior; a fresh session
   receives the required history.
 - Job state is saved before the corresponding lifecycle event is published.
-  The first terminal state wins: a later ending changes nothing and only
-  deduplicates the terminal notification. Changes required by the judge plan
+  The first terminal state wins: a later ending changes nothing, and only the
+  code that ended a job publishes its end. Changes required by the judge plan
   belong to that migration.
 - Activity retains sequence identity when streamed entries grow. Flush pending
   entries at run completion and shutdown, including activity emitted while

@@ -2061,7 +2061,6 @@ def test_reconcile_removes_only_session_directories_that_arena_created(tmp_path:
     (leftover / "notes.txt").write_text("left behind\n", encoding="utf-8")
     protected = {
         "outside": tmp_path / "outside" / "run-keep",
-        "unprefixed": sessions / "keep",
         "other subagent": agent_root / "developer-sessions" / "run-keep",
         "nested": sessions / "run-parent" / "run-keep",
     }

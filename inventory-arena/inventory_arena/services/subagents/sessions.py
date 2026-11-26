@@ -148,36 +148,20 @@ def _create_session_dir(subagent_name: str) -> Path:
     """Create a private, empty working directory for one isolated session."""
     root = _session_root(subagent_name)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.stat().st_mode & 0o077:
-        root.chmod(0o700)
     return Path(os.path.realpath(tempfile.mkdtemp(prefix=_SESSION_DIR_PREFIX, dir=root)))
 
 
 def _remove_session_dir(subagent_name: str, session_dir: str | Path) -> None:
-    """Delete an isolated session directory that Arena created, refusing every other path.
+    """Delete an isolated session directory, refusing any path outside the subagent's session root.
 
-    Paths come from job records, which can be edited, so only a real
-    directory with Arena's prefix directly inside the subagent's session root
-    under ``AGENT_ROOT``, and owned by this user, is ever removed.
+    Paths come from job records, which can be edited, so only a directory
+    directly inside the session root is removed; ``rmtree`` refuses symlinks.
     """
     path = Path(session_dir)
-    if not os.path.lexists(path):
-        return
-    root = _session_root(subagent_name)
-    if (
-        not path.is_absolute()
-        or root.parent != Path(os.path.realpath(arena_config.AGENT_ROOT))
-        or path.parent != root
-        or not path.name.startswith(_SESSION_DIR_PREFIX)
-        or path.is_symlink()
-        or not path.is_dir()
-    ):
+    if path.parent != _session_root(subagent_name):
         _LOGGER.warning("Refusing to remove a session directory that Arena did not create: %s", path)
         return
     try:
-        if path.stat().st_uid != os.getuid():
-            _LOGGER.warning("Refusing to remove a session directory owned by another user: %s", path)
-            return
         shutil.rmtree(path)
     except FileNotFoundError:
         return
