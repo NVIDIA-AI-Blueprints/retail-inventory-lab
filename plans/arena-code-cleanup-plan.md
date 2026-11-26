@@ -1,7 +1,6 @@
 # Plan: Arena code cleanup
 
-Status: partly done. The generic stage pipeline
-([judge-subagent-plan.md](judge-subagent-plan.md)) removed the embedded judge,
+Status: partly done. The generic stage pipeline removed the embedded judge,
 the judge inbox, and the remote-job monitoring abstraction, which settles items
 A1, B1, and section D below. Its follow-up cleanup also settled A2, A3, A5, and
 B2, and extracted the subagent service's run activity into `activity.py`. The
@@ -23,7 +22,7 @@ clear validation errors. Do not build replacement migration infrastructure.
 Do not delete or rewrite existing experiment artifacts as part of cleanup.
 
 This cleanup does not implement the managed judge migration, which landed
-separately as [the stage pipeline](judge-subagent-plan.md).
+separately as the stage pipeline.
 Keep simulator semantics and project-owned evaluation inputs outside Arena.
 
 ## Codebase inspection and cleanup candidates

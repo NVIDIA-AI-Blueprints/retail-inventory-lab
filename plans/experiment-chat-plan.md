@@ -11,7 +11,7 @@ subagent in the stage pipeline, and Arena notices join the conversation.
 
 ## Remaining work and order
 
-1. Done: the [managed judge migration](judge-subagent-plan.md) is implemented.
+1. Done: the managed judge migration is implemented.
    It preserves shared public history while keeping unrelated manager
    conversations and private run activity separate, and the judge reviews
    evaluated policies for reward hacking before they reach Success.
