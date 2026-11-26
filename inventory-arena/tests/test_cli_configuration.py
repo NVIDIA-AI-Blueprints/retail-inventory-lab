@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import stat
 from pathlib import Path
+from types import SimpleNamespace
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -142,3 +144,46 @@ def test_edit_secrets_reopens_invalid_draft_without_exposing_values(
     assert env_path.read_text(encoding="utf-8") == "OPENROUTER_API_KEY=\nUNKNOWN_OPTIONAL_KEY=\n"
     assert editors._ERROR_HEADER_START not in env_path.read_text(encoding="utf-8")
     assert stat.S_IMODE(env_path.stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize(
+    ("editor", "expected"),
+    [
+        (None, ["vim"]),
+        ("", ["vim"]),
+        ("   ", ["vim"]),
+        ("code --wait", ["code", "--wait"]),
+        ('"my editor" -w', ["my editor", "-w"]),
+    ],
+)
+def test_run_editor_defaults_to_vim_and_splits_the_editor_command(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, editor: str | None, expected: list[str],
+) -> None:
+    """A blank or unset EDITOR opens vim; otherwise the command is split the way a shell would."""
+    if editor is None:
+        monkeypatch.delenv("EDITOR", raising=False)
+    else:
+        monkeypatch.setenv("EDITOR", editor)
+    commands: list[list[str]] = []
+
+    def fake_run(command: list[str], check: bool) -> SimpleNamespace:
+        commands.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(editors.subprocess, "run", fake_run)
+    draft = tmp_path / "draft"
+
+    editors._run_editor(draft)
+
+    assert commands == [[*expected, str(draft)]]
+
+
+def test_run_editor_reports_an_unusable_editor(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A malformed or missing editor is a command error, not a traceback."""
+    monkeypatch.setenv("EDITOR", "'unterminated")
+    with pytest.raises(click.ClickException, match="Invalid EDITOR value"):
+        editors._run_editor(tmp_path / "draft")
+
+    monkeypatch.setenv("EDITOR", str(tmp_path / "missing-editor"))
+    with pytest.raises(click.ClickException, match="Editor not found"):
+        editors._run_editor(tmp_path / "draft")

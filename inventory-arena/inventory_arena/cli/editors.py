@@ -111,13 +111,11 @@ def _create_default(path: Path, content: str) -> None:
 
 def _run_editor(path: Path) -> None:
     """Open a file with `$EDITOR`, defaulting to vim."""
-    editor = os.environ.get("EDITOR") or "vim"
     try:
-        command = [*shlex.split(editor), str(path)]
+        editor = shlex.split(os.environ.get("EDITOR", ""))
     except ValueError as exc:
         raise click.ClickException(f"Invalid EDITOR value: {exc}") from exc
-    if not command:
-        command = ["vim", str(path)]
+    command = [*(editor or ["vim"]), str(path)]
 
     try:
         result = subprocess.run(command, check=False)
