@@ -44,10 +44,28 @@ function interactionHarness(status = "DEVELOP") {
   // The board's space between columns is not a drop target.
   const outside = element();
   for (const node of [...columns, card, outside]) node.classList.owner = node;
+  // The board spans the viewport from x=0 to x=1000; animation frames run when the test calls runFrame.
+  const frames = [];
+  const view = {
+    innerWidth: 1000,
+    requestAnimationFrame: (callback) => frames.push(callback),
+    cancelAnimationFrame: (id) => { frames[id - 1] = null; },
+  };
+  const pageListeners = new Map();
   const board = {
+    scrollLeft: 0,
+    style: { scrollSnapType: "" },
+    ownerDocument: { defaultView: view, addEventListener: (name, handler) => { pageListeners.set(name, handler); } },
+    getBoundingClientRect: () => ({ left: 0, right: 1000 }),
     querySelectorAll: () => columns,
     contains: (target) => [...columns, card, outside].includes(target),
     addEventListener: (name, handler) => { listeners.set(name, handler); },
+  };
+  const dragPointer = (clientX) => pageListeners.get("dragover")({ clientX });
+  const runFrame = () => {
+    const pending = frames.splice(0).filter(Boolean);
+    for (const callback of pending) callback();
+    return pending.length;
   };
   const controller = boardModule().attachExperimentBoard({
     board,
@@ -77,7 +95,8 @@ function interactionHarness(status = "DEVELOP") {
   };
   const column = (name) => columns.find((item) => item.dataset.dropStatus === name);
   return {
-    controller, experiment, columns, column, card, outside, moves, feedback, endedIds, emit, transfer,
+    controller, experiment, columns, column, card, outside, moves, feedback, endedIds, emit, transfer, board,
+    dragPointer, runFrame,
     setBusy: (value) => { busy = value; }, ended: () => ended,
   };
 }
@@ -154,6 +173,36 @@ test("dragging delegates valid drops to the move action without changing experim
   assert.equal(board.ended(), 1);
   assert.equal(board.columns.some((column) => column.classes.size), false);
   assert.equal(board.emit("click").stopped, true);
+});
+
+test("dragging a card near the board's left or right edge scrolls the columns until it leaves the edge", () => {
+  const harness = interactionHarness();
+  harness.dragPointer(990);
+  assert.equal(harness.runFrame(), 0, "no drag is active, so the pointer scrolls nothing");
+
+  harness.emit("dragstart");
+  assert.equal(harness.board.style.scrollSnapType, "none");
+  harness.dragPointer(500);
+  assert.equal(harness.runFrame(), 0, "the middle of the board does not scroll");
+
+  harness.dragPointer(990);
+  harness.runFrame();
+  harness.runFrame();
+  const scrolledRight = harness.board.scrollLeft;
+  assert.ok(scrolledRight > 0);
+  harness.dragPointer(1000);
+  harness.runFrame();
+  assert.ok(harness.board.scrollLeft - scrolledRight > scrolledRight / 2, "the very edge scrolls fastest");
+
+  harness.dragPointer(5);
+  harness.runFrame();
+  assert.ok(harness.board.scrollLeft < scrolledRight * 2, "the left edge scrolls back");
+
+  harness.emit("dragend");
+  assert.equal(harness.board.style.scrollSnapType, "");
+  const settled = harness.board.scrollLeft;
+  harness.runFrame();
+  assert.equal(harness.board.scrollLeft, settled, "the drop stops scrolling");
 });
 
 test("the own column, the space between columns, and a busy board never move", () => {

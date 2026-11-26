@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+// A dragged card near the board's left or right edge scrolls the columns, faster closer to the edge.
+const EDGE_SCROLL_ZONE = 80;
+const EDGE_SCROLL_MAX_SPEED = 24;
+
 /** Return whether dropping the experiment on a column moves it: any other column, or its own to retry a block. */
 export function canMoveExperiment(experiment, status) {
   return Boolean(experiment && status) && (experiment.status !== status || Boolean(experiment.is_blocked));
@@ -12,6 +16,11 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
   let keyboard = false;
   let targetStatus = null;
   let suppressClick = false;
+
+  const page = board.ownerDocument;
+  const view = page.defaultView;
+  let pointerX = null;
+  let scrollFrame = null;
 
   const columns = () => [...board.querySelectorAll("[data-drop-status]")];
   const eligible = (column) => !isBusy()
@@ -25,10 +34,41 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     }
   }
 
+  // Pixels per frame to scroll the board for the dragged pointer: negative to the left, zero away from the edges.
+  function edgeScrollSpeed() {
+    if (pointerX === null) return 0;
+    const bounds = board.getBoundingClientRect();
+    const left = Math.max(bounds.left, 0);
+    const right = Math.min(bounds.right, view.innerWidth);
+    const depth = (distance) => Math.min(1, distance / EDGE_SCROLL_ZONE) * EDGE_SCROLL_MAX_SPEED;
+    if (pointerX < left + EDGE_SCROLL_ZONE) return -depth(left + EDGE_SCROLL_ZONE - pointerX);
+    if (pointerX > right - EDGE_SCROLL_ZONE) return depth(pointerX - (right - EDGE_SCROLL_ZONE));
+    return 0;
+  }
+
+  function scrollTowardPointer() {
+    const speed = edgeScrollSpeed();
+    if (!speed) {
+      scrollFrame = null;
+      return;
+    }
+    board.scrollLeft += speed;
+    scrollFrame = view.requestAnimationFrame(scrollTowardPointer);
+  }
+
+  function stopEdgeScroll() {
+    pointerX = null;
+    if (scrollFrame !== null) view.cancelAnimationFrame(scrollFrame);
+    scrollFrame = null;
+    // Restore column snapping, which would otherwise fight the scrolling during a drag.
+    board.style.scrollSnapType = "";
+  }
+
   function reset({ restoreFocus = true } = {}) {
     const id = experimentId;
     experimentId = null;
     keyboard = false;
+    stopEdgeScroll();
     highlight(null);
     onInteractionEnd(restoreFocus ? id : null);
   }
@@ -51,6 +91,7 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     suppressClick = true;
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", experimentId);
+    board.style.scrollSnapType = "none";
     highlight(null);
     onFeedback("Drop in a highlighted column to move the experiment.");
   });
@@ -65,6 +106,13 @@ export function attachExperimentBoard({ board, getExperiment, onMove, onFeedback
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     highlight(column.dataset.dropStatus);
+  });
+
+  // Follow the dragged pointer anywhere on the page, so it can scroll the board from beyond its edges.
+  page.addEventListener("dragover", (event) => {
+    if (!experimentId || keyboard) return;
+    pointerX = event.clientX;
+    if (scrollFrame === null && edgeScrollSpeed()) scrollFrame = view.requestAnimationFrame(scrollTowardPointer);
   });
 
   board.addEventListener("dragleave", (event) => {
