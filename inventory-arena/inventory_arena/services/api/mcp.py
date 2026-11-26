@@ -234,12 +234,9 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)
     @_tool_errors
-    async def stop_subagent(
-        subagent_name: SubagentName,
-        thread_id: Annotated[str, Field(description="Subagent backend thread ID to stop.")],
-    ) -> str:
-        """Stop a running subagent thread."""
-        return await subagent_operations.stop_subagent(subagent_name, thread_id)
+    async def stop_subagent(run_id: RunId) -> str:
+        """Stop a running subagent run; stopping an experiment's current run blocks its column."""
+        return await subagent_operations.stop_subagent(run_id)
 
     return server
 

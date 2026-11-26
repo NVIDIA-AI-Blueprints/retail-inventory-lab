@@ -38,9 +38,3 @@ class JobActivity(AssistantEvent):
     """A subagent emitted live activity for an active job."""
 
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.activity"
-
-
-class JobStop(AssistantEvent):
-    """A subagent job was asked to stop."""
-
-    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-stop"

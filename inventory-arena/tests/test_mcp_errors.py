@@ -47,7 +47,7 @@ _CASES = [
         "resolve_permission",
         True,
     ),
-    ("stop_subagent", {"subagent_name": "missing", "thread_id": "missing"}, "subagents", "stop_thread", True),
+    ("stop_subagent", {"run_id": "missing"}, "subagents", "stop_run", True),
 ]
 
 

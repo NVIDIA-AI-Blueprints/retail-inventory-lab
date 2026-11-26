@@ -28,7 +28,8 @@ from .models import (
     SubagentJobStatus,
     SubagentPermissionOption,
 )
-from .service import ARENA_TOKEN_HEADER, SubagentService
+from .service import SubagentService
+from .sessions import ARENA_TOKEN_HEADER
 
 __all__ = [
     "ARENA_TOKEN_HEADER",

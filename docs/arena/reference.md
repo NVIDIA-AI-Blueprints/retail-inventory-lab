@@ -385,7 +385,7 @@ nothing.
 
 `block_experiment(experiment_id, reason)` stops the running work and holds
 Develop, Evaluate, or Judge with the reason until the experiment is moved. To
-stop one run, use `stop_subagent`; stopping an experiment's current run blocks
+stop one run, use `stop_subagent` with its run ID; stopping an experiment's current run blocks
 its column. Arena notices, such as automatic returns, reruns, and blocks,
 appear in the conversation with the author `arena`.
 

@@ -275,8 +275,8 @@ package because it depends on backend delivery and resumption semantics.
   or interrupted turns retain the current replay behavior; a fresh session
   receives the required history.
 - Job state is saved before the corresponding lifecycle event is published.
-  Preserve current start/terminal behavior, including late result retention
-  and terminal notification deduplication. Changes required by the judge plan
+  The first terminal state wins: a later ending changes nothing and only
+  deduplicates the terminal notification. Changes required by the judge plan
   belong to that migration.
 - Activity retains sequence identity when streamed entries grow. Flush pending
   entries at run completion and shutdown, including activity emitted while

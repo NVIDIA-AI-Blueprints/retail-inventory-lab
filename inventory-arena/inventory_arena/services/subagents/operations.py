@@ -78,11 +78,7 @@ class SubagentOperations:
         await self._service.resolve_permission(run_id, permission_id, option_id)
         return "success"
 
-    async def stop_subagent(
-        self,
-        subagent_name: str,
-        thread_id: str,
-    ) -> str:
-        """Stop a running subagent thread."""
-        await self._service.stop_thread(subagent_name, thread_id)
+    async def stop_subagent(self, run_id: str) -> str:
+        """Stop a running subagent run."""
+        await self._service.stop_run(run_id)
         return "success"

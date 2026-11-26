@@ -313,7 +313,8 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 The judge is an external ACP agent configured under `subagents.judge`. The
 default runs the Codex adapter in its read-only mode with the `deny`
-permission policy. Its configuration enables two generic ACP options:
+permission policy. Its configuration enables two generic ACP options, whose
+per-run directories and credentials `services/subagents/sessions.py` owns:
 
 - `isolated`: each run starts a fresh session in a new directory under
   `$AGENT_ROOT/judge-sessions/`, outside the project and developer sandboxes,

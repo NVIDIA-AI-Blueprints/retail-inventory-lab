@@ -8,8 +8,6 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import pytest
-
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena.config import ACPSubagentConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
@@ -83,7 +81,7 @@ def test_stop_cancels_unsubmitted_work_before_awaiting_backend(tmp_path: Path) -
         )
         try:
             job = await _dispatch(service)
-            await service.stop_thread("developer", "thread-1")
+            await service.stop_run(job.run_id)
             await wait_for_callbacks(event_bus)
 
             cancelled = service.get_job(job.run_id)
@@ -92,20 +90,14 @@ def test_stop_cancels_unsubmitted_work_before_awaiting_backend(tmp_path: Path) -
             assert cancelled.started_at is None
             assert not backend.invoked.is_set()
             assert backend.stopped_threads == ["thread-1"]
-            assert [event.topic for event in events] == [
-                "subagents.job-scheduled",
-                "subagents.job-cancelled",
-                "subagents.job-stop",
-            ]
-            assert events[-1].payload["run_ids"] == [job.run_id]
+            assert [event.topic for event in events] == ["subagents.job-scheduled", "subagents.job-cancelled"]
         finally:
             await service.stop_all()
 
     asyncio.run(run_test())
 
 
-@pytest.mark.parametrize("stop", ["thread", "run"])
-def test_stop_waits_for_backend_before_cancelling_submitted_work(tmp_path: Path, stop: str) -> None:
+def test_stop_waits_for_backend_before_cancelling_submitted_work(tmp_path: Path) -> None:
     """Submitted work keeps its local watcher until the backend has stopped."""
 
     async def run_test() -> None:
@@ -122,10 +114,7 @@ def test_stop_waits_for_backend_before_cancelling_submitted_work(tmp_path: Path,
             assert submitted.submission_started
             assert submitted.status is SubagentJobStatus.RUNNING
 
-            if stop == "thread":
-                await service.stop_thread("developer", "thread-1")
-            else:
-                await service.stop_run(job.run_id)
+            await service.stop_run(job.run_id)
 
             assert not backend.cancelled_before_stop_return
             assert backend.stopped_threads == ["thread-1"]

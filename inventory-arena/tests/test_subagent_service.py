@@ -308,7 +308,7 @@ def test_subagent_service_dispatch_records_success(tmp_path: Path, caplog: pytes
         asyncio.run(run_dispatch())
 
     assert "Scheduled subagent job" in caplog.text
-    assert "finished with status DONE" in caplog.text
+    assert "ended with status DONE" in caplog.text
     assert "implement the plan" not in caplog.text
 
 
@@ -597,7 +597,7 @@ def test_cancel_and_rerun_waits_for_cleanup_and_keeps_queued_user_message(tmp_pa
         assert first.thread_id is not None
         pending = ConversationMessage(author="user", content="Use the smaller model.")
 
-        stop = asyncio.create_task(service.stop_thread("developer", first.thread_id))
+        stop = asyncio.create_task(service.stop_run(first.run_id))
         await asyncio.wait_for(cleanup_started.wait(), timeout=2)
         rerun = asyncio.create_task(service.dispatch("developer", messages=[initial, pending], **arguments))
         try:
@@ -1024,7 +1024,7 @@ def test_ending_a_job_clears_its_pending_permissions(
         assert [item.run_id for item in service.list_pending_permissions()] == [job.run_id]
 
         if ending == "stop":
-            await service.stop_thread("developer", "thread-1")
+            await service.stop_run(job.run_id)
         elif ending == "finish":
             backend.finish_prompt.set()
             await _wait_for_job(service, job.run_id)
@@ -1062,16 +1062,12 @@ def test_stop_publishes_cancellation_when_saving_activity_fails(
         backend.emit_activity(SubagentActivityUpdate(SubagentActivityKind.TOOL, "Run tests", tool_status="in_progress"))
 
         with patch.object(AppendLog, "append", side_effect=OSError("disk full")):
-            await service.stop_thread("developer", "thread-1")
+            await service.stop_run(job.run_id)
         await wait_for_callbacks(event_bus)
 
         assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
         topics = [event.topic for event in events]
-        assert (
-            topics.index("subagents.activity")
-            < topics.index("subagents.job-cancelled")
-            < topics.index("subagents.job-stop")
-        )
+        assert topics.index("subagents.activity") < topics.index("subagents.job-cancelled")
         assert [event.payload["run_id"] for event in events if isinstance(event, JobCancelled)] == [job.run_id]
         assert _read_activity_log(tmp_path / "jobs", job.run_id) == []
 
@@ -1314,34 +1310,6 @@ def test_subagent_service_publishes_lifecycle_events(tmp_path: Path) -> None:
     asyncio.run(run_dispatch())
 
 
-def test_subagent_service_publishes_stop_events(tmp_path: Path) -> None:
-    """SubagentService publishes stop events."""
-
-    async def run_stop() -> None:
-        event_bus = EventBus()
-        events: list[AssistantEvent] = []
-        event_bus.listen("subagents.*", events.append)
-        service = SubagentService(
-            backends={"developer": _FakeBackend()},
-            registry=_registry(tmp_path / "jobs"),
-            event_bus=event_bus,
-        )
-
-        await service.stop_thread("developer", "thread-1")
-        await wait_for_callbacks(event_bus)
-
-        assert len(events) == 1
-        assert events[0].topic == "subagents.job-stop"
-        assert events[0].payload == {
-            "subagent": "developer",
-            "status": "CANCELLED",
-            "thread_id": "thread-1",
-            "run_ids": [],
-        }
-
-    asyncio.run(run_stop())
-
-
 def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Path) -> None:
     """SubagentService stop persists cancellation for matching nonterminal jobs."""
 
@@ -1360,11 +1328,11 @@ def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Pat
         job = await _dispatch(service)
         await backend.prompt_started.wait()
 
-        await service.stop_thread("developer", "thread-1")
+        await service.stop_run(job.run_id)
         cancelled_job = service.get_job(job.run_id)
 
         assert cancelled_job.status is SubagentJobStatus.CANCELLED
-        assert cancelled_job.response == "cancelled by stop_subagent for thread-1"
+        assert cancelled_job.response == f"cancelled by stop_run for {job.run_id}"
         assert backend.stopped_threads == ["thread-1"]
 
         backend.finish_prompt.set()
@@ -1372,8 +1340,6 @@ def test_subagent_service_stop_marks_running_thread_jobs_cancelled(tmp_path: Pat
         await wait_for_callbacks(event_bus)
 
         assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
-        assert events[-1].topic == "subagents.job-stop"
-        assert events[-1].payload["run_ids"] == [job.run_id]
         terminal_events = [event for event in events if isinstance(event, (JobEnd, JobCancelled))]
         assert len(terminal_events) == 1
         assert isinstance(terminal_events[0], JobCancelled)
@@ -1470,7 +1436,7 @@ def test_backend_observed_terminal_job_publishes_one_terminal_event(
     tmp_path: Path,
     status: SubagentJobStatus,
 ) -> None:
-    """Backend-observed terminal jobs emit the appropriate event once despite a late result."""
+    """A job ended by a backend observation keeps that ending and publishes it once."""
 
     async def run_test() -> None:
         event_bus = EventBus()
@@ -1499,8 +1465,8 @@ def test_backend_observed_terminal_job_publishes_one_terminal_event(
         expected_type = JobCancelled if status is SubagentJobStatus.CANCELLED else JobEnd
         assert isinstance(events[0], expected_type)
 
-        # A prompt completion racing behind the observation may enrich the job,
-        # but must not publish another terminal event.
+        # The first ending wins: a prompt completion racing behind the observation
+        # neither changes the job nor publishes another terminal event.
         result_state = "cancelled" if status is SubagentJobStatus.CANCELLED else "failed"
         _ = service._update_lifecycle(
             job.run_id,
@@ -1512,7 +1478,7 @@ def test_backend_observed_terminal_job_publishes_one_terminal_event(
         await wait_for_callbacks(event_bus)
 
         assert len(events) == 1
-        assert service.get_job(job.run_id).response == "late result"
+        assert service.get_job(job.run_id).response is None
 
     asyncio.run(run_test())
 
@@ -1760,7 +1726,7 @@ def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Pa
         await _wait_for_job(service, first.run_id)
         second = await _dispatch(service, "reviewer")
         await _wait_for_job(service, second.run_id)
-        await service._wait_for_cleanup()
+        await service._sessions.wait()
 
         first_context, second_context = backend.contexts
         assert first_context is not None and second_context is not None

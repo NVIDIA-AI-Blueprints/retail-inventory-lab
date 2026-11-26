@@ -6,12 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
-import os
-import secrets
-import shutil
-import tempfile
 from collections import deque
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
@@ -22,7 +17,6 @@ from typing import ClassVar
 
 from typing_extensions import override
 
-from ... import config as arena_config
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
@@ -31,14 +25,13 @@ from ..registry import AppendLog, Registry
 from .backends import (
     SubagentActivityUpdate,
     SubagentBackend,
-    SubagentMcpServer,
     SubagentSessionContext,
     SubagentStatus,
     build_subagent_backends,
 )
 from .backends.protocol import SubagentTurnState
 from .errors import SubagentNotConnectedError, SubagentPermissionError, SubagentThreadBusyError
-from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart, JobStop
+from .events import JobActivity, JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SubagentActivity,
@@ -56,10 +49,8 @@ from .runner import (
     SubmissionStarted,
     job_event_payload,
 )
+from .sessions import IsolatedSessions
 from .task_manager import RunTaskManager
-
-ARENA_TOKEN_HEADER = "X-Arena-Token"
-"""HTTP header that carries an isolated run's Arena MCP credential."""
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_ACTIVITY_ITEMS = 100
@@ -69,8 +60,6 @@ _ACTIVITY_LOG_DIR = "activity"
 # Run logs are bulky local diagnostics; keep them out of Git while the rest of
 # .arena/ can be committed. The file keeps itself tracked so the rule travels.
 _ACTIVITY_LOG_GITIGNORE = "*\n!.gitignore\n"
-# Only directories with this prefix directly inside a session root are ever deleted.
-_SESSION_DIR_PREFIX = "run-"
 _CLOSING_MESSAGE = "Arena is shutting down; the subagent service accepts no new work."
 _REDACTED = "[redacted]"
 
@@ -79,12 +68,8 @@ class SubagentService(ApplicationService):
     """Manage configured subagents and their persisted job records.
 
     Every subagent is dispatched the same way; its configuration decides how
-    it runs. Runs of an isolated backend get a fresh session whose working
-    directory is a new directory under ``<AGENT_ROOT>/<subagent>-sessions``
-    and, when the backend names an Arena MCP endpoint, reach it with a
-    credential that exists only in memory. The credential is revoked, and the
-    session and its directory are released, when the run ends, on shutdown,
-    or at the next reconciliation.
+    it runs. Runs of an isolated backend get a fresh session, whose directory
+    and Arena MCP credential ``IsolatedSessions`` owns.
     """
 
     service_name: ClassVar[str] = "subagents"
@@ -105,7 +90,7 @@ class SubagentService(ApplicationService):
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
-        self._arena_mcp_urls: dict[str, str] = dict(arena_mcp_urls or {})
+        self._sessions: IsolatedSessions = IsolatedSessions(arena_mcp_urls)
         self._registry: Registry[SubagentJob] = registry
         # Keep run activity beside job records; the registry loads only top-level *.json files.
         activity_dir = registry.path / _ACTIVITY_LOG_DIR
@@ -126,9 +111,6 @@ class SubagentService(ApplicationService):
         self._published_job_terminal_run_ids: set[str] = set()
         # Set first by shutdown; afterwards no dispatch may start backend work.
         self._closing: bool = False
-        # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
-        self._credentials: dict[str, str] = {}
-        self._cleanup_tasks: set[asyncio.Task[None]] = set()
         # Reject external cache destinations before starting any backend.
         for backend in self._backends.values():
             if backend.response_cache is not None:
@@ -188,8 +170,8 @@ class SubagentService(ApplicationService):
         if self._started:
             return
         stats = await self._reconciler.reconcile()
-        await self._wait_for_cleanup()
-        self._remove_leftover_session_dirs()
+        await self._sessions.wait()
+        self._sessions.remove_leftovers(self._registry.list_all())
         _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
     @override
@@ -206,8 +188,8 @@ class SubagentService(ApplicationService):
         try:
             await self._task_manager.cancel_all()
             for job in self.list_jobs(alive_only=True):
-                self._release_run(job)
-            await self._wait_for_cleanup()
+                self._sessions.release(self._backends.get(job.subagent), job)
+            await self._sessions.wait()
             for backend in self._backends.values():
                 await backend.close()
         finally:
@@ -327,9 +309,7 @@ class SubagentService(ApplicationService):
         session is created until the run ends; any other value resolves to
         ``None``. Resolution takes no lock, so it never waits on dispatch.
         """
-        if not token:
-            return None
-        run_id = self._credentials.get(_token_key(token))
+        run_id = self._sessions.resolve(token)
         if run_id is None:
             return None
         job = self._registry.get(run_id)
@@ -415,36 +395,21 @@ class SubagentService(ApplicationService):
     ) -> SubagentJob:
         """Dispatch a run in a fresh session with its own directory and, if configured, Arena MCP credential.
 
-        The job is saved before its session exists, so the credential already
-        resolves while the agent connects to the injected MCP server, which
-        gets a name of its own that no configured server can take. A failure
-        before scheduling fails the job and releases its credential, session,
-        and directory before the error is raised.
+        The job is saved, and its credential granted, before its session
+        exists, so the credential already resolves while the agent connects to
+        the injected MCP server. A failure before scheduling fails the job and
+        releases its credential, session, and directory before the error is raised.
         """
-        servers: tuple[SubagentMcpServer, ...] = ()
-        token: str | None = None
-        if backend.arena_mcp is not None:
-            url = self._arena_mcp_urls.get(backend.arena_mcp)
-            if url is None:
-                raise RuntimeError(
-                    f"Subagent {subagent_name} needs Arena's {backend.arena_mcp} MCP endpoint, "
-                    "whose URL is not configured."
-                )
-            token = secrets.token_urlsafe(32)
-            server_name = f"arena_{backend.arena_mcp}_{secrets.token_hex(4)}"
-            metadata["arena_mcp_server"] = server_name
-            servers = (SubagentMcpServer(name=server_name, url=url, headers=((ARENA_TOKEN_HEADER, token),)),)
-        session_dir = _create_session_dir(subagent_name)
+        session = self._sessions.open(subagent_name, backend, metadata)
         try:
             job = self._create_job(
-                subagent_name, prompt, messages, launch_metadata=metadata, session_dir=str(session_dir),
+                subagent_name, prompt, messages, launch_metadata=metadata, session_dir=str(session.directory),
             )
         except BaseException:
-            _remove_session_dir(subagent_name, session_dir)
+            await self._sessions.release_session(None, subagent_name, None, session.directory)
             raise
         run_id = job.run_id
-        if token is not None:
-            self._credentials[_token_key(token)] = run_id
+        self._sessions.grant(session, run_id)
         created: list[str] = []
 
         def session_created(session_id: str) -> None:
@@ -453,7 +418,8 @@ class SubagentService(ApplicationService):
             self._active_runs_by_thread[(subagent_name, session_id)] = run_id
 
         context = SubagentSessionContext(
-            cwd=session_dir, mcp_servers=servers, title=f"Arena {subagent_name} {run_id}", on_created=session_created,
+            cwd=session.directory, mcp_servers=session.mcp_servers, title=f"Arena {subagent_name} {run_id}",
+            on_created=session_created,
         )
         thread_id: str | None = None
         try:
@@ -467,17 +433,17 @@ class SubagentService(ApplicationService):
                 self._active_runs_by_thread.pop((subagent_name, session_id), None)
             detail = _CLOSING_MESSAGE if self._closing else str(exc) or type(exc).__name__
             reason = f"The {subagent_name} session could not start: {detail}"
-            if token is not None:
-                reason = reason.replace(token, _REDACTED)
+            if session.token is not None:
+                reason = reason.replace(session.token, _REDACTED)
             # Release everything first: saving the failed job can fail too.
-            self._revoke_credentials(run_id)
-            await self._release_session(subagent_name, thread_id, str(session_dir))
+            self._sessions.revoke(run_id)
+            await self._sessions.release_session(backend, subagent_name, thread_id, session.directory)
             with suppress(Exception):
                 await self._end_unscheduled(run_id, SubagentJobStatus.FAIL, reason)
             if self._closing:
                 # Shutdown may have closed the backend while it created this session.
                 await backend.close()
-            if token is not None and token in str(exc):
+            if session.token is not None and session.token in str(exc):
                 raise RuntimeError(reason) from None
             raise
         return self._schedule(job, backend)
@@ -514,140 +480,66 @@ class SubagentService(ApplicationService):
         if self._closing:
             raise SubagentNotConnectedError(_CLOSING_MESSAGE)
 
-    async def stop_thread(
-        self,
-        subagent_name: str,
-        thread_id: str,
-    ) -> None:
-        """Interrupt a running subagent thread and cancel its active jobs."""
-        backend = self._get_backend(subagent_name)
-        # Serialize stopping with dispatches targeting the same thread.
-        lock = self._thread_dispatch_locks.setdefault((subagent_name, thread_id), asyncio.Lock())
-        async with lock:
-            # A queued invocation must not start while backend cancellation
-            # yields, for example when rolling back an unaccepted dispatch.
-            for job in self._registry.list_all():
-                if (
-                    job.subagent == subagent_name
-                    and job.thread_id == thread_id
-                    and job.status is SubagentJobStatus.PENDING
-                    and not job.submission_started
-                ):
-                    self._task_manager.cancel(job.run_id)
-            # Stop backend work before recording its active jobs as cancelled.
-            await backend.stop(thread_id)
-            cancelled_jobs: list[SubagentJob] = []
-            cleanups: list[asyncio.Task[None]] = []
-            for job in self._registry.list_all():
-                if job.subagent != subagent_name:
-                    continue
-                if job.thread_id == thread_id and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-                    reason = f"cancelled by stop_subagent for {thread_id}"
-                    cleanup = self._finish(job, SubagentJobStatus.CANCELLED, reason)
-                    if cleanup is not None:
-                        cleanups.append(cleanup)
-                    cancelled_jobs.append(job)
-                    # The backend has stopped, so its local watcher is no longer needed.
-                    self._task_manager.cancel(job.run_id)
-            # Finish the old turn's local cleanup before another dispatch can
-            # acquire this thread lock and reuse the same agent session.
-            for job in self._registry.list_all():
-                if (
-                    job.subagent == subagent_name and job.thread_id == thread_id
-                    and self._task_manager.owns(job.run_id)
-                ):
-                    await asyncio.gather(self._task_manager[job.run_id], return_exceptions=True)
-        if not backend.resumable:
-            # No dispatch resumes this thread, so it needs no lock; current holders keep theirs.
-            self._thread_dispatch_locks.pop((subagent_name, thread_id), None)
-        # Isolated sessions end with their runs; release them before reporting the stop.
-        await asyncio.gather(*cleanups, return_exceptions=True)
-        self._publish_stop(subagent_name, thread_id, cancelled_jobs)
-
     async def stop_run(self, run_id: str) -> None:
-        """Stop one run through its thread and wait until its work and resources are released.
+        """Stop a live run and wait until its work and resources are released; an ended run is left unchanged.
 
-        An ended run is left unchanged. The caller holds the experiment's
-        lock, so no dispatch of this run is still creating its session: a live
-        run without a thread is one whose failed dispatch could not save its
-        end, and it ends as cancelled.
+        A live run without a thread never reached its backend: its failed
+        dispatch could not save its end, so it only ends as cancelled. Callers
+        that stop an experiment's runs hold the experiment's lock, so no
+        dispatch is still creating the run's session.
         """
         job = self.get_job(run_id)
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return
+        reason = f"cancelled by stop_run for {run_id}"
         if job.thread_id is None:
-            await self._end_unscheduled(run_id, SubagentJobStatus.CANCELLED, f"cancelled by stop_run for {run_id}")
+            await self._end_unscheduled(run_id, SubagentJobStatus.CANCELLED, reason)
             return
-        await self.stop_thread(job.subagent, job.thread_id)
-
-    def _publish_stop(self, subagent_name: str, thread_id: str, cancelled_jobs: list[SubagentJob]) -> None:
-        """Publish each cancelled job's end, then the stop itself."""
-        # Notify subscribers after every affected registry record is terminal.
-        for job in cancelled_jobs:
-            self._publish_job_terminal(job)
-        if self._event_bus is not None:
-            JobStop(
-                {
-                    "subagent": subagent_name,
-                    "status": SubagentJobStatus.CANCELLED.value,
-                    "thread_id": thread_id,
-                    "run_ids": [job.run_id for job in cancelled_jobs],
-                }
-            ).publish(self._event_bus)
-        _LOGGER.info(
-            "Stopped subagent %s on thread %s; cancelled %d jobs.",
-            subagent_name,
-            thread_id,
-            len(cancelled_jobs),
-        )
+        backend = self._get_backend(job.subagent)
+        key = (job.subagent, job.thread_id)
+        cleanup: asyncio.Task[None] | None = None
+        # Serialize stopping with dispatches that resume the same thread.
+        async with self._thread_dispatch_locks.setdefault(key, asyncio.Lock()):
+            if job.status is SubagentJobStatus.PENDING and not job.submission_started:
+                # A queued invocation must not start while the backend stop yields.
+                self._task_manager.cancel(run_id)
+            await backend.stop(job.thread_id)
+            job = self.get_job(run_id)
+            if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
+                cleanup = self._finish(job, SubagentJobStatus.CANCELLED, reason)
+                # The backend has stopped, so the run's local watcher is no longer needed.
+                self._task_manager.cancel(run_id)
+            # Finish the run's local work before another dispatch can reuse its agent session.
+            if self._task_manager.owns(run_id):
+                await asyncio.gather(self._task_manager[run_id], return_exceptions=True)
+        if not backend.resumable:
+            # No dispatch resumes this thread, so it needs no lock; current holders keep theirs.
+            self._thread_dispatch_locks.pop(key, None)
+        if cleanup is not None:
+            # Isolated sessions end with their runs; release them before reporting the stop.
+            await asyncio.gather(cleanup, return_exceptions=True)
+        self._publish_job_terminal(job)
+        _LOGGER.info("Stopped subagent job %s.", run_id)
 
     ## JOB STATE UPDATE CALLBACK FOR THE JOB RUNNER
 
     def _update_lifecycle(self, run_id: str, update: SubagentLifecycleUpdate) -> SubagentJob:
-        """Persist one lifecycle update and publish its resulting event."""
-        root = self._workspace_root
-        job = self.get_job(run_id)
-        if job.thread_id is not None and job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-            self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
-        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            # An ended job cannot still be waiting for a permission choice.
-            self._pending_permissions_by_run.pop(run_id, None)
-            # Preserve a result that races behind a stop or another terminal observation.
-            if isinstance(update, JobFinished):
-                now = datetime.now(UTC)
-                job.response = job.response or update.response
-                response_path = job.response_path or update.response_path
-                job.response_path = (
-                    None
-                    if response_path is None
-                    else resolve_project_path(root, response_path).relative_to(root).as_posix()
-                )
-                job.updated_at = now
-                job.finished_at = job.finished_at or now
-                self._registry.save(job)
+        """Persist one lifecycle update and publish its resulting event.
 
-            # A job can end while its last observation is still on its way;
-            # the guard publishes each job's end once.
+        The first ending wins: a run that already ended keeps its result, and
+        a later ending only makes sure that its end was published.
+        """
+        job = self.get_job(run_id)
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             if isinstance(update, (JobFinished, BackendObserved)):
                 self._publish_job_terminal(job)
             return job
-
-        if isinstance(update, SubmissionStarted):
-            now = datetime.now(UTC)
-            previous_status = job.status
-            job.submission_started = True
-            if job.status is SubagentJobStatus.PENDING:
-                job.status = SubagentJobStatus.RUNNING
-            job.started_at = job.started_at or now
-            job.updated_at = now
-            self._registry.save(job)
-            _LOGGER.info("Started backend submission for subagent job %s.", run_id)
-            if previous_status is SubagentJobStatus.PENDING and self._event_bus is not None:
-                JobStart(job_event_payload(job)).publish(self._event_bus)
-            return job
+        if job.thread_id is not None:
+            self._active_runs_by_thread[(job.subagent, job.thread_id)] = run_id
 
         if isinstance(update, JobFinished):
             status = _job_status_from_turn_state(update.result.state)
+            root = self._workspace_root
             response_path = (
                 None
                 if update.response_path is None
@@ -655,17 +547,18 @@ class SubagentService(ApplicationService):
             )
             # Only a completed turn's metrics are kept.
             metrics = update.result.metrics if status is SubagentJobStatus.DONE else None
-            _ = self._finish(job, status, update.response, response_path=response_path, metrics=metrics)
-            self._publish_job_terminal(job)
-            _LOGGER.info("Subagent job %s finished with status %s.", run_id, job.status.value)
-            return job
-
-        if isinstance(update, PermissionStateChanged):
+            self._finish(job, status, update.response, response_path=response_path, metrics=metrics)
+        elif isinstance(update, BackendObserved):
+            # A backend failure or a restart ends the job outside a finished turn.
+            self._finish(job, update.status, update.response)
+        else:
             previous_status = job.status
-            if update.waiting and job.status in {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING}:
-                job.status = SubagentJobStatus.WAITING
-            elif not update.waiting and job.status is SubagentJobStatus.WAITING:
-                job.status = SubagentJobStatus.RUNNING
+            if isinstance(update, SubmissionStarted):
+                job.submission_started = True
+                waiting = previous_status is SubagentJobStatus.WAITING
+            else:
+                waiting = update.waiting
+            job.status = SubagentJobStatus.WAITING if waiting else SubagentJobStatus.RUNNING
             now = datetime.now(UTC)
             job.started_at = job.started_at or now
             job.updated_at = now
@@ -673,16 +566,8 @@ class SubagentService(ApplicationService):
             if previous_status is SubagentJobStatus.PENDING and self._event_bus is not None:
                 JobStart(job_event_payload(job)).publish(self._event_bus)
             if job.status is not previous_status:
-                _LOGGER.info(
-                    "Subagent job %s transitioned from %s to %s.",
-                    run_id,
-                    previous_status.value,
-                    job.status.value,
-                )
+                _LOGGER.info("Subagent job %s is %s.", run_id, job.status.value)
             return job
-
-        # A backend failure or a restart ends the job outside a finished turn.
-        _ = self._finish(job, update.status, update.response)
         self._publish_job_terminal(job)
         _LOGGER.info("Subagent job %s ended with status %s.", run_id, job.status.value)
         return job
@@ -712,7 +597,7 @@ class SubagentService(ApplicationService):
         if job.thread_id is not None:
             self._active_runs_by_thread.pop((job.subagent, job.thread_id), None)
         self._close_run_activity(job.run_id)
-        return self._release_run(job)
+        return self._sessions.release(self._backends.get(job.subagent), job)
 
     def _publish_job_terminal(self, job: SubagentJob) -> None:
         """Publish one terminal event per job for this service process."""
@@ -722,49 +607,7 @@ class SubagentService(ApplicationService):
         event_type = JobCancelled if job.status is SubagentJobStatus.CANCELLED else JobEnd
         event_type(job_event_payload(job)).publish(self._event_bus)
 
-    ## ISOLATED RUN RESOURCES
-
-    def _release_run(self, job: SubagentJob) -> asyncio.Task[None] | None:
-        """Revoke a run's credential now and release its isolated session and directory next.
-
-        Jobs without a session directory own no isolated resources. A session
-        that is still being created has no saved thread; its dispatch releases
-        it once creation returns. Returns the cleanup task, which callers may
-        await.
-        """
-        self._revoke_credentials(job.run_id)
-        if job.session_dir is None:
-            return None
-        cleanup = asyncio.create_task(self._release_session(job.subagent, job.thread_id, job.session_dir))
-        self._cleanup_tasks.add(cleanup)
-        cleanup.add_done_callback(self._cleanup_tasks.discard)
-        return cleanup
-
-    def _revoke_credentials(self, run_id: str) -> None:
-        """Forget a run's credentials, so they no longer resolve."""
-        for token_key in [key for key, owner in self._credentials.items() if owner == run_id]:
-            del self._credentials[token_key]
-
-    async def _release_session(self, subagent_name: str, thread_id: str | None, session_dir: str) -> None:
-        """Release an isolated session in its backend, then delete its working directory."""
-        backend = self._backends.get(subagent_name)
-        if backend is not None and thread_id is not None:
-            try:
-                await backend.release(thread_id)
-            except Exception:
-                _LOGGER.warning("Unable to release session %s of subagent %s.", thread_id, subagent_name, exc_info=True)
-        _remove_session_dir(subagent_name, session_dir)
-
-    async def _wait_for_cleanup(self) -> None:
-        """Wait for scheduled isolated-run cleanups; their failures are already logged."""
-        if self._cleanup_tasks:
-            await asyncio.gather(*tuple(self._cleanup_tasks), return_exceptions=True)
-
-    def _remove_leftover_session_dirs(self) -> None:
-        """Delete session directories that ended runs recorded, such as those left by a crash."""
-        for job in self._registry.list_all():
-            if job.session_dir is not None and job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-                _remove_session_dir(job.subagent, job.session_dir)
+    ## RUN ACTIVITY
 
     def _record_activity(
         self,
@@ -980,59 +823,3 @@ def _new_messages_since(previous: SubagentJob, messages: list[ConversationMessag
             len(messages),
         )
     return [message for message in messages[start:] if message.id != f"worker:{previous.run_id}"]
-
-
-def _token_key(token: str) -> str:
-    """Return the lookup key for a credential, so the raw value is never kept."""
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def _session_root(subagent_name: str) -> Path:
-    """Return the resolved Arena-owned directory that holds a subagent's isolated session directories.
-
-    It is ``<AGENT_ROOT>/<subagent>-sessions``, private to this user, so
-    agents whose sandboxes can write the project, /tmp, or $TMPDIR cannot
-    place files in another run's working directory.
-    """
-    return Path(os.path.realpath(Path(arena_config.AGENT_ROOT) / f"{subagent_name}-sessions"))
-
-
-def _create_session_dir(subagent_name: str) -> Path:
-    """Create a private, empty working directory for one isolated session."""
-    root = _session_root(subagent_name)
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if root.stat().st_mode & 0o077:
-        root.chmod(0o700)
-    return Path(os.path.realpath(tempfile.mkdtemp(prefix=_SESSION_DIR_PREFIX, dir=root)))
-
-
-def _remove_session_dir(subagent_name: str, session_dir: str | Path) -> None:
-    """Delete an isolated session directory that Arena created, refusing every other path.
-
-    Paths come from job records, which can be edited, so only a real
-    directory with Arena's prefix directly inside the subagent's session root
-    under ``AGENT_ROOT``, and owned by this user, is ever removed.
-    """
-    path = Path(session_dir)
-    if not os.path.lexists(path):
-        return
-    root = _session_root(subagent_name)
-    if (
-        not path.is_absolute()
-        or root.parent != Path(os.path.realpath(arena_config.AGENT_ROOT))
-        or path.parent != root
-        or not path.name.startswith(_SESSION_DIR_PREFIX)
-        or path.is_symlink()
-        or not path.is_dir()
-    ):
-        _LOGGER.warning("Refusing to remove a session directory that Arena did not create: %s", path)
-        return
-    try:
-        if path.stat().st_uid != os.getuid():
-            _LOGGER.warning("Refusing to remove a session directory owned by another user: %s", path)
-            return
-        shutil.rmtree(path)
-    except FileNotFoundError:
-        return
-    except OSError:
-        _LOGGER.warning("Unable to remove session directory %s.", path, exc_info=True)
