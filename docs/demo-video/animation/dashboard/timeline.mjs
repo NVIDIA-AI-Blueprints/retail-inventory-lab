@@ -21,6 +21,8 @@ export const CLIPS = {
   section3: {
     duration: 24,
     route: (t) => (t < 19.6 ? '' : 'leaderboard'),
+    // Keep the leaderboard rows above the callout box (and the captions): [start, end, px].
+    pageScroll: [19.6, 19.95, 225],
     // Data beats (seconds).
     managerMessage: 2.5,
     developDispatch: 3.5,
@@ -54,8 +56,9 @@ export const CLIPS = {
   section4: {
     duration: 44.5,
     route: (t) => (t < 7.5 ? 'lineage' : t < 35.4 ? 'leaderboard' : 'metric-evolution'),
-    lineageBand: [30, 560],                 // fit the lineage into this band of its container (CSS px)
-    pageScroll: [7.7, 8.5, 150],            // scroll the leaderboard table above the captions
+    // Keep what the narration points at above the callout box and the captions.
+    lineageBand: [20, 450],                 // fit the lineage into this band of its container (CSS px)
+    pageScroll: [7.7, 8.5, 240],            // scroll the leaderboard rows up: [start, end, px]
     // Leaderboard rows highlighted in turn: [from, to, experiment].
     highlights: [[8.6, 16.6, 'baseline'], [16.6, 22.7, 'tuned'], [22.7, 35.4, 'cuopt']],
     // Metrics tab: hover the RL ranking row so the Dashboard highlights its point: [from, to, experiment].

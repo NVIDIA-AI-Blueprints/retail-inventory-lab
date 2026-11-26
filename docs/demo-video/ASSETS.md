@@ -93,15 +93,16 @@ voice-over, in `clips/timed/` (see below).
 
 | File | What it is |
 |---|---|
-| `final/demo-video-4k.mp4` | The video: 3840x2160, 30 fps, 2:57, burned-in captions, AAC stereo |
-| `final/demo-video-1080p.mp4` | 1080p copy for sharing |
+| `final/demo-video-4k.mp4` | The main cut: 3840x2160, 30 fps, 3:02, burned-in captions, AAC stereo |
+| `final/demo-video-callouts-4k.mp4` | The callout cut: the same video without captions, with key details in the template's white-box overlay |
+| `final/demo-video-1080p.mp4`, `final/demo-video-callouts-1080p.mp4` | 1080p copies for sharing |
 | `final/demo-video.srt` | The same captions as a sidecar file |
-| `edit/plan.py` | Every timing decision: pauses added between sentences, the warp that fits each clip to the narration, crossfades, caption chunks, where the disclaimer shows |
-| `edit/captions.mjs` | Renders the caption and disclaimer overlays (NVIDIA Sans) and the SRT |
+| `edit/plan.py` | Every timing decision: pauses added between sentences, the warp that fits each clip to the narration, crossfades, caption chunks, the callouts (`CALLOUTS`), where the disclaimer shows |
+| `edit/captions.mjs` | Renders the caption, disclaimer and callout overlays (NVIDIA Sans) and the SRT |
 | `edit/assemble.py` | Builds the title and end cards, the narration track and the final videos |
 
-To rebuild the whole video, run `GENERATE.sh` (about 10 minutes; the Dashboard needs network
-access for its CDN libraries):
+To rebuild both cuts, run `GENERATE.sh` (about 15 minutes; the Dashboard needs network access
+for its CDN libraries):
 
 ```bash
 ./GENERATE.sh
@@ -109,6 +110,11 @@ access for its CDN libraries):
 
 It runs five steps, each commented in the script: draw the slide text, plan the edit
 (`plan.py` writes `edit/plan.json` and `edit/render_clips.sh`), render the six warped clips into
-`clips/timed/` in parallel, draw the captions, and assemble the final videos. To move a beat,
+`clips/timed/` in parallel, draw the captions and callouts, and assemble both cuts. To move a beat,
 change the anchors or pauses in `plan.py` and run it again. `assemble.py` also takes step names
-(`cards`, `audio`, `video`, `small`) to redo just one.
+(`cards`, `audio`, `video`, `callouts`, `small`) to redo just one.
+
+The callouts only go over full-screen footage (sections 1, 3b, 4 and 5), and `plan.py` checks that
+each sits inside one such segment, clear of crossfades. The Dashboard clips keep what the narration
+points at above the callout box: the leaderboards scroll their rows up, the Lineage view is fitted
+into the upper part of its panel, and the Metrics chart is shortened in `page-init.mjs`.

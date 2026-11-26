@@ -125,9 +125,9 @@
  },
  "4": {
   "path": "section-4.mp3",
-  "duration": 39.04,
+  "duration": 44.239,
   "speech_start": 0.0,
-  "speech_end": 39.04,
+  "speech_end": 44.239,
   "sentences": [
    {
     "text": "The blueprint comes with an example supply chain and a few example solutions, each one building on the last.",
@@ -140,29 +140,29 @@
     "end": 11.322
    },
    {
-    "text": "It costs about 25 million a year in simulation.",
+    "text": "It costs about 25 million a year in simulation, counting holding stock, placing orders, shipping, and a penalty for every lost sale.",
     "start": 11.701,
-    "end": 14.416
+    "end": 19.615
    },
    {
     "text": "An agent tuned those reorder levels for each echelon and product class, cutting cost 12%.",
-    "start": 14.745,
-    "end": 20.024
+    "start": 19.944,
+    "end": 25.223
    },
    {
     "text": "The next used NVIDIA cuOpt to solve a daily linear program that coordinates shipments and shared capacity across the network.",
-    "start": 20.493,
-    "end": 27.067
+    "start": 25.692,
+    "end": 32.266
    },
    {
     "text": "Cost fell to about 19 million, and fill rate rose from 85% to 96%.",
-    "start": 27.431,
-    "end": 32.214
+    "start": 32.63,
+    "end": 37.413
    },
    {
     "text": "A reinforcement learning policy refined that further, to about 18.6 million, 24% below the start.",
-    "start": 32.623,
-    "end": 39.04
+    "start": 37.822,
+    "end": 44.239
    }
   ]
  },
