@@ -9,6 +9,7 @@ import asyncio
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -25,11 +26,16 @@ from inventory_arena.services.api.service import APIService, _EmbeddedUvicornSer
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
 from inventory_arena.services.experiments import ExperimentService
 from inventory_arena.services.experiments.events import ExperimentBlocked
+from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
+    EvaluationProcessBackend,
     SubagentActivity,
     SubagentActivityKind,
+    SubagentJob,
+    SubagentJobStatus,
     SubagentNotConnectedError,
     SubagentPermissionOption,
+    SubagentService,
 )
 from pipeline_test_utils import FakeSubagents, build_service, reach_judge
 
@@ -173,6 +179,25 @@ def test_api_reports_statuses_metrics_and_experiment_state(tmp_path: Path, monke
     assert permission.json() == {"permission_id": "permission-1", "option_id": "allow-once"}
     assert subagents.permission_resolution == (developer.run_id, "permission-1", "allow-once")  # type: ignore[attr-defined]
     assert [response.status_code for response in missing] == [404, 404]
+
+
+def test_api_rejects_permission_choices_for_an_evaluation_run(tmp_path: Path) -> None:
+    """An evaluation has no agent to ask, so a choice for it conflicts like any unknown request."""
+    registry = Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id)
+    subagents = SubagentService(
+        backends={"evaluator": EvaluationProcessBackend()}, registry=registry, workspace_root=tmp_path,
+    )
+    job = SubagentJob(subagent="evaluator", thread_id="evaluation-1", status=SubagentJobStatus.RUNNING)
+    registry.save(job)
+    api = APIService.from_config(APIConfig(), experiments=MagicMock(), subagents=subagents, event_bus=EventBus())
+
+    with TestClient(api.app, raise_server_exceptions=False) as client:
+        response = client.post(
+            f"/api/subagent-jobs/{job.run_id}/permissions/permission-1", json={"option_id": "allow-once"},
+        )
+
+    assert response.status_code == 409
+    assert "no permission request" in response.json()["detail"]
 
 
 def test_api_moves_experiments_between_columns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

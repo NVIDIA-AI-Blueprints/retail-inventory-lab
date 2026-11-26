@@ -29,7 +29,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
-from ...errors import SubagentOperationNotSupported
+from ...errors import SubagentOperationNotSupported, SubagentPermissionError
 from ...models import SubagentActivityKind, SubagentJob
 from ..protocol import (
     SubagentActivitySink,
@@ -232,10 +232,8 @@ class EvaluationProcessBackend:
                 await _stop_process_group(process)
 
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
-        """Reject interactive permissions because evaluation has no agent."""
-        raise SubagentOperationNotSupported(
-            f"Evaluation thread {thread_id} has no permission request {permission_id} for {option_id}."
-        )
+        """Reject every choice, as for any unknown request, because evaluation has no agent to ask."""
+        raise SubagentPermissionError(f"Evaluation thread {thread_id} has no permission request {permission_id}.")
 
     async def close(self) -> None:
         """Prevent new launches and stop every owned evaluation process group."""
