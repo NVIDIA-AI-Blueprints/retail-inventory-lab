@@ -103,9 +103,6 @@ class SubagentJob(BaseModel):
         default=None, description="Metrics returned by a completed evaluation run; other runs have none."
     )
     launch_metadata: dict[str, object] = Field(default_factory=dict)
-    response_path: str | None = Field(
-        default=None, min_length=1, description="Cached response path relative to the project root."
-    )
 
 
 class SubagentActivity(BaseModel):

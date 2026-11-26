@@ -56,7 +56,6 @@ class _FakeBackend:
     name = "developer"
     type = "acp"
     resumable = True
-    response_cache: Path | None = None
     description = "Developer agent"
 
     def __init__(self, *, fail: bool = False, on_prompt: Callable[[], None] | None = None) -> None:
@@ -134,16 +133,6 @@ class _FakeBackend:
         """Emit activity for the fake active thread."""
         assert self.activity_sink is not None
         self.activity_sink("thread-1", update)
-
-
-class _NonResumableBackend(_FakeBackend):
-    """Fake non-resumable backend for report artifact tests."""
-
-    name = "developer"
-    type = "acp"
-    resumable = False
-    response_cache: Path | None = None
-    description = "Developer agent"
 
 
 class _RunningStatusBackend(_FakeBackend):
@@ -1180,85 +1169,6 @@ def test_subagent_service_passes_workspace_root_to_backend(tmp_path: Path) -> No
         await _wait_for_job(service, job.run_id)
 
         assert backend.workspace_roots == [workspace.resolve()]
-
-    asyncio.run(run_dispatch())
-
-
-@pytest.mark.parametrize("absolute", [False, True])
-def test_subagent_service_rejects_external_response_cache(tmp_path: Path, absolute: bool) -> None:
-    """A configured cache cannot write outside the project workspace."""
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    backend = _FakeBackend()
-    backend.response_cache = tmp_path / "outside" if absolute else Path("../outside")
-
-    with pytest.raises(ValueError, match="outside the project root"):
-        SubagentService(
-            backends={"developer": backend}, registry=_registry(tmp_path / "jobs"), workspace_root=workspace,
-        )
-    assert not (tmp_path / "outside").exists()
-
-
-def test_subagent_service_caches_configured_response(tmp_path: Path) -> None:
-    """SubagentService caches completed results for any configured backend."""
-
-    async def run_dispatch() -> None:
-        workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        backend = _FakeBackend()
-        backend.response_cache = Path("responses")
-        service = SubagentService(
-            backends={"developer": backend},
-            registry=_registry(tmp_path / "jobs"),
-            workspace_root=workspace,
-        )
-
-        job = await _dispatch(service)
-        await _wait_for_job(service, job.run_id)
-        finished_job = service.get_job(job.run_id)
-
-        # A response without a Markdown title is named after its subagent.
-        assert finished_job.status is SubagentJobStatus.DONE
-        assert finished_job.response_path is not None
-        assert finished_job.response_path.startswith("responses/developer-")
-        assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == "done"
-        assert finished_job.response == "done"
-
-    asyncio.run(run_dispatch())
-
-
-def test_cached_report_uses_configured_directory_and_h1_slug(tmp_path: Path) -> None:
-    """A cached report uses the configured directory and its H1 title."""
-
-    class ReportBackend(_NonResumableBackend):
-        response_cache = Path("responses")
-
-        async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
-            return SubagentTurnResult(
-                thread_id=thread_id,
-                state="completed",
-                output="# Inventory Policy Findings\n\nShared research result.",
-            )
-
-    async def run_dispatch() -> None:
-        workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        service = SubagentService(
-            backends={"developer": ReportBackend()},
-            registry=_registry(tmp_path / "jobs"),
-            workspace_root=workspace,
-        )
-
-        job = await _dispatch(service)
-        await _wait_for_job(service, job.run_id)
-        finished_job = service.get_job(job.run_id)
-
-        assert finished_job.response_path is not None
-        assert finished_job.response_path.startswith("responses/inventory-policy-findings-")
-        assert (workspace / finished_job.response_path).read_text(encoding="utf-8") == (
-            "# Inventory Policy Findings\n\nShared research result."
-        )
-        assert finished_job.response == "# Inventory Policy Findings\n\nShared research result."
 
     asyncio.run(run_dispatch())
 

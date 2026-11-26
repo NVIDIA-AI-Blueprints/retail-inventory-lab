@@ -16,7 +16,6 @@ import asyncio
 import hashlib
 import logging
 import os
-import re
 import secrets
 import shutil
 from collections.abc import Callable, Mapping
@@ -25,7 +24,6 @@ from pathlib import Path
 from typing import TypeAlias
 
 from ... import config as arena_config
-from ...helpers import resolve_project_path
 from ..experiments.conversation import ConversationMessage
 from .backends import SubagentBackend, SubagentMcpServer, SubagentSessionContext, SubagentTurnResult
 from .models import SubagentJob, SubagentJobStatus
@@ -33,7 +31,6 @@ from .models import SubagentJob, SubagentJobStatus
 ARENA_TOKEN_HEADER = "X-Arena-Token"
 """HTTP header that carries an isolated run's Arena MCP credential."""
 
-_RESPONSE_SLUG_LENGTH = 64
 _REDACTED = "[redacted]"
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,7 +61,6 @@ class JobFinished:
     """Record a completed backend turn."""
 
     result: SubagentTurnResult
-    response_path: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,37 +141,11 @@ class SubagentJobRunner:
             finally:
                 if job.session.isolated:
                     await self._release(self._get_job(run_id), backend)
-            if isinstance(outcome, SubagentTurnResult):
-                self.finish_job(run_id, backend, outcome)
-            else:
-                self._update_lifecycle(run_id, outcome)
-
-    def finish_job(self, run_id: str, backend: SubagentBackend, turn_result: SubagentTurnResult) -> None:
-        """Record a finished turn, caching its response where the backend is configured to."""
-        job = self._get_job(run_id)
-        response_path = None
-        cache_path = backend.response_cache
-        # Cache configured responses, but do not fail a completed job if the write fails.
-        if cache_path is not None and turn_result.state == "completed" and turn_result.output.strip():
-            try:
-                response_file = _response_path(self._workspace_root, cache_path, job, turn_result.output)
-                response_file.parent.mkdir(parents=True, exist_ok=True)
-                response_file.write_text(turn_result.output, encoding="utf-8")
-                response_path = (
-                    resolve_project_path(self._workspace_root, response_file)
-                    .relative_to(self._workspace_root)
-                    .as_posix()
-                )
-            except ValueError as exc:
-                _ = self._update_lifecycle(run_id, BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc)))
-                return
-            except OSError:
-                _LOGGER.warning("Unable to cache response for subagent job %s.", run_id, exc_info=True)
-        _ = self._update_lifecycle(run_id, JobFinished(result=turn_result, response_path=response_path))
+            _ = self._update_lifecycle(run_id, outcome)
 
     async def _open_and_invoke(
         self, job: SubagentJob, backend: SubagentBackend,
-    ) -> SubagentTurnResult | BackendObserved:
+    ) -> JobFinished | BackendObserved:
         """Open the job's session and invoke its backend; a failure becomes the run's failed ending."""
         try:
             await self._open_session(job, backend)
@@ -187,7 +157,7 @@ class SubagentJobRunner:
         # Persist that the backend may hold work before calling it; a restart then cannot tell whether it ran.
         _ = self._update_lifecycle(job.run_id, SubmissionStarted())
         try:
-            return await backend.invoke(job)
+            return JobFinished(await backend.invoke(job))
         except Exception as exc:
             # Convert backend exceptions into the same persisted failure as a failed turn.
             _LOGGER.exception("Backend execution failed for subagent job %s.", job.run_id)
@@ -284,7 +254,6 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
         "thread_id": job.thread_id,
         "launch_metadata": job.launch_metadata,
         "response": job.response,
-        "response_path": job.response_path,
         "metrics": job.metrics,
     }
 
@@ -350,23 +319,3 @@ def _new_messages_since(previous: SubagentJob, messages: list[ConversationMessag
             len(messages),
         )
     return [message for message in messages[start:] if message.id != f"worker:{previous.run_id}"]
-
-
-def _response_path(
-    workspace_root: Path,
-    cache_path: Path,
-    job: SubagentJob,
-    output: str,
-) -> Path:
-    """Return a deterministic cache path for a completed subagent response."""
-    cache_root = resolve_project_path(workspace_root, cache_path)
-    return resolve_project_path(
-        workspace_root, cache_root / f"{_response_slug(job, output)}-{job.run_id.removeprefix('subagent-run-')[:8]}.md"
-    )
-
-
-def _response_slug(job: SubagentJob, output: str) -> str:
-    """Slugify the report's first Markdown H1, falling back to the subagent name."""
-    heading = re.search(r"(?m)^#\s+(.+?)\s*$", output)
-    words = re.findall(r"[a-z0-9]+", heading.group(1).lower()) if heading is not None else []
-    return "-".join(words)[:_RESPONSE_SLUG_LENGTH].strip("-") or job.subagent

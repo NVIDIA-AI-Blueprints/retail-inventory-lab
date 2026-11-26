@@ -173,18 +173,7 @@ class MetricCatalog(BaseModel):
         return {metric.key: reported[metric.key] for metric in self.metrics}
 
 
-class SubagentConfigBase(BaseModel):
-    """Shared configuration options for managed subagents."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    response_cache: Path | None = Field(
-        default=None,
-        description="Directory where completed responses are cached; relative paths use the project workspace.",
-    )
-
-
-class ACPBaseSubagentConfig(SubagentConfigBase):
+class ACPBaseSubagentConfig(BaseModel):
     """Shared configuration for ACP-backed managed subagents."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")

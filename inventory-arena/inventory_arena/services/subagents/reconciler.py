@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
 from .models import SubagentJob, SubagentJobStatus
-from .runner import BackendObserved, SubagentJobRunner, UpdateSubagentLifecycle
+from .runner import BackendObserved, JobFinished, UpdateSubagentLifecycle
 
 _LOGGER = logging.getLogger(__name__)
 _UNSUBMITTED_REASON = "Arena restarted before this run started."
@@ -28,7 +28,6 @@ class SubagentServiceReconciler:
     backends: dict[str, SubagentBackend]
     list_jobs: Callable[[bool], list[SubagentJob]]
     update_lifecycle: UpdateSubagentLifecycle
-    runner: SubagentJobRunner
 
     async def reconcile(self) -> dict[str, int]:
         """Reconcile every persisted job that is still alive and return counts by outcome."""
@@ -50,7 +49,7 @@ class SubagentServiceReconciler:
                 continue
             if outcome.action is SubagentReconciliationAction.COMPLETE:
                 assert outcome.result is not None
-                self.runner.finish_job(job.run_id, backend, outcome.result)
+                self.update_lifecycle(job.run_id, JobFinished(outcome.result))
             else:
                 self.update_lifecycle(job.run_id, BackendObserved(SubagentJobStatus.INTERRUPTED, outcome.reason))
             stats[outcome.action.value.lower()] += 1

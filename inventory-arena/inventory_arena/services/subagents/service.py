@@ -94,7 +94,6 @@ class SubagentService(ApplicationService):
             backends=self._backends,
             list_jobs=self.list_jobs,
             update_lifecycle=self._update_lifecycle,
-            runner=self._runner,
         )
 
         # Initialize and create the activity log to store subagent traces.
@@ -105,10 +104,8 @@ class SubagentService(ApplicationService):
         # Set first by shutdown; afterwards no dispatch may start backend work.
         self._closing: bool = False
 
-        # Prepare each backend; external cache destinations are rejected before any backend starts.
+        # Prepare each backend.
         for subagent_name, backend in self._backends.items():
-            if backend.response_cache is not None:
-                resolve_project_path(root, backend.response_cache)
             backend.set_workspace_root(root)
             # Each backend reports its agents' activity straight to the run activity.
             backend.set_activity_sink(partial(self._activity.record, subagent_name))
@@ -367,15 +364,9 @@ class SubagentService(ApplicationService):
         # End the run with its finished turn's result.
         if isinstance(update, JobFinished):
             status = _job_status_from_turn_state(update.result.state)
-            root = self._workspace_root
-            response_path = (
-                None
-                if update.response_path is None
-                else resolve_project_path(root, update.response_path).relative_to(root).as_posix()
-            )
             # Only a completed turn's metrics are kept.
             metrics = update.result.metrics if status is SubagentJobStatus.DONE else None
-            self._finish(job, status, update.result.output, response_path=response_path, metrics=metrics)
+            self._finish(job, status, update.result.output, metrics=metrics)
         elif isinstance(update, BackendObserved):
             # A backend failure or a restart ends the job outside a finished turn.
             self._finish(job, update.status, update.response)
@@ -411,14 +402,12 @@ class SubagentService(ApplicationService):
         status: SubagentJobStatus,
         response: str | None,
         *,
-        response_path: str | None = None,
         metrics: dict[str, float] | None = None,
     ) -> None:
         """Save a job's terminal state and end its live state; callers publish the end."""
         now = datetime.now(UTC)
         job.status = status
         job.response = response
-        job.response_path = response_path
         job.metrics = metrics
         job.updated_at = now
         job.finished_at = now

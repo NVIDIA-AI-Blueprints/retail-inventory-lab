@@ -128,11 +128,6 @@ class SubagentBackend(Protocol):
         """Return whether existing backend threads may be resumed."""
         ...
 
-    @property
-    def response_cache(self) -> Path | None:
-        """Return the configured response cache directory."""
-        ...
-
     def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         """Return the prompt saved on a new job, adding any launch metadata the backend records."""
         ...

@@ -124,11 +124,6 @@ class ACPSubagentBackend:
         """Return whether existing ACP threads may be resumed."""
         return self.config.resumable
 
-    @property
-    def response_cache(self) -> Path | None:
-        """Return the configured response cache directory."""
-        return self.config.response_cache
-
     def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         """Save no prompt; each invocation builds the instructions from the saved job."""
         del launch_metadata

@@ -1211,7 +1211,6 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           <h3 class="text-sm font-semibold">Output</h3>
           ${detailBlock(job.response, "No response recorded")}
           <dl class="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <div><dt class="text-xs text-slate-400">Response path</dt><dd class="mt-1 break-all font-mono text-xs">${escapeHtml(job.response_path ?? "None")}</dd></div>
           </dl>
         </section>
       </article>`;

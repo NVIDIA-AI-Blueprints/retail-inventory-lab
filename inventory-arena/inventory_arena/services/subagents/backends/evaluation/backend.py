@@ -87,11 +87,6 @@ class EvaluationProcessBackend:
         """Reject conversation continuation for a single command execution."""
         return False
 
-    @property
-    def response_cache(self) -> None:
-        """Keep evaluator artifacts in their explicit project locations."""
-        return None
-
     def prepare_request(self, run_dir_path: Path, src_dir_path: Path) -> EvaluationRequest:
         """Snapshot execution paths without inspecting the project's inputs."""
         # Preserve directory aliases so the script can apply its own path rules.

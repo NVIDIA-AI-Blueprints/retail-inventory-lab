@@ -46,7 +46,6 @@ class _Agent:
 
     type = "acp"
     description = "Scripted agent."
-    response_cache = None
 
     def __init__(self, name: str, *, isolated: bool = False) -> None:
         self.name = name

@@ -241,11 +241,10 @@ their runs last. Machine-local PID metadata stays at
 with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
 
-Arena stores experiment artifact paths and cached response paths relative to
-the project root and interprets relative paths from the project root, not the
-process working directory. Every access resolves the path and rejects traversal
-and symlinks that leave the root, including for response-cache directories.
-Free-form prompt and response text is not rewritten.
+Arena stores experiment artifact paths relative to the project root and
+interprets relative paths from the project root, not the process working
+directory. Every access resolves the path and rejects traversal and symlinks
+that leave the root. Free-form prompt and response text is not rewritten.
 
 ## Project Initialization
 
@@ -610,6 +609,9 @@ these interfaces without a compatibility path:
 - The root `judge:` and `evaluation:` configuration sections,
   `subagents.developer_description`, `AGENT_JUDGE_INBOX_STORE`, and
   `.arena/judge_inbox/` are no longer used.
+- The `response_cache` agent option and the job field `response_path` are gone.
+  A run's final response stays in its job record and the experiment
+  conversation, and a configuration that sets `response_cache` fails validation.
 - Arena does not migrate records from earlier versions. It validates every
   experiment and job record at startup, and a record that fails validation,
   such as a job saved with fields this version removed, stops startup.
