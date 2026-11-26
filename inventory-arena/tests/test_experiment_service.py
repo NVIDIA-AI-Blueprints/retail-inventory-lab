@@ -105,9 +105,8 @@ def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
     with pytest.raises(KeyError, match="missing-parent"):
         service.create(name="Child", slug="child", parent_id="missing-parent")
     parent = service.create(name="Parent", slug="parent")
-    with pytest.raises(ExperimentParentRequiredError, match="required after the first") as exc_info:
+    with pytest.raises(ExperimentParentRequiredError, match="required after the first"):
         service.create(name="Root sibling", slug="root-sibling")
-    assert exc_info.value.available_parent_ids == (parent.id,)
     assert service.create(name="Child", slug="child", parent_id=parent.id).parent_id == parent.id
 
 
@@ -170,7 +169,7 @@ def test_delete_removes_only_an_idle_record(tmp_path: Path) -> None:
         deleted = service.delete(experiment_id)
         with pytest.raises(ExperimentNotFoundError):
             service.get(experiment_id)
-        assert deleted.run_dir_path is not None and deleted.run_dir_path.exists()
+        assert deleted.run_dir_path.exists()
 
     asyncio.run(run_test())
 

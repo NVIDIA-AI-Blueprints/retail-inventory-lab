@@ -106,7 +106,6 @@ def _api_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[APISe
     subagents = _ApiSubagents(tmp_path)
     experiments = build_service(tmp_path, subagents, event_bus=event_bus)
     experiment = experiments.create(name="Baseline", slug="baseline")
-    assert experiment.report_md_path is not None
     experiment.report_md_path.write_text("# Baseline report\n", encoding="utf-8")
     asyncio.run(reach_judge(experiments, subagents, experiment.id))
     developer = subagents.latest("developer")
@@ -371,7 +370,7 @@ def test_api_deletes_only_idle_experiment_records(tmp_path: Path, monkeypatch: p
     assert busy.status_code == 409
     assert response.json() == {"deleted": True, "experiment_id": experiment.id, "artifacts_preserved": True}
     assert remaining == []
-    assert experiment.run_dir_path is not None and experiment.run_dir_path.exists()
+    assert experiment.run_dir_path.exists()
     assert missing.status_code == 404
 
 

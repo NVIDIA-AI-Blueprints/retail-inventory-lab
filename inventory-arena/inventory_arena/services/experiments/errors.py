@@ -23,6 +23,5 @@ class ExperimentNotFoundError(KeyError):
 class ExperimentParentRequiredError(ValueError):
     """Raised when a noninitial experiment omits its parent."""
 
-    def __init__(self, available_parent_ids: list[str]) -> None:
-        self.available_parent_ids: tuple[str, ...] = tuple(available_parent_ids)
+    def __init__(self) -> None:
         super().__init__("A parent experiment is required after the first experiment.")

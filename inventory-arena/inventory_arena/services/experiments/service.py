@@ -153,9 +153,8 @@ class ExperimentService(ApplicationService):
     ) -> Experiment:
         """Create a draft experiment and its standard artifact paths."""
         # Every experiment after the first needs a parent that exists.
-        existing_experiments = self.list_all()
-        if parent_id is None and existing_experiments:
-            raise ExperimentParentRequiredError([experiment.id for experiment in existing_experiments])
+        if parent_id is None and self.list_all():
+            raise ExperimentParentRequiredError()
         if parent_id is not None:
             self.get(parent_id)
 

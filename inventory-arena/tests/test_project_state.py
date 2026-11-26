@@ -57,7 +57,6 @@ def test_experiment_state_survives_relocation_and_nested_startup(
         subagents=FakeSubagents(source), registry_path=source / ".arena/experiments", repo_root=source,
     )
     experiment = service.create(name="Portable", slug="portable")
-    assert experiment.report_md_path is not None
     service.artifact_path(experiment.report_md_path).write_text("# Measured result\n", encoding="utf-8")
     service.artifact_path(experiment.plan_md_path).write_text("# Plan\n", encoding="utf-8")
     record = next((source / ".arena/experiments").glob("*.json"))
