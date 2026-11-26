@@ -119,7 +119,7 @@ def _service(root: Path, backend: EvaluationProcessBackend) -> SubagentService:
 
 async def _dispatch(subagents: SubagentService, *, run_dir: Path = _RUN_DIR) -> SubagentJob:
     """Dispatch the evaluator with the same inputs as every other experiment stage."""
-    return await subagents.dispatch(
+    return subagents.dispatch(
         "evaluator",
         messages=[ConversationMessage(author="user", content="Evaluate the exported candidate.")],
         experiment_id="experiment-1",

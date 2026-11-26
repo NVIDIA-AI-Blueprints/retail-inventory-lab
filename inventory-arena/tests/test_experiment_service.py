@@ -54,7 +54,7 @@ def _pipeline(tmp_path: Path, event_bus: EventBus | None = None) -> tuple[FakeSu
 def _stop_arena_during_dispatch(service: ExperimentService, subagents: FakeSubagents) -> None:
     """Make the next dispatch fail the way it does once Arena has begun shutting down."""
 
-    async def dispatch(*_args: object, **_kwargs: object) -> None:
+    def dispatch(*_args: object, **_kwargs: object) -> None:
         service.stop_progression()
         raise SubagentNotConnectedError("Arena is shutting down.")
 
@@ -454,7 +454,7 @@ def test_a_rule_cut_off_during_its_dispatch_adds_its_note_once(
             await service.move(experiment_id, EVALUATE)
         ended = subagents.latest(str(STAGES[column].subagent))
 
-        async def cancelled_dispatch(*_args: object, **_kwargs: object) -> None:
+        def cancelled_dispatch(*_args: object, **_kwargs: object) -> None:
             raise asyncio.CancelledError
 
         subagents.dispatch = cancelled_dispatch  # type: ignore[method-assign]
@@ -477,8 +477,11 @@ def test_failed_judge_run_blocks_and_a_judge_move_retries_the_review(tmp_path: P
         subagents, service, experiment_id = _pipeline(tmp_path)
         judge = await reach_judge(service, subagents, experiment_id)
 
-        await end_run(service, judge, SubagentJobStatus.FAIL, "Model quota exceeded.")
-        assert service.get(experiment_id).block is not None
+        await end_run(service, judge, SubagentJobStatus.FAIL, "\nModel quota exceeded.\nRetry after 60 seconds.")
+        block = service.get(experiment_id).block
+        # The block names the failed run's cause: the first line of its response.
+        assert block is not None
+        assert block.reason == f"The judge run {judge.run_id} ended with status FAIL: Model quota exceeded."
 
         retried, review = await service.move(experiment_id, JUDGE)
         assert review is not None and review.subagent == "judge"

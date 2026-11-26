@@ -75,8 +75,8 @@ execution.
 
 The judge is an ACP agent configured under `subagents.judge` with
 `isolated: true` and `arena_mcp: judge`. Each run gets a fresh session in a
-private directory under `<AGENT_ROOT>/judge-sessions`, released and deleted
-when the run ends and never resumed. It reaches `/mcp-judge/` through an
+private directory, `<AGENT_ROOT>/judge-sessions/<run-id>`, released and deleted
+before the run's end is recorded and never resumed. It reaches `/mcp-judge/` through an
 injected MCP server with a per-run name, `arena_<endpoint>_<8 hex digits>`,
 which the job records as `arena_mcp_server` in its launch metadata and the
 judge assignment names. Its per-run credential is kept only as a SHA-256 hash
@@ -101,9 +101,13 @@ instructions or executes its saved request. The experiment service owns
 conversation, lifecycle changes, and evidence persistence. It starts and stops
 runs by calling `SubagentService.dispatch` and `stop_run` under the
 experiment's lock; events only report changes, and `JobEnd` and `JobCancelled`
-drive its completion handler. Dispatch must return without an await after
-scheduling so the experiment service can save the run as the experiment's
-current run before the backend starts. Stop the run if that save fails.
+drive its completion handler. Dispatch only saves the job and schedules its
+run, so the experiment service can save the run as the experiment's current
+run before the run starts. Stop the run if that save fails. The runner owns a
+run from start to end: it opens the session (new, resumed, or isolated),
+invokes the backend, releases the session, and then records the ending.
+`stop_run` records a cancellation only after the run's task has ended, so an
+ended run never still uses its thread.
 
 The completion handler applies the stage's success rule to `DONE`, unless the
 result is rejected, and its failure rule to `FAIL` or a missing job. It blocks
@@ -113,9 +117,10 @@ Only restart reconciliation produces `INTERRUPTED`: it interrupts every job
 alive at restart, including unsubmitted jobs whose saved record may predate
 the experiment update, unless the evaluation backend recovers an exited
 process's result. Backend errors, including a lost adapter connection, fail
-the run. A run that cannot start blocks its stage, and the move returns
-normally; when dispatch fails because Arena is shutting down, save the target
-stage without a run or block. Once the API serves, the startup scan applies
+the run, and so does a session that cannot start; the failure rule then names
+the cause, the first line of the run's response. A run that dispatch refuses
+blocks its stage, and the move returns normally; when dispatch refuses because
+Arena is shutting down, save the target stage without a run or block. Once the API serves, the startup scan applies
 each stage's rule to experiments whose current run ended and starts agent
 stages that have neither a current run nor a block.
 

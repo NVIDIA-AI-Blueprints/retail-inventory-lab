@@ -39,7 +39,7 @@ class FakeSubagents:
         self.tokens: dict[str, str] = {}
         self.pending_permissions: list[SubagentActivity] = []
 
-    async def dispatch(
+    def dispatch(
         self,
         subagent_name: str,
         *,

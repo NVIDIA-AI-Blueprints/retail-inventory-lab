@@ -212,12 +212,13 @@ or reduction target by line count is required.
 | Module | Responsibility |
 | --- | --- |
 | `activity.py` | Internal run activity component: buffering, chunk merging, sequence allocation, append-log access, flush timers, and pending permission tracking. |
-| `sessions.py` | Explicit-input helpers for selecting a previous resumable session and calculating the conversation replay slice. |
 | `lifecycle.py` | Pure rules that produce an updated job and explicit effects from a lifecycle update. Extract only after activity and session work clarifies the remaining coupling. |
-| `service.py` | Public methods, registry access, backend/session calls, dispatch locks, active thread/run association, lifecycle persistence and event publication. |
+| `service.py` | Public methods, registry access, active thread/run association, lifecycle persistence and event publication. |
 
 Retain the existing `runner.py`, `reconciler.py`, `task_manager.py`, and backend
-boundaries. Do not introduce another scheduler, recovery coordinator, or public
+boundaries. `runner.py` owns each run's session: it opens it (new, resumed, or
+isolated, with any Arena MCP credential), invokes the backend, and releases the
+session before the run's end is recorded. Do not introduce another scheduler, recovery coordinator, or public
 service.
 
 The activity component owns the activity append log and its associated caches,
@@ -228,11 +229,8 @@ with a run, applies permission-driven lifecycle updates, and resolves choices
 through the backend. Preserve event ordering by making recording results
 explicit and leaving service coordination visible.
 
-Session helpers receive jobs, messages, and relevant identifiers; they do not
-load registries or call backends. Keep busy checks and backend `new()`/`resume()`
-under service coordination. Calculate replay against the actual returned
-session ID so a backend that creates a fresh session receives the needed
-history.
+The runner calculates replay against the session ID that the backend returns,
+so a backend that creates a fresh session receives the needed history.
 
 If lifecycle rules are extracted, return an updated model and explicit effects
 rather than saving or publishing inside the helper. Keep the first-ending rule,
@@ -265,10 +263,11 @@ package because it depends on backend delivery and resumption semantics.
 
 - Other components use owning-service methods, never extracted internals or
   another service's registry.
-- After scheduling a job, subagent dispatch returns without yielding so the
-  experiment service can save the run as the experiment's current run before
-  execution begins. If that save fails, stop the accepted run.
-- Dispatch locks, busy-session guards, move/message idempotency, and session
+- Subagent dispatch only saves and schedules a job, so the experiment service
+  can save the run as the experiment's current run before execution begins. If
+  that save fails, stop the accepted run.
+- `stop_run` records a cancellation only after the run's task has ended, so an
+  ended run never still uses its thread. Move/message idempotency and session
   resumption after interrupted turns retain their existing semantics.
 - A successfully completed turn confirms input delivery. Failed, cancelled,
   or interrupted turns retain the current replay behavior; a fresh session
@@ -318,7 +317,7 @@ The first extractions should be independently reviewable.
 Use existing service tests as the main integration boundary. Focus coverage on
 activity chunk merging and log reads, flush and shutdown behavior, permission
 transitions, session replay after each terminal outcome, fresh-session fallback,
-busy guards, dispatch save failure, and evaluation identity/metric rejection.
+dispatch save failure, and evaluation identity/metric rejection.
 Retain API-facing coverage for activity and permission behavior. Add helper
 tests for meaningful rule combinations rather than mirroring each moved method.
 

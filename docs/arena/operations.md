@@ -24,8 +24,8 @@ Use `inventory-arena run` to stream application and API logs to stdout while
 also writing them to log files. `start` keeps the daemon's stdout detached and
 reports readiness on stderr. Arena launches each ACP agent when its first run
 starts, so the first developer or judge run provides the end-to-end check of
-that agent's command, credentials, and model. A run that cannot start blocks
-its stage with the agent's error; the default judge also requires HTTP MCP
+that agent's command, credentials, and model. A run whose agent cannot start
+fails with the agent's error, and its stage's failure rule names it; the default judge also requires HTTP MCP
 support and network access for `npx` to download its adapter. If an agent
 process exits or loses its connection, the runs it was serving fail, and Arena
 starts the process again for the next run.
@@ -102,9 +102,10 @@ and declines every other request that needs approval. See
 When a stage's run fails, Arena applies that stage's rule: Develop and Judge
 are blocked, and a failed evaluation returns the experiment to Develop with the
 error, within the limit of three returns per experiment run. Stopping a stage's
-current run blocks that stage. A run that cannot start, for example because its
-agent fails to connect, also blocks its stage; the move that started it still
-completes and reports the block. A blocked card shows the stage and reason.
+current run blocks that stage. A run whose agent fails to connect fails like
+any other run, with the agent's error in the block or return reason. If Arena
+refuses to dispatch a run, for example because a path is invalid, it blocks the
+stage, and the move that entered it still completes and reports the block. A blocked card shows the stage and reason.
 Resolve the underlying cause, then retry the stage by dragging the card onto
 its own column or choosing **Retry** in the experiment drawer; your manager can
 do the same with `move_experiment`. Moving the experiment to any other column

@@ -113,9 +113,9 @@ Services act through direct calls and report changes through events:
 
 - **Starting and stopping runs.** The experiment service starts a column's run
   with `SubagentService.dispatch` and stops runs with `stop_run`, both while it
-  holds that experiment's lock. Dispatch returns without yielding once it has
-  scheduled the run, so the experiment saves the run as its current run before
-  the backend starts; if that save fails, Arena stops the run.
+  holds that experiment's lock. Dispatch only saves the job and schedules its
+  run, without awaiting anything, so the experiment saves the run as its
+  current run before the run starts; if that save fails, Arena stops the run.
 - **Reporting changes.** Everything that reports a change travels on the
   in-memory event bus. The subagent service publishes job events, such as
   `subagents.job-end`, `subagents.job-cancelled`, and live
@@ -178,13 +178,15 @@ experiment's running work, applies the target stage's entry rules (Draft starts
 a new experiment run and resets the return and judge-rerun counts; Draft,
 Develop, and Evaluate clear the metrics and evaluation; Judge requires this
 run's evaluation), and starts the stage's subagent. Moving into the current
-column retries it. A run that cannot start blocks its stage, and the move still
-succeeds and reports the block. Repeating a move with the same message and
-`message_id` returns the current state without moving again, even when the
-first move's run could not start. When shutdown interrupts a dispatch, Arena
-saves the stage without a run or block, and the next startup scan starts it. A
-move while Arena is starting or shutting down is rejected as unavailable and
-changes nothing.
+column retries it. A run whose session cannot start, for example because its
+agent cannot connect, fails like any other run, and the stage's failure rule
+names the cause. A run that dispatch refuses, such as one with an invalid path,
+blocks its stage, and the move still succeeds and reports the block. Repeating
+a move with the same message and `message_id` returns the current state without
+moving again, even when the first move's run was refused. When shutdown refuses
+a dispatch, Arena saves the stage without a run or block, and the next startup
+scan starts it. A move while Arena is starting or shutting down is rejected as
+unavailable and changes nothing.
 
 ### Subagent Execution
 
@@ -192,13 +194,22 @@ Every subagent is dispatched the same way: it receives the experiment ID,
 paths, conversation, and stage, and its backend prepares the saved prompt from
 them. Agent backends save an empty prompt and build their instructions from the
 saved job; the evaluation backend saves a request built from the run and source
-directories. A resumable agent continues the experiment's latest thread. When
-the agent cannot load that thread, because it does not support loading sessions
-or rejects the load, a new session that receives the bounded history takes its
+directories. Dispatch saves the job and schedules its run; the runner then
+opens the run's session, invokes the backend, releases the session, and only
+then records how the run ended. A resumable agent continues the experiment's
+latest thread and receives only the history that thread has not seen. When the
+agent cannot load that thread, because it does not support loading sessions or
+rejects the load, a new session that receives the bounded history takes its
 place. Each backend's `invoke(job)` returns a turn result with its state,
 response, and metrics, which only the evaluation process backend returns.
 Isolation and MCP injection come from each subagent's configuration, never from
 its name.
+
+`stop_run` stops a submitted turn in its backend, cancels the run's task, waits
+for it to end, and only then records the run as cancelled. A run that has
+ended therefore no longer uses its thread, so the next run of that thread can
+resume it at once. Shutdown cancels every run's task the same way but records
+nothing, leaving the runs for the next startup's reconciliation.
 
 An ACP turn completes only when the agent ends it normally (`end_turn`). A
 refused or truncated turn (`refusal`, `max_tokens`, `max_turn_requests`) fails,
@@ -210,7 +221,8 @@ interrupted, except an evaluation whose process had already exited, whose
 recorded result it recovers; a run whose reconciliation raises an error fails.
 
 The service selects a backend from its dictionary and passes it into the
-scheduled runner coroutine. The three runner boxes below are concurrent calls
+scheduled runner coroutine, which holds one of the shared capacity slots for
+the whole run. The three runner boxes below are concurrent calls
 on one `SubagentJobRunner` instance. Each ACP backend instance has its own
 client and one adapter subprocess that serves all of its sessions. The adapter
 leads its own process group. Arena bounds the adapter's start (300 seconds,
@@ -313,19 +325,21 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 The judge is an external ACP agent configured under `subagents.judge`. The
 default runs the Codex adapter in its read-only mode with the `deny`
-permission policy. Its configuration enables two generic ACP options, whose
-per-run directories and credentials `services/subagents/sessions.py` owns:
+permission policy. Its configuration enables two generic ACP options, which the
+runner in `services/subagents/runner.py` applies when it opens a run's session:
 
-- `isolated`: each run starts a fresh session in a new directory under
-  `$AGENT_ROOT/judge-sessions/`, outside the project and developer sandboxes,
-  so project guidance and agent configuration do not load. Arena releases the
-  session and deletes the directory when the run ends, and never resumes it.
+- `isolated`: each run starts a fresh session in its own directory,
+  `$AGENT_ROOT/judge-sessions/<run-id>/`, outside the project and developer
+  sandboxes, so project guidance and agent configuration do not load. Arena
+  releases the session and deletes the directory before it records the run's
+  end, and never resumes it.
 - `arena_mcp: judge`: Arena adds `/mcp-judge/` to the session under a name
   unique to the run, `arena_judge_<8 hex digits>`, so no server from the
   agent's own configuration can take its place. The job records the name in
   its launch metadata as `arena_mcp_server`, and the judge assignment names
   it. The run's credential travels in the server's `X-Arena-Token` header;
-  Arena keeps only its hash, in memory, and revokes it when the run ends.
+  Arena keeps only its hash, in memory, and revokes it when it releases the
+  session.
 
 The endpoint's HTTP gate rejects requests without a live credential, and
 FastMCP middleware binds the run and its experiment for the tool handlers. The
@@ -351,7 +365,7 @@ Each kind of state has one storage target:
 | Evaluation process records | `<repo-root>/.arena/evaluation-processes/<thread-id>/state.json` |
 | Evaluation logs and captured stdout | `<run-dir>/evaluation-<request-id>.log` and `.response.txt` |
 | Configuration, secrets, and logs | `$AGENT_ROOT/config.yaml`, `$AGENT_ROOT/.env`, and `$AGENT_ROOT/logs/` |
-| Isolated session directories, while their runs last | `$AGENT_ROOT/<subagent>-sessions/` |
+| Isolated session directories, while their runs last | `$AGENT_ROOT/<subagent>-sessions/<run-id>/` |
 | Machine-local PID metadata, keyed by the checkout path | `$AGENT_ROOT/projects/<repo-key>/arena.pid` |
 | Credential hashes, pending permission requests, unsaved activity, and events | Process memory only |
 

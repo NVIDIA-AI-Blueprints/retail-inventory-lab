@@ -48,9 +48,11 @@ After the plan is approved, call `move_experiment` once with
 `column="DEVELOP"` to start the developer, then return control to the user. Use
 the optional `message` to add the assignment to the experiment conversation,
 with a stable `message_id` so a repeated request returns the experiment's
-current state instead of moving again. If the developer cannot start, the move
-still takes effect, and its response states that Arena blocked the experiment
-in Develop and why; report that reason to the user. Workers and the judge
+current state instead of moving again. If Arena refuses to dispatch the
+developer, the move still takes effect, and its response states that Arena
+blocked the experiment in Develop and why; report that reason to the user. A
+developer that fails to start fails its run, and Develop is blocked with the
+cause. Workers and the judge
 receive the conversation's user messages, worker final responses, judge
 replies, and Arena notices as shared history. Include the approved plan path,
 experiment source directory, and report path from the experiment record.
@@ -145,8 +147,10 @@ progress.
   stage with the reason that it was stopped.
 - A run that an Arena restart interrupted starts its stage again, without using
   a return or a judge rerun; an Arena note in the conversation records it.
-- A stage whose run cannot start is blocked with the reason. The move that
-  entered the stage still succeeds, and its response states the block.
+- A run whose agent cannot start fails, and the stage's failure rule names the
+  cause. A run that Arena refuses to dispatch blocks its stage with the reason;
+  the move that entered the stage still succeeds, and its response states the
+  block.
 
 ## Status and Recovery
 

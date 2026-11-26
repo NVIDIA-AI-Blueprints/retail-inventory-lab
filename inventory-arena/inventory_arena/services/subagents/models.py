@@ -82,11 +82,6 @@ class SubagentJob(BaseModel):
     response_path: str | None = Field(
         default=None, min_length=1, description="Cached response path relative to the project root."
     )
-    session_dir: str | None = Field(
-        default=None,
-        min_length=1,
-        description="Working directory of an isolated run's session, removed when the run ends.",
-    )
 
 
 class SubagentActivity(BaseModel):

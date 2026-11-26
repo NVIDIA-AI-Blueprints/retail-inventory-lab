@@ -24,7 +24,7 @@ from inventory_arena.services.subagents import (
 
 async def _dispatch(service: SubagentService) -> SubagentJob:
     """Dispatch the developer with one experiment's inputs."""
-    return await service.dispatch(
+    return service.dispatch(
         "developer", messages=[], experiment_id="experiment-1", run_dir=Path("runs/a"), src_dir=Path("src/a"),
     )
 
@@ -89,7 +89,8 @@ def test_stop_cancels_unsubmitted_work_before_awaiting_backend(tmp_path: Path) -
             assert not cancelled.submission_started
             assert cancelled.started_at is None
             assert not backend.invoked.is_set()
-            assert backend.stopped_threads == ["thread-1"]
+            # A run stopped before its turn has nothing for the backend to stop.
+            assert backend.stopped_threads == []
             assert [event.topic for event in events] == ["subagents.job-scheduled", "subagents.job-cancelled"]
         finally:
             await service.stop_all()

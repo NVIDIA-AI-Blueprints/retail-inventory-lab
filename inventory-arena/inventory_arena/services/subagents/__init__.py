@@ -19,7 +19,6 @@ from .backends import (
 from .errors import (
     SubagentNotConnectedError,
     SubagentPermissionError,
-    SubagentThreadBusyError,
 )
 from .models import (
     SubagentActivity,
@@ -28,8 +27,8 @@ from .models import (
     SubagentJobStatus,
     SubagentPermissionOption,
 )
+from .runner import ARENA_TOKEN_HEADER
 from .service import SubagentService
-from .sessions import ARENA_TOKEN_HEADER
 
 __all__ = [
     "ARENA_TOKEN_HEADER",
@@ -49,7 +48,6 @@ __all__ = [
     "SubagentService",
     "SubagentSessionContext",
     "SubagentStatus",
-    "SubagentThreadBusyError",
     "SubagentTurnResult",
     "build_subagent_backend",
     "build_subagent_backends",

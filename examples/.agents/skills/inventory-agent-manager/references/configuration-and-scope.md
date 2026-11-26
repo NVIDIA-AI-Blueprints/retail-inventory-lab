@@ -37,8 +37,8 @@ in its `read-only` mode with `permission_policy: deny`, `isolated: true`, and
 `.env` sets it, and can otherwise use an existing Codex login in `~/.codex`.
 A `judge` entry replaces the whole default.
 
-- `isolated` runs each review in a fresh session whose working directory is a
-  new directory under `$AGENT_ROOT/judge-sessions`, deleted when the run ends.
+- `isolated` runs each review in a fresh session whose working directory is
+  `$AGENT_ROOT/judge-sessions/<run-id>`, deleted when the run ends.
   Isolated sessions are never resumed.
 - `arena_mcp: judge` adds Arena's `/mcp-judge/` endpoint to that session under
   a name unique to the run, `arena_judge_<8 hex digits>`, with a credential

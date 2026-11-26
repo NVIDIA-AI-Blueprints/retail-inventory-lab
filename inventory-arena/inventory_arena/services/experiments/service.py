@@ -485,6 +485,9 @@ class ExperimentService(ApplicationService):
                 self._block(experiment_id, f"The {stage.subagent} run {run_id} was stopped.")
                 return
             failure: str | None = f"The {stage.subagent} run {run_id} ended with status {status}."
+            if job is not None and (cause := _first_line(job.response)):
+                # A failed run's response says why, for example that its session could not start.
+                failure = f"The {stage.subagent} run {run_id} ended with status {status}: {cause}"
             if job is not None and status is SubagentJobStatus.DONE:
                 failure = self._record_result(experiment_id, job)
             if failure is None and stage.on_success is not None:
@@ -530,8 +533,9 @@ class ExperimentService(ApplicationService):
         """Put an experiment in a stage and start the stage's subagent; the caller holds its lock.
 
         ``counters`` are saved with the stage change, and ``note_id`` names the
-        return note. A run that cannot start blocks the stage. During shutdown
-        the stage is saved without a run, and the next startup scan starts it.
+        return note. A run that dispatch refuses blocks the stage; a run whose
+        session cannot start fails like any other run. During shutdown the
+        stage is saved without a run, and the next startup scan starts it.
         """
         experiment = self.get(experiment_id)
         stage = STAGES[target]
@@ -570,7 +574,7 @@ class ExperimentService(ApplicationService):
             }
             if experiment.evaluation is not None:
                 metadata["evaluation_result_path"] = self.artifact_path(experiment.evaluation.response_path).as_posix()
-            job = await subagents.dispatch(
+            job = subagents.dispatch(
                 stage.subagent,
                 messages=self.get_messages(experiment_id),
                 experiment_id=experiment_id,
@@ -586,8 +590,8 @@ class ExperimentService(ApplicationService):
                 return self._save(experiment_id, **changes), None
             _LOGGER.warning("Unable to start the %s run for experiment %s: %s", stage.subagent, experiment_id, error)
             return self._block(experiment_id, f"The {stage.subagent} run could not start: {error}", **changes), None
-        # Dispatch returned without yielding after scheduling, so the run cannot
-        # end before its experiment names it as the current run.
+        # Dispatch returns before the run starts, so the run cannot end before
+        # its experiment names it as the current run.
         try:
             return self._save(experiment_id, **{**changes, "current_run_id": job.run_id}), job
         except Exception:
@@ -715,6 +719,11 @@ def _unmet_requirement(experiment: Experiment, target: ExperimentStatus) -> str 
     if STAGES[target].requires_evaluation and experiment.evaluation is None:
         return f"Moving to {target.value.title()} requires metrics from this experiment run's evaluation."
     return None
+
+
+def _first_line(text: str | None) -> str:
+    """Return the first non-blank line of a run's response, or an empty string."""
+    return next((line.strip() for line in (text or "").splitlines() if line.strip()), "")
 
 
 def _log_failure(task: asyncio.Task[None]) -> None:

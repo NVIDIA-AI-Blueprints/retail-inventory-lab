@@ -1241,7 +1241,7 @@ def _developer_service(tmp_path: Path, backend: ACPSubagentBackend) -> SubagentS
 
 async def _run_to_end(service: SubagentService) -> SubagentJob:
     """Dispatch the experiment's next developer run and return it once it has ended."""
-    run_id = (await service.dispatch("developer", **_DISPATCH_INPUTS)).run_id
+    run_id = service.dispatch("developer", **_DISPATCH_INPUTS).run_id
     async with asyncio.timeout(10):
         while (job := service.get_job(run_id)).finished_at is None:
             await asyncio.sleep(0.01)

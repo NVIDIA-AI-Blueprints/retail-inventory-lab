@@ -75,11 +75,13 @@ message)`. The manager, the judge, the REST API, and Dashboard drops all use it.
   Fail finishes the experiment.
 - Moving clears a block. Moving a blocked experiment into its own stage is the
   retry.
-- If the target stage's run cannot start, the experiment is blocked in that
-  stage with the reason, and the move still returns normally: REST answers 200
-  with a null job, and the MCP receipt states the block. When dispatch fails
-  because Arena is shutting down, the target stage is saved without a run or
-  block, and the startup scan starts it.
+- Dispatch only saves and schedules the run; the runner opens its session. A
+  session that cannot start fails the run, and the stage's failure rule names
+  the cause. If dispatch refuses the run, the experiment is blocked in the
+  target stage with the reason, and the move still returns normally: REST
+  answers 200 with a null job, and the MCP receipt states the block. When
+  dispatch refuses because Arena is shutting down, the target stage is saved
+  without a run or block, and the startup scan starts it.
 - A move is rejected as unavailable only while Arena is starting or shutting
   down; it then changes nothing.
 
@@ -112,9 +114,10 @@ backend for any other entry.
 `@agentclientprotocol/codex-acp@2.9.0` in its read-only session mode with
 permission policy `deny` and enables two generic ACP options:
 
-- `isolated`: each run gets a fresh session in its own directory under
-  `<AGENT_ROOT>/<subagent>-sessions`, outside developer sandboxes, deleted when
-  the run ends. Isolated sessions are never resumed.
+- `isolated`: each run gets a fresh session in its own directory,
+  `<AGENT_ROOT>/<subagent>-sessions/<run-id>`, outside developer sandboxes,
+  deleted before the run's end is recorded. Isolated sessions are never
+  resumed.
 - `arena_mcp: judge`: Arena injects its `/mcp-judge/` endpoint into the session
   under a per-run name, `arena_judge_<8 hex digits>`, recorded as
   `arena_mcp_server` in the job's launch metadata and named in the judge

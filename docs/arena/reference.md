@@ -170,10 +170,10 @@ Under every policy, Arena approves once each call to a tool of an MCP server
 that Arena added to the session. Arena never selects a persistent option.
 
 `isolated: true` starts each run in a fresh session whose working directory is
-a new private directory under `<AGENT_ROOT>/<subagent>-sessions/`, outside the
-project. When the run ends, Arena releases the session, deleting it where the
-agent supports that, and removes the directory; startup removes directories
-left by a crash. Isolated sessions are never resumed. The agent reads the
+a new private directory, `<AGENT_ROOT>/<subagent>-sessions/<run-id>/`, outside
+the project. Before Arena records how the run ended, it releases the session,
+deleting it where the agent supports that, and removes the directory; startup
+removes directories left by a crash. Isolated sessions are never resumed. The agent reads the
 project through the absolute paths in its prompt.
 
 `arena_mcp: judge` requires `isolated: true`. It adds Arena's `/mcp-judge/`
@@ -182,9 +182,9 @@ endpoint to each session as an HTTP MCP server with a name unique to the run,
 can take its place. The job records that name in its `launch_metadata` as
 `arena_mcp_server`, and the judge assignment names it. The server carries an
 `X-Arena-Token` credential that is valid only for that run. Arena keeps only the
-credential's SHA-256 hash, in memory, and revokes it when the run ends. The
-agent must advertise HTTP MCP support; otherwise its session cannot start and
-the stage is blocked. For a wildcard `api.host`, the endpoint URL uses the
+credential's SHA-256 hash, in memory, and revokes it when the run's session is
+released. The agent must advertise HTTP MCP support; otherwise its session
+cannot start, the run fails, and the stage is blocked with that reason. For a wildcard `api.host`, the endpoint URL uses the
 loopback address of the same family: `127.0.0.1` for `0.0.0.0`, `[::1]` for `::`.
 
 ### Judge subagent
@@ -232,8 +232,8 @@ directory is the project root. Commands run inside a project's subdirectories
 use that same project. Discovery never searches child directories. Arena no
 longer reads `.arena/judge_inbox/` or `AGENT_JUDGE_INBOX_STORE`.
 
-Judge session directories live under `$AGENT_ROOT/judge-sessions/` while their
-runs last. Machine-local PID metadata stays at
+Judge session directories live at `$AGENT_ROOT/judge-sessions/<run-id>/` while
+their runs last. Machine-local PID metadata stays at
 `$AGENT_ROOT/projects/<repo-key>/arena.pid`. The key combines the checkout name
 with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
@@ -372,8 +372,11 @@ returns to Develop, from failed evaluations and from the judge's feedback,
 share one count per experiment run. After 3 returns, the next one fails the
 experiment.
 
-If a column's run cannot start, for example because its agent cannot connect,
-Arena blocks the experiment in that column with the reason, and the move still
+If a column's run fails before its turn, for example because its agent cannot
+connect, the run ends as `FAIL` and the column's failure rule applies with the
+cause: Develop and Judge are blocked, and Evaluate returns to Develop. If Arena
+refuses to dispatch a column's run, for example because a path is invalid, it
+blocks the experiment in that column with the reason, and the move still
 succeeds. The response contains the experiment summary, the started job or
 null, and a `message`: a reminder that Arena advances the experiment itself,
 or, after a block, the blocked column and its reason. Repeating a move with the
@@ -446,8 +449,8 @@ completing; Arena does not infer the newest model from training outputs.
 The Dashboard moves experiments with
 `POST /api/experiments/{experiment_id}/move` and a JSON body with `column` and
 optional `message` and `message_id`. It returns the `experiment` summary and
-the started `job`, which is null for Draft, Success, and Fail or when the run
-could not start. A run that cannot start still returns 200, with the
+the started `job`, which is null for Draft, Success, and Fail or when Arena
+refused to dispatch the run. A refused run still returns 200, with the
 experiment blocked in the target column and the reason in its `block`. Invalid
 bodies return 422, missing experiments 404, and rejected moves 409 with the
 reason under `detail`. Arena returns 503 only while it starts or shuts down;
