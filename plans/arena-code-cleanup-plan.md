@@ -83,11 +83,10 @@ implementation baseline and preserve that work.
    `_write_record()`, and separate directory machinery after reconciliation
    reads the job's process record.
 
-   Preserve durable writes before launch, after acquiring process identity,
-   and after exit, before reporting completion. An optional record must
-   distinguish work not yet launched from uncertain launch ownership. Keep
-   PID-reuse protection, safe orphan cleanup, refusal to replay submitted work,
-   and recovery of captured stdout after a recorded successful exit. Process
+   Preserve durable writes before launch and after exit, before reporting
+   completion. Keep refusal to replay submitted work and recovery of captured
+   stdout after a recorded exit. Evaluation processes that outlive a crashed
+   Arena are no longer stopped at restart, so records keep no process identity. Process
    state remains distinct from scientific evaluation results. If lifecycle
    persistence cannot preserve these boundaries without introducing another
    coordinator, retain the existing sidecar until it can.
@@ -160,8 +159,8 @@ one-time rollout tooling with the judge migration plan explicitly.
   append-log partial-line recovery protect current persistence. The registry
   comment about ignoring old database files is not a migration implementation;
   do not add deletion or conversion of those files.
-- Evaluator orphan cleanup, PID/start-time identity checks, cancellation
-  shielding, and refusal to replay submitted work protect running processes.
+- Evaluator cancellation shielding and refusal to replay submitted work
+  protect running processes; restart no longer stops surviving processes.
   A test using an old sidecar does not by itself make the generic invalid-record
   handling obsolete. Replace obsolete fixtures with current malformed-record
   fixtures where appropriate, keeping the recovery boundary covered.

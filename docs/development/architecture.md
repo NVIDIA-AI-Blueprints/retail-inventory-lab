@@ -391,8 +391,10 @@ move the global files and both registries. Each registry directory holds one
 JSON file per record. Arena loads and validates every record at startup and
 does not migrate records written by earlier versions; a record that fails
 validation stops startup. The evaluation backend's process record lets a
-restart recover a recorded result or stop an orphaned process instead of
-running it again. Run activity covers assistant commentary, tool updates, and
+restart recover a recorded result instead of running the evaluation again. An
+evaluation process that outlived a crashed Arena is left to finish on its own;
+its attempt writes only to its own request's files, and the stage starts a new
+attempt. Run activity covers assistant commentary, tool updates, and
 permission requests, never raw agent thoughts. Activity logs are read on demand
 rather than held in memory, so activity survives restarts; a run without a log
 has no recorded activity. Project initialization creates the activity folder,

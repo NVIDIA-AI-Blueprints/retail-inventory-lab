@@ -128,8 +128,9 @@ its experiment's thread and receives the interrupted turn's input again, an
 evaluation starts a new attempt, and the judge starts a fresh review. An
 evaluation that had already exited is recovered from its saved output instead.
 Arena never replays a submitted command, never resumes an isolated judge
-session, and never reconnects to remote jobs. If it cannot verify ownership of
-a surviving process, it reports the need for manual cleanup.
+session, and never reconnects to remote jobs. An evaluation process that
+outlived a crashed Arena is left to finish on its own; it writes only to its
+own attempt's files.
 
 Evaluation executes the configured runner as code and has no agent permission
 prompts. The runner must handle any remote authentication noninteractively.

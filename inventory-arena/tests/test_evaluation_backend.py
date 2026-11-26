@@ -328,12 +328,7 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(
             """Reject replay while keeping the frozen evaluation program intact."""
             raise AssertionError("Recovery must not launch the evaluation program again.")
 
-        async def cleanup_notice(identity: object) -> str:
-            """Keep recovery diagnostics separate from the captured JSON response."""
-            return "Saved process identity could not be verified."
-
         monkeypatch.setattr(evaluation_module.asyncio, "create_subprocess_exec", fail_spawn)
-        monkeypatch.setattr(evaluation_module, "_stop_orphan_group", cleanup_notice)
         decision = await _backend(tmp_path).reconcile(
             SubagentJob(
                 subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
@@ -345,7 +340,7 @@ def test_evaluation_backend_recovers_configured_runner_without_replaying(
         assert decision.result.state == "completed"
         assert decision.result.metrics == {"score": 3.25}
         assert json.loads(decision.result.output)["metrics"] == {"score": 3.25}
-        assert "Saved process identity could not be verified" in decision.reason
+        assert decision.reason == "Evaluation process exited; its captured response was recovered."
 
     asyncio.run(run())
 
@@ -459,8 +454,6 @@ def test_evaluation_backend_stop_during_launch_keeps_process_owned(
         assert not backend._processes
         record = backend._read_record(thread_id)
         assert record.phase == "cancelled"
-        if record.identity is not None:
-            assert not _process_running(record.identity.pid)
 
     asyncio.run(run())
 
@@ -526,7 +519,7 @@ def test_evaluation_backend_recovers_a_failed_exit_as_its_failed_result(
 
 
 def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp_path: Path) -> None:
-    """A launch that saved its intent but no process is interrupted and left for manual cleanup."""
+    """A launch that saved its intent but no process is interrupted, never replayed."""
     backend = _backend(tmp_path)
 
     async def run() -> None:
@@ -541,7 +534,7 @@ def test_evaluation_backend_reconcile_does_not_replay_existing_launch_record(tmp
             )
         )
         assert decision.action is SubagentReconciliationAction.INTERRUPT
-        assert "manual cleanup" in decision.reason
+        assert decision.reason == "Evaluation command was interrupted after submission."
 
     asyncio.run(run())
 
@@ -569,98 +562,27 @@ def test_evaluation_backend_interrupts_submitted_legacy_request(tmp_path: Path) 
             )
         )
         assert decision.action is SubagentReconciliationAction.INTERRUPT
-        assert "ownership could not be verified" in decision.reason
+        assert "process record could not be read" in decision.reason
         assert not backend._processes
 
     asyncio.run(run())
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Restart process identity requires Linux /proc.")
-def test_evaluation_backend_reconcile_kills_only_matching_process_identity(
+@pytest.mark.skipif(os.name != "posix", reason="Process groups require POSIX.")
+def test_evaluation_backend_reconcile_leaves_a_surviving_process_running(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A verified live orphan is stopped during recovery without replaying the command."""
+    """Recovery interrupts a run whose process outlived Arena without signalling the process."""
     _install_worker(monkeypatch)
     backend = _backend(tmp_path)
 
     async def run() -> None:
-        """Recover a running worker through a fresh backend instance."""
+        """Reconcile a still-running worker through a fresh backend instance."""
         thread_id = await backend.new()
         request = _request(tmp_path, "wait")
         task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
         await _wait_for(lambda: _running_request_ready(tmp_path))
         process = backend._processes[thread_id]
-        restarted = _backend(tmp_path)
-        decision = await restarted.reconcile(
-            SubagentJob(
-                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                prompt=request.model_dump_json(), submission_started=True,
-            )
-        )
-        assert decision.action is SubagentReconciliationAction.INTERRUPT
-        await task
-        assert not _process_running(process.pid)
-
-    asyncio.run(run())
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Restart process identity requires Linux /proc.")
-@pytest.mark.parametrize("changed_path", ["input", "evaluation"])
-def test_evaluation_backend_reconcile_stops_orphan_after_input_path_escapes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_path: str
-) -> None:
-    """Restart cleanup relies on saved process ownership when current inputs are unsafe."""
-    _install_worker(monkeypatch)
-    backend = _backend(tmp_path)
-    request = _request(tmp_path, "wait")
-
-    async def run() -> None:
-        """Recover a proven live process after one input path leaves the project."""
-        thread_id = await backend.new()
-        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
-        try:
-            await _wait_for(lambda: _running_request_ready(tmp_path))
-            process = backend._processes[thread_id]
-            child_pid = int((tmp_path / "child.pid").read_text())
-            path = tmp_path / ("input.txt" if changed_path == "input" else "evaluation")
-            path.rename(path.with_name(f"{path.name}-original"))
-            path.symlink_to(tmp_path.parent / f"outside-{changed_path}")
-
-            decision = await _backend(tmp_path).reconcile(SubagentJob(
-                subagent="evaluator", thread_id=thread_id, status=SubagentJobStatus.RUNNING,
-                submission_started=True, prompt=request.model_dump_json(),
-            ))
-
-            assert decision.action is SubagentReconciliationAction.INTERRUPT
-            await task
-            await _wait_for(lambda: not _process_running(process.pid) and not _process_running(child_pid))
-        finally:
-            if not task.done():
-                task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-
-    asyncio.run(run())
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Restart process identity requires Linux /proc.")
-def test_evaluation_backend_reconcile_never_signals_reused_process_id(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A live PID with different birth information is left alone with a clear recovery note."""
-    _install_worker(monkeypatch)
-    backend = _backend(tmp_path)
-
-    async def run() -> None:
-        """Simulate stale PID ownership while keeping a real worker alive for the assertion."""
-        thread_id = await backend.new()
-        request = _request(tmp_path, "wait")
-        task = asyncio.create_task(backend.prompt(thread_id, request.model_dump_json()))
-        await _wait_for(lambda: _running_request_ready(tmp_path))
-        process = backend._processes[thread_id]
-        record = backend._read_record(thread_id)
-        assert record.identity is not None
-        record.identity = record.identity.model_copy(update={"start_ticks": record.identity.start_ticks + 1})
-        backend._write_record(thread_id, record)
         try:
             decision = await _backend(tmp_path).reconcile(
                 SubagentJob(
@@ -669,13 +591,9 @@ def test_evaluation_backend_reconcile_never_signals_reused_process_id(
                 )
             )
             assert decision.action is SubagentReconciliationAction.INTERRUPT
-            assert "manual cleanup" in decision.reason
+            assert decision.reason == "Evaluation command was interrupted after submission."
             assert _process_running(process.pid)
         finally:
-            # Restore actual identity so the owning backend can clean up the
-            # deliberately mismatched recovery fixture safely.
-            record.identity = evaluation_module.process_identity(process.pid)
-            backend._write_record(thread_id, record)
             await backend.stop(thread_id)
             await task
 

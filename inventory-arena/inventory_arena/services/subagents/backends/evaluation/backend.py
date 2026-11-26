@@ -17,7 +17,6 @@ import asyncio
 import os
 import re
 import signal
-import sys
 from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -32,7 +31,6 @@ from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
 from ...errors import SubagentOperationNotSupported
 from ...models import SubagentActivityKind, SubagentJob
-from ..process_identity import ProcessIdentity, process_identity
 from ..protocol import (
     SubagentActivitySink,
     SubagentActivityUpdate,
@@ -56,7 +54,6 @@ class _ProcessRecord(BaseModel):
 
     request: EvaluationRequest
     phase: Literal["launching", "running", "exited", "cancelled", "failed"] = "launching"
-    identity: ProcessIdentity | None = None
     return_code: int | None = None
 
 
@@ -204,7 +201,7 @@ class EvaluationProcessBackend:
                 if process is not None:
                     # A finished script may leave children behind. Keep ownership
                     # until its entire process group has been cleaned up.
-                    cleanup = asyncio.create_task(_stop_process_group(process, record.identity))
+                    cleanup = asyncio.create_task(_stop_process_group(process))
                     try:
                         await asyncio.shield(cleanup)
                     except asyncio.CancelledError:
@@ -220,39 +217,30 @@ class EvaluationProcessBackend:
                 self._locks.pop(thread_id, None)
 
     async def reconcile(self, job: SubagentJob) -> SubagentReconciliation:
-        """Clean up proven orphan processes and never replay submitted work."""
+        """Recover a result that an exited evaluation recorded; interrupt any other submitted run.
+
+        A process that outlived the previous Arena is left to finish on its own:
+        its attempt writes only to its own request's files, and the stage starts
+        a new attempt.
+        """
         reason = "Evaluation command was interrupted after submission."
         if job.thread_id is not None:
             try:
-                # Match the durable sidecar to this job before trusting its PID
-                # or saved exit code. The script's input files are irrelevant here.
+                # Match the durable sidecar to this job before trusting its saved exit code.
                 record = self._read_record(job.thread_id)
                 expected = EvaluationRequest.model_validate_json(job.prompt)
                 if record.request != expected:
                     raise ValueError("Saved process request does not match the managed job.")
             except (OSError, ValueError) as error:
-                reason += f" Process ownership could not be verified: {error}"
+                reason += f" Its process record could not be read: {error}"
             else:
-                # Signal an orphan only when its saved process identity still
-                # matches; a reused PID must never receive another job's signal.
-                cleanup_detail = await _stop_orphan_group(record.identity) if record.identity is not None else None
-                if cleanup_detail is not None:
-                    reason += f" {cleanup_detail}"
                 if record.phase == "exited":
-                    # A recorded exit code and captured stdout can complete the
-                    # service handoff without rerunning any project code. Keep
-                    # recovery notices in the reason, leaving the script's
-                    # final response intact.
+                    # A recorded exit code and captured stdout complete the run without rerunning project code.
                     return SubagentReconciliation(
                         action=SubagentReconciliationAction.COMPLETE,
-                        reason=(
-                            "Evaluation process exited; its captured response was recovered."
-                            + (f" {cleanup_detail}" if cleanup_detail is not None else "")
-                        ),
+                        reason="Evaluation process exited; its captured response was recovered.",
                         result=self._completed_result(job.thread_id, record),
                     )
-                if record.phase == "launching" or (record.phase == "running" and record.identity is None):
-                    reason += " Launch ownership is unavailable; any surviving process requires manual cleanup."
                 # Preserve an interrupted attempt for review and a fresh dispatch.
                 record.phase = "cancelled"
                 self._write_record(job.thread_id, record)
@@ -271,7 +259,7 @@ class EvaluationProcessBackend:
                 return
             record = self._read_record(thread_id)
             self._cancelled_result(thread_id, record)
-            await _stop_process_group(process, record.identity)
+            await _stop_process_group(process)
 
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
         """Reject interactive permissions because evaluation has no agent."""
@@ -348,10 +336,8 @@ class EvaluationProcessBackend:
                 self._cancelled_result(thread_id, record)
                 process = await _await_cleanup(launch)
                 self._processes[thread_id] = process
-                record.identity = process_identity(process.pid)
                 raise
         self._processes[thread_id] = process
-        record.identity = process_identity(process.pid)
         record.phase = "running"
         self._write_record(thread_id, record)
 
@@ -433,11 +419,7 @@ class EvaluationProcessBackend:
             temporary.unlink(missing_ok=True)
 
     def _read_record(self, thread_id: str) -> _ProcessRecord:
-        """Read ownership without letting changed inputs prevent process cleanup.
-
-        Only the contained sidecar path is accessed here. Cleanup verifies the
-        saved process identity before sending a signal.
-        """
+        """Read a thread's process record; only the contained sidecar path is accessed."""
         return _ProcessRecord.model_validate_json(self._state_path(thread_id).read_text(encoding="utf-8"))
 
     def _lock(self, thread_id: str) -> asyncio.Lock:
@@ -486,12 +468,10 @@ async def _terminate_group(process_group: int) -> None:
             os.killpg(process_group, signal.SIGKILL)
 
 
-async def _stop_process_group(process: asyncio.subprocess.Process, identity: ProcessIdentity | None) -> None:
+async def _stop_process_group(process: asyncio.subprocess.Process) -> None:
     """Stop an owned group, including children left after its leader exits."""
     if os.name == "posix":
-        current = process_identity(process.pid)
-        if current is None or identity is None or current == identity:
-            await _terminate_group(process.pid)
+        await _terminate_group(process.pid)
     elif process.returncode is None:
         process.terminate()
     if process.returncode is None:
@@ -500,20 +480,3 @@ async def _stop_process_group(process: asyncio.subprocess.Process, identity: Pro
         except TimeoutError:
             process.kill()
             await process.wait()
-
-
-async def _stop_orphan_group(identity: ProcessIdentity) -> str | None:
-    """Signal a saved process only when boot, start time, and group still match."""
-    if sys.platform == "linux" and process_identity(identity.pid) == identity:
-        try:
-            await _terminate_group(identity.pid)
-        except PermissionError:
-            return "The owned evaluation process group could not be stopped; manual cleanup is required."
-        else:
-            return None
-    if os.name != "posix" or _group_exists(identity.pid):
-        return (
-            "Saved process identity cannot be verified; no signal was sent. "
-            "Any surviving process group requires manual cleanup."
-        )
-    return None
