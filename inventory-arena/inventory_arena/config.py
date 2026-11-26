@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
@@ -157,6 +158,19 @@ class MetricCatalog(BaseModel):
         if self.metrics and sum(metric.leaderboard_priority == 1 for metric in self.metrics) != 1:
             raise ValueError("a nonempty catalog requires exactly one priority-1 primary metric")
         return self
+
+    def validate_reported(self, reported: Mapping[str, float]) -> dict[str, float]:
+        """Return the catalog's metrics from a reported result, checking each one's bounds."""
+        missing = [metric.key for metric in self.metrics if metric.key not in reported]
+        if missing:
+            raise ValueError(f"missing configured metrics: {', '.join(missing)}")
+        for metric in self.metrics:
+            value = reported[metric.key]
+            if metric.minimum is not None and value < metric.minimum:
+                raise ValueError(f"metric {metric.key} must be >= {metric.minimum:g}")
+            if metric.maximum is not None and value > metric.maximum:
+                raise ValueError(f"metric {metric.key} must be <= {metric.maximum:g}")
+        return {metric.key: reported[metric.key] for metric in self.metrics}
 
 
 class SubagentConfigBase(BaseModel):

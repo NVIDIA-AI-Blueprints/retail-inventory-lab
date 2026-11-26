@@ -114,7 +114,7 @@ also clears the block.
 To end active work, move the card to **Fail**, or to **Success** when the goal
 was met. Move it to **Draft** to pause: Arena stops active work, clears the
 metrics and current evaluation, and starts a new experiment run with fresh
-return and judge-rerun limits, while preserving code, reports, run artifacts,
+return and rerun limits, while preserving code, reports, run artifacts,
 and job history. To move a card with the keyboard, focus it and press
 **Space**, choose a destination with **Left/Right**, then press **Enter** or
 **Space**; **Escape** cancels. **Delete** remains in the experiment drawer for

@@ -17,6 +17,13 @@ from inventory_arena.services.experiments import Experiment
 from inventory_arena.services.registry import AppendLog, Registry, _contained_path
 from inventory_arena.services.subagents import SubagentActivity, SubagentActivityKind, SubagentJob
 
+_PATHS = {
+    "plan_md_path": Path("plans/a.md"),
+    "src_dir_path": Path("src/a"),
+    "run_dir_path": Path("runs/a"),
+    "report_md_path": Path("src/a/README.md"),
+}
+
 
 def _activity(sequence: int, message: str = "step") -> SubagentActivity:
     """Build one activity record for append-log tests."""
@@ -34,8 +41,8 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
     """Experiment records retain their concrete type across registry instances."""
     path = tmp_path / "experiments"
     registry = Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
-    second = Experiment(id="experiment-2", name="Second")
-    first = Experiment(id="experiment-1", name="First", plan_md_path=Path("plans/first.md"))
+    second = Experiment(id="experiment-2", name="Second", **_PATHS)
+    first = Experiment(id="experiment-1", name="First", **{**_PATHS, "plan_md_path": Path("plans/first.md")})
 
     registry.save(second)
     registry.save(first)
@@ -67,7 +74,7 @@ def test_registry_uses_configured_subagent_job_key(tmp_path: Path) -> None:
 def test_registry_reads_from_memory_and_returns_independent_records(tmp_path: Path) -> None:
     """Reads avoid disk and modifications do not persist until save is called."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    original = Experiment(id="one", name="Original", metrics={"reward": 1})
+    original = Experiment(id="one", name="Original", metrics={"reward": 1}, **_PATHS)
     registry.save(original)
     original.metrics["reward"] = 99
     with patch.object(Path, "read_text", side_effect=AssertionError("Unexpected disk read")):
@@ -83,13 +90,13 @@ def test_registry_reads_from_memory_and_returns_independent_records(tmp_path: Pa
 def test_failed_save_preserves_file_and_memory(tmp_path: Path) -> None:
     """A failed replacement must leave the prior committed record intact."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    registry.save(Experiment(id="one", name="Original"))
+    registry.save(Experiment(id="one", name="Original", **_PATHS))
     previous = (tmp_path / "one.json").read_text()
     with (
         patch("inventory_arena.services.registry.os.replace", side_effect=OSError("disk error")),
         pytest.raises(OSError, match="disk error"),
     ):
-        registry.save(Experiment(id="one", name="Changed"))
+        registry.save(Experiment(id="one", name="Changed", **_PATHS))
     assert (tmp_path / "one.json").read_text() == previous
     assert registry.get("one").name == "Original"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["one.json"]
@@ -98,7 +105,7 @@ def test_failed_save_preserves_file_and_memory(tmp_path: Path) -> None:
 def test_failed_delete_preserves_memory(tmp_path: Path) -> None:
     """Do not forget a record when removing its file fails."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    registry.save(Experiment(id="one", name="Original"))
+    registry.save(Experiment(id="one", name="Original", **_PATHS))
     with (
         patch.object(Path, "unlink", side_effect=OSError("disk error")),
         pytest.raises(OSError, match="disk error"),
@@ -146,7 +153,7 @@ def test_registry_rejects_corrupt_or_misnamed_records(tmp_path: Path) -> None:
     record_path.write_text("{")
     with pytest.raises(ValidationError):
         Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    record_path.write_text(Experiment(id="other", name="Other").model_dump_json())
+    record_path.write_text(Experiment(id="other", name="Other", **_PATHS).model_dump_json())
     with pytest.raises(ValueError, match="filename does not match"):
         Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
 
@@ -205,7 +212,7 @@ def test_registry_reopens_through_a_symlinked_directory(tmp_path: Path) -> None:
     (tmp_path / "real").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real")
     registry = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
-    registry.save(Experiment(id="experiment-1", name="A"))
+    registry.save(Experiment(id="experiment-1", name="A", **_PATHS))
     reopened = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
     assert [experiment.id for experiment in reopened.list_all()] == ["experiment-1"]
 

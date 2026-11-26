@@ -39,8 +39,7 @@ bookkeeping.
 
 - A successful run records its metrics, if any, on the experiment and applies
   the stage's success rule.
-- A failed run, or a current run whose job is missing, applies the stage's
-  failure rule.
+- A failed run applies the stage's failure rule.
 - A cancelled run, which someone stopped, blocks the stage.
 - An interrupted run says nothing about its work, so the stage starts again
   without counter changes. Only restart reconciliation interrupts runs; a lost

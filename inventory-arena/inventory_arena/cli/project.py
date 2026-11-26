@@ -187,11 +187,13 @@ def project_status(json_output: bool) -> None:
     """Print a snapshot of the project experiment board."""
     require_project_root()
     # Read persisted state directly without starting application services.
-    from ..services.experiments.service import ExperimentService
+    from ..config import EXPERIMENT_STORE
+    from ..services.experiments.models import Experiment
+    from ..services.experiments.service import experiment_statuses
+    from ..services.registry import Registry
 
-    service = ExperimentService.from_config()
-    statuses = service.list_statuses()
-    experiments = service.list_all()
+    statuses = experiment_statuses()
+    experiments = Registry(EXPERIMENT_STORE, record_type=Experiment, key=lambda experiment: experiment.id).list_all()
 
     # Keep structured output separate from the human-oriented board renderer.
     if json_output:

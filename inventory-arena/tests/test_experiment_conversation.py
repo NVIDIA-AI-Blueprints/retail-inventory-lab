@@ -99,8 +99,7 @@ def test_experiment_queries_do_not_reload_unbounded_conversations(tmp_path: Path
         experiment = service.create(name="Long result", slug="long-result")
         _experiment, job = await service.move(experiment.id, ExperimentStatus.DEVELOP, message="Keep it small.")
         assert job is not None
-        job.status = SubagentJobStatus.DONE
-        job.response = "x" * 80_000
+        await end_run(service, job, response="x" * 80_000)
         operations = ExperimentOperations(service, subagents)  # type: ignore[arg-type]
 
         listing = json.loads(await operations.list_experiments())
@@ -197,7 +196,10 @@ def test_job_completion_is_recorded_once_and_recovered_after_restart(tmp_path: P
             assert second is not None
             second.status = SubagentJobStatus.DONE
             second.response = "Export check passed."
+            # A restart records the final responses of runs that ended while Arena was stopped.
             reloaded = _service(tmp_path, subagents=subagents)
+            reloaded.scan()
+            await asyncio.gather(*reloaded._tasks)
             recovered = reloaded.get_messages(experiment.id)
             assert [message.content for message in recovered][-2:] == ["Add an export check.", "Export check passed."]
             assert reloaded.get_messages(experiment.id) == recovered

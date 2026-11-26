@@ -358,7 +358,7 @@ advances the experiment when the run of its current column ends:
 
 | Column | On entry | When its run completes | When its run fails |
 | --- | --- | --- | --- |
-| `DRAFT` | Starts a new experiment run: clears metrics, evaluation, and the return and judge-rerun counts | — | — |
+| `DRAFT` | Starts a new experiment run: clears metrics, evaluation, and the return and rerun counts | — | — |
 | `DEVELOP` | Clears metrics and evaluation, then starts the developer | Moves to Evaluate | Blocks Develop |
 | `EVALUATE` | Clears metrics and evaluation, then starts a new evaluation attempt | Records the metrics and moves to Judge | Returns to Develop with the error |
 | `JUDGE` | Requires metrics from this experiment run's evaluation, then starts the judge | Waits for the judge's move; reruns the judge once, then blocks Judge | Blocks Judge |

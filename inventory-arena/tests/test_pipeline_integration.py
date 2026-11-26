@@ -258,7 +258,7 @@ def test_a_judge_that_never_acts_is_rerun_once_then_blocked(tmp_path: Path) -> N
         await _until(lambda: arena.experiments.get(experiment_id).block is not None)
 
         blocked = arena.experiments.get(experiment_id)
-        assert (blocked.status, blocked.judge_reruns, blocked.current_run_id) == (JUDGE, 1, None)
+        assert (blocked.status, blocked.reruns, blocked.current_run_id) == (JUDGE, 1, None)
         assert len(arena.jobs("judge")) == 2
         await arena.stop()
 

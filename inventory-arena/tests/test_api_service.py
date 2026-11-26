@@ -163,7 +163,7 @@ def test_api_reports_statuses_metrics_and_experiment_state(tmp_path: Path, monke
     assert statuses[3]["label"] == "Judge" and statuses[3]["terminal"] is False
     assert [item["key"] for item in metrics] == ["score"]
     assert (summary["status"], summary["metrics"], summary["current_run_id"]) == ("JUDGE", {"score": 7}, judge.run_id)
-    assert {"block", "returns", "judge_reruns", "evaluation", "messages"} <= set(summary)
+    assert {"block", "returns", "reruns", "evaluation", "messages"} <= set(summary)
     assert (summary["is_running"], summary["is_blocked"], summary["is_awaiting_approval"]) == (True, False, False)
     assert [job["subagent"] for job in detail["jobs"]] == ["developer", "evaluator", "judge"]
     assert detail["report_markdown"] == "# Baseline report"
@@ -465,11 +465,14 @@ def test_packaged_research_experiment_dashboard(tmp_path: Path) -> None:
             target = tmp_path / record[key]
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(examples / record[key], target)
-    experiments = ExperimentService.from_config(registry_path=registry, repo_root=tmp_path)
+    subagents = _ApiSubagents(tmp_path)
+    experiments = ExperimentService.from_config(
+        subagents=subagents, registry_path=registry, repo_root=tmp_path,  # type: ignore[arg-type]
+    )
     api = APIService(
         config=APIConfig(),
         experiments=experiments,
-        subagents=_ApiSubagents(tmp_path),  # type: ignore[arg-type]
+        subagents=subagents,  # type: ignore[arg-type]
         event_bus=EventBus(),
     )
     with TestClient(api.app) as client:

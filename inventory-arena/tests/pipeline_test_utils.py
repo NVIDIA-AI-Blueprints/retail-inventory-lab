@@ -128,7 +128,7 @@ def build_service(
         registry=experiment_registry(root),
         repo_root=root,
         metric_catalog=metric_catalog,
-        subagents=subagents,  # type: ignore[arg-type]
+        subagents=subagents or FakeSubagents(root),  # type: ignore[arg-type]
         event_bus=event_bus,
     )
     if progressing:

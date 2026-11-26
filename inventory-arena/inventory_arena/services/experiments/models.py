@@ -69,8 +69,9 @@ class Experiment(BaseModel):
 
     An experiment run starts at Draft. ``current_run_id`` is the subagent run
     Arena started for the current stage; only its end advances the experiment.
-    ``returns`` counts automatic returns to Develop and ``judge_reruns`` the
-    judge reviews Arena repeated in this experiment run. ``metrics`` and
+    ``returns`` counts automatic returns to Develop and ``reruns`` the agent
+    runs Arena repeated in this experiment run because they ended without
+    moving the experiment. ``metrics`` and
     ``evaluation`` hold this run's validated evaluation result.
     """
 
@@ -82,16 +83,16 @@ class Experiment(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     parent_id: str | None = Field(default=None, min_length=1)
-    plan_md_path: Path | None = Field(default=None, description="Plan path relative to the project root.")
-    src_dir_path: Path | None = Field(default=None, description="Source directory relative to the project root.")
-    run_dir_path: Path | None = Field(default=None, description="Run directory relative to the project root.")
-    report_md_path: Path | None = Field(default=None, description="Report path relative to the project root.")
+    plan_md_path: Path = Field(description="Plan path relative to the project root.")
+    src_dir_path: Path = Field(description="Source directory relative to the project root.")
+    run_dir_path: Path = Field(description="Run directory relative to the project root.")
+    report_md_path: Path = Field(description="Report path relative to the project root.")
     metrics: dict[str, MetricValue] = Field(default_factory=dict)
     evaluation: EvaluationRequest | None = None
     current_run_id: str | None = Field(default=None, min_length=1)
     block: ExperimentBlock | None = None
     returns: int = Field(default=0, ge=0)
-    judge_reruns: int = Field(default=0, ge=0)
+    reruns: int = Field(default=0, ge=0)
     messages: list[ConversationMessage] = Field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:

@@ -31,7 +31,7 @@ from inventory_arena.services.experiments.events import (
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
 from inventory_arena.services.subagents import SubagentJobStatus, SubagentNotConnectedError
-from pipeline_test_utils import FakeSubagents, build_service, end_run, experiment_registry, reach_judge
+from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
 SUCCESS, FAIL, DRAFT = ExperimentStatus.SUCCESS, ExperimentStatus.FAIL, ExperimentStatus.DRAFT
@@ -95,7 +95,7 @@ def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
     assert created.src_dir_path.is_dir() and created.run_dir_path.is_dir()
     assert created.plan_md_path.is_file() and created.report_md_path.is_file()
     assert service.get(created.id) == created
-    assert (created.current_run_id, created.block, created.returns, created.judge_reruns) == (None, None, 0, 0)
+    assert (created.current_run_id, created.block, created.returns, created.reruns) == (None, None, 0, 0)
 
 
 def test_child_experiment_requires_existing_parent(tmp_path: Path) -> None:
@@ -316,7 +316,7 @@ def test_judge_that_does_not_move_is_rerun_once_then_blocked(tmp_path: Path) -> 
         await end_run(service, first, response="I reviewed the files.")
         second = subagents.latest("judge")
         assert second.run_id != first.run_id
-        assert service.get(experiment_id).judge_reruns == 1
+        assert service.get(experiment_id).reruns == 1
 
         await end_run(service, second, response="Still reviewing.")
         blocked = service.get(experiment_id)
@@ -325,7 +325,7 @@ def test_judge_that_does_not_move_is_rerun_once_then_blocked(tmp_path: Path) -> 
 
         await service.move(experiment_id, DRAFT)
         reset = service.get(experiment_id)
-        assert (reset.judge_reruns, reset.returns, reset.block) == (0, 0, None)
+        assert (reset.reruns, reset.returns, reset.block) == (0, 0, None)
         assert (reset.metrics, reset.evaluation) == ({}, None)
 
     asyncio.run(run_test())
@@ -342,11 +342,11 @@ def test_a_judge_rerun_interrupted_by_shutdown_is_started_by_the_startup_scan(tm
         await end_run(service, first, response="I reviewed the files.")
         interrupted = service.get(experiment_id)
         assert (interrupted.status, interrupted.current_run_id, interrupted.block) == (JUDGE, None, None)
-        assert interrupted.judge_reruns == 1
+        assert interrupted.reruns == 1
 
         restarted = await _restart(tmp_path, subagents)
         rerun = restarted.get(experiment_id)
-        assert (rerun.block, rerun.judge_reruns) == (None, 1)
+        assert (rerun.block, rerun.reruns) == (None, 1)
         assert rerun.current_run_id == subagents.latest("judge").run_id != first.run_id
         notes = [message.content for message in restarted.get_messages(experiment_id)]
         assert sum("so Arena started it again" in note for note in notes) == 1
@@ -426,7 +426,7 @@ def test_a_run_interrupted_by_a_restart_reruns_its_stage(
         rerun = service.get(experiment_id)
         assert (rerun.status, rerun.block) == (column, None)
         assert rerun.current_run_id == subagents.latest(subagent).run_id != interrupted.run_id
-        assert (rerun.returns, rerun.judge_reruns) == (before.returns, before.judge_reruns)
+        assert (rerun.returns, rerun.reruns) == (before.returns, before.reruns)
         assert rerun.metrics == before.metrics
         last = service.get_messages(experiment_id)[-1]
         assert last.author == "arena" and "restart interrupted" in last.content
@@ -580,17 +580,6 @@ def test_a_run_that_cannot_start_blocks_its_stage(tmp_path: Path) -> None:
         assert job is not None and (retried.block, retried.current_run_id) == (None, job.run_id)
 
     asyncio.run(run_test())
-
-
-def test_a_stage_without_run_or_source_directory_is_blocked(tmp_path: Path) -> None:
-    """A record without the directories every run receives blocks its agent stage with the reason."""
-    experiment_registry(tmp_path).save(Experiment(id="experiment-bare", name="Bare"))
-    subagents = FakeSubagents(tmp_path)
-
-    moved, job = asyncio.run(build_service(tmp_path, subagents).move("experiment-bare", DEVELOP))
-
-    assert job is None and subagents.jobs == {}
-    assert moved.block is not None and "no run or source directory" in moved.block.reason
 
 
 def test_block_holds_an_agent_stage_and_stops_its_work(tmp_path: Path) -> None:

@@ -110,7 +110,7 @@ invokes the backend, releases the session, and then records the ending.
 ended run never still uses its thread.
 
 The completion handler applies the stage's success rule to `DONE`, unless the
-result is rejected, and its failure rule to `FAIL` or a missing job. It blocks
+result is rejected, and its failure rule to `FAIL`. It blocks
 the stage on `CANCELLED` and reruns the stage without counter changes on
 `INTERRUPTED`.
 Only restart reconciliation produces `INTERRUPTED`: it interrupts every job
@@ -122,7 +122,10 @@ the cause, the first line of the run's response. A run that dispatch refuses
 blocks its stage, and the move returns normally; when dispatch refuses because
 Arena is shutting down, save the target stage without a run or block. Once the API serves, the startup scan applies
 each stage's rule to experiments whose current run ended and starts agent
-stages that have neither a current run nor a block.
+stages that have neither a current run nor a block. It also records the final
+responses of runs that ended while Arena was stopped; while Arena runs, each
+run's final response is recorded as the run ends, so reading a conversation
+never writes it.
 
 ## Local Development
 

@@ -40,6 +40,8 @@ def test_examples_project_loads_its_own_state_and_artifacts(tmp_path: Path, nest
                 "id": "experiment-example",
                 "name": "Example",
                 "plan_md_path": "plans/example.md",
+                "src_dir_path": "src/example",
+                "run_dir_path": "runs/example",
                 "report_md_path": "src/example/README.md",
             }
         ),
@@ -53,7 +55,8 @@ def test_examples_project_loads_its_own_state_and_artifacts(tmp_path: Path, nest
             "-c",
             "import json; from inventory_arena import config; "
             "from inventory_arena.services.experiments import ExperimentService; "
-            "config.require_project_root(); service = ExperimentService.from_config(); "
+            # Reading records needs no subagent service.
+            "config.require_project_root(); service = ExperimentService.from_config(subagents=None); "
             "record = service.get('experiment-example'); "
             "print(json.dumps({'root': str(config.REPO_ROOT), 'store': str(config.EXPERIMENT_STORE), "
             "'pid': str(config.ARENA_PID), 'key': config.REPO_KEY, "

@@ -22,7 +22,6 @@ from inventory_arena.cli import project as project_cli
 from inventory_arena.cli import project_setup
 from inventory_arena.cli.runtime import main
 from inventory_arena.services.experiments.models import Experiment, ExperimentStatus
-from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.registry import Registry
 
 
@@ -1132,10 +1131,11 @@ def test_project_status_prints_static_ascii_kanban(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Project status prints persisted experiments in lifecycle columns."""
-    service, registry = _experiment_service(tmp_path)
+    registry = _experiment_registry(tmp_path, monkeypatch)
     registry.save(
         Experiment(
             id="experiment-draft",
+            **_EXPERIMENT_PATHS,
             name="Draft policy",
             status=ExperimentStatus.DRAFT,
         )
@@ -1143,11 +1143,11 @@ def test_project_status_prints_static_ascii_kanban(
     registry.save(
         Experiment(
             id="experiment-develop",
+            **_EXPERIMENT_PATHS,
             name="Develop policy",
             status=ExperimentStatus.DEVELOP,
         )
     )
-    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status"])
 
@@ -1165,21 +1165,22 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """JSON output is an ordered machine-readable board snapshot."""
-    service, registry = _experiment_service(tmp_path)
+    registry = _experiment_registry(tmp_path, monkeypatch)
     for experiment in (
         Experiment(
             id="experiment-older",
+            **_EXPERIMENT_PATHS,
             name="Older",
             updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         ),
         Experiment(
             id="experiment-newer",
+            **_EXPERIMENT_PATHS,
             name="Newer",
             updated_at=datetime(2026, 1, 2, tzinfo=UTC),
         ),
     ):
         registry.save(experiment)
-    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status", "--json"])
 
@@ -1192,18 +1193,18 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
     ]
 
 
-def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Experiment]]:
-    """Build an isolated experiment service for project command tests."""
-    registry = Registry(
-        tmp_path / "experiments",
-        record_type=Experiment,
-        key=lambda experiment: experiment.id,
-    )
-    service = ExperimentService(
-        registry=registry,
-        repo_root=tmp_path,
-    )
-    return service, registry
+def _experiment_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Registry[Experiment]:
+    """Point the project status command at an isolated experiment registry."""
+    monkeypatch.setattr(config, "EXPERIMENT_STORE", tmp_path / "experiments")
+    return Registry(tmp_path / "experiments", record_type=Experiment, key=lambda experiment: experiment.id)
+
+
+_EXPERIMENT_PATHS = {
+    "plan_md_path": Path("plans/a.md"),
+    "src_dir_path": Path("src/a"),
+    "run_dir_path": Path("runs/a"),
+    "report_md_path": Path("src/a/README.md"),
+}
 
 
 def _project_paths(project: Path) -> Iterator[Path]:

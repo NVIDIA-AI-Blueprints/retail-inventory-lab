@@ -88,8 +88,9 @@ API's health and readiness.
 reconciles runs left by an earlier process, the experiment service, and the API.
 Only once the API serves both MCP endpoints does it enable the stage pipeline,
 so every agent session the pipeline starts can reach its tools, and schedule a
-scan. The scan applies the stage rule of every current run that already ended
-and starts each agent stage that has neither a current run nor a block. On
+scan. The scan records the final responses of runs that ended while Arena was
+stopped, applies the stage rule of every current run that already ended, and
+starts each agent stage that has neither a current run nor a block. On
 shutdown it stops the pipeline first and then publishes `core.shutdown`, which
 each service answers by stopping its own work. Runs that end during shutdown
 start no new work; the next startup scan applies their stage rules. Runs still
@@ -159,7 +160,7 @@ current run ended decides what happens:
 | Run ended | Effect |
 | --- | --- |
 | `DONE` | Records the run's metrics, if any, and applies the success rule. A rejected result, or an unmet entry requirement of the next stage, applies the failure rule instead. |
-| `FAIL`, or its job is missing | Applies the failure rule. The reason ends with the first line of the run's response, which names the cause, such as a session that could not start. |
+| `FAIL` | Applies the failure rule. The reason ends with the first line of the run's response, which names the cause, such as a session that could not start. |
 | `CANCELLED`: someone stopped the run | Blocks the stage with the reason that the run was stopped. |
 | `INTERRUPTED`: an Arena restart ended the run | Adds an Arena note and starts the stage again without changing any counter. |
 
@@ -175,7 +176,7 @@ until someone moves the experiment.
 
 `ExperimentService.move` is the only way to change columns. It stops the
 experiment's running work, applies the target stage's entry rules (Draft starts
-a new experiment run and resets the return and judge-rerun counts; Draft,
+a new experiment run and resets the return and rerun counts; Draft,
 Develop, and Evaluate clear the metrics and evaluation; Judge requires this
 run's evaluation), and starts the stage's subagent. Moving into the current
 column retries it. A run whose session cannot start, for example because its
