@@ -332,11 +332,9 @@ class SubagentService(ApplicationService):
         if job.submission_started and job.thread_id is not None:
             await self._get_backend(job.subagent).stop(job.thread_id)
         await self._runner.cancel(run_id)
-        job = self.get_job(run_id)
-        if job.status not in TERMINAL_SUBAGENT_JOB_STATUSES:
-            self._finish(job, SubagentJobStatus.CANCELLED, f"cancelled by stop_run for {run_id}")
-            self._publish_job_terminal(job)
-        _LOGGER.info("Stopped subagent job %s.", run_id)
+        _ = self._update_lifecycle(
+            run_id, BackendObserved(SubagentJobStatus.CANCELLED, f"cancelled by stop_run for {run_id}"),
+        )
 
     ## JOB STATE UPDATE CALLBACK FOR THE JOB RUNNER
 
@@ -361,15 +359,14 @@ class SubagentService(ApplicationService):
             self._activity.link(job.subagent, update.thread_id, run_id)
             return job
 
-        # End the run with its finished turn's result.
+        response: str | None
         if isinstance(update, JobFinished):
-            status = _job_status_from_turn_state(update.result.state)
-            # Only a completed turn's metrics are kept.
+            # A finished turn ends the run; only a completed turn's metrics are kept.
+            status, response = _job_status_from_turn_state(update.result.state), update.result.output
             metrics = update.result.metrics if status is SubagentJobStatus.DONE else None
-            self._finish(job, status, update.result.output, metrics=metrics)
         elif isinstance(update, BackendObserved):
-            # A backend failure or a restart ends the job outside a finished turn.
-            self._finish(job, update.status, update.response)
+            # A stop, a backend failure, or a restart ends the run outside a finished turn.
+            status, response, metrics = update.status, update.response, None
         else:
             # Mark the run as running, or as waiting for a permission choice.
             previous_status = job.status
@@ -391,35 +388,16 @@ class SubagentService(ApplicationService):
                 _LOGGER.info("Subagent job %s is %s.", run_id, job.status.value)
             return job
 
-        # Publish the run's end.
-        self._publish_job_terminal(job)
-        _LOGGER.info("Subagent job %s ended with status %s.", run_id, job.status.value)
-        return job
-
-    def _finish(
-        self,
-        job: SubagentJob,
-        status: SubagentJobStatus,
-        response: str | None,
-        *,
-        metrics: dict[str, float] | None = None,
-    ) -> None:
-        """Save a job's terminal state and end its live state; callers publish the end."""
-        now = datetime.now(UTC)
-        job.status = status
-        job.response = response
-        job.metrics = metrics
-        job.updated_at = now
-        job.finished_at = now
+        # End the run: save its final state before publishing, and drop its live state.
+        job.status, job.response, job.metrics = status, response, metrics
+        job.updated_at = job.finished_at = datetime.now(UTC)
         self._registry.save(job)
-        self._activity.close(job.run_id)
-
-    def _publish_job_terminal(self, job: SubagentJob) -> None:
-        """Publish a job's end; only the code that ended the job publishes it."""
-        if self._event_bus is None:
-            return
-        event_type = JobCancelled if job.status is SubagentJobStatus.CANCELLED else JobEnd
-        event_type(job_event_payload(job)).publish(self._event_bus)
+        self._activity.close(run_id)
+        if self._event_bus is not None:
+            event_type = JobCancelled if status is SubagentJobStatus.CANCELLED else JobEnd
+            event_type(job_event_payload(job)).publish(self._event_bus)
+        _LOGGER.info("Subagent job %s ended with status %s.", run_id, status.value)
+        return job
 
     def _set_waiting(self, run_id: str, waiting: bool) -> None:
         """Record whether a run waits for a permission choice, as its activity reports."""

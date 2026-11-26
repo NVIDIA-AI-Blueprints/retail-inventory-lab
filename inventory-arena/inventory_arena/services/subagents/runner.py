@@ -50,7 +50,7 @@ class SubmissionStarted:
 
 @dataclass(frozen=True, slots=True)
 class BackendObserved:
-    """Record a job ending outside a finished turn, such as a backend failure or a restart."""
+    """Record a job ending outside a finished turn: a stop, a backend failure, or a restart."""
 
     status: SubagentJobStatus
     response: str | None = None
