@@ -50,9 +50,7 @@ class _Agent:
 
     def __init__(self, name: str, *, isolated: bool = False) -> None:
         self.name = name
-        self.isolated = isolated
         self.resumable = not isolated
-        self.arena_mcp = "judge" if isolated else None
         self.turn: Turn | None = None
         self.contexts: list[SubagentSessionContext | None] = []
 
@@ -66,7 +64,7 @@ class _Agent:
             context.on_created(session_id)
         return session_id
 
-    async def resume(self, thread_id: str) -> str:
+    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         return thread_id
 
     async def release(self, thread_id: str) -> None:

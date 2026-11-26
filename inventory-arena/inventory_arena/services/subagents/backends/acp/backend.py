@@ -120,18 +120,8 @@ class ACPSubagentBackend:
 
     @property
     def resumable(self) -> bool:
-        """Return whether existing ACP threads may be resumed; isolated sessions never are."""
-        return self.config.resumable and not self.config.isolated
-
-    @property
-    def isolated(self) -> bool:
-        """Return whether each run gets a fresh session in its own directory."""
-        return self.config.isolated
-
-    @property
-    def arena_mcp(self) -> str | None:
-        """Return the Arena MCP endpoint added to each isolated session, if any."""
-        return self.config.arena_mcp
+        """Return whether existing ACP threads may be resumed."""
+        return self.config.resumable
 
     @property
     def response_cache(self) -> Path | None:
@@ -165,7 +155,7 @@ class ACPSubagentBackend:
             if context.on_created is not None:
                 # The agent can report activity, such as MCP startup failures, while Arena configures the session.
                 context.on_created(session_id)
-            await self._configure_session(conn, session_id)
+            await self._configure_session(conn, session_id, read_only=context.read_only)
             if context.title:
                 await self._set_session_title(conn, session_id, context.title)
         except BaseException:
@@ -174,7 +164,7 @@ class ACPSubagentBackend:
             raise
         return session_id
 
-    async def resume(self, thread_id: str) -> str:
+    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         """Resume an ACP session and return its thread ID.
 
         When the agent cannot load sessions, or rejects loading this one, a
@@ -188,7 +178,7 @@ class ACPSubagentBackend:
         capabilities = self._init_response.agent_capabilities if self._init_response is not None else None
         if capabilities is None or not capabilities.load_session:
             _LOGGER.warning("ACP backend %s cannot load sessions; starting a new one for %s.", self.name, thread_id)
-            return await self.new()
+            return await self.new(SubagentSessionContext(read_only=read_only))
         load = conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
         try:
             await self._call(conn, "session load", load, _SESSION_SETUP_TIMEOUT_SECONDS)
@@ -196,8 +186,8 @@ class ACPSubagentBackend:
             if not isinstance(exc.__cause__, RequestError):
                 raise
             _LOGGER.warning("ACP backend %s starts a new session instead of %s: %s", self.name, thread_id, exc)
-            return await self.new()
-        await self._configure_session(conn, thread_id)
+            return await self.new(SubagentSessionContext(read_only=read_only))
+        await self._configure_session(conn, thread_id, read_only=read_only)
         self._known_threads.add(thread_id)
         return thread_id
 
@@ -486,13 +476,22 @@ class ACPSubagentBackend:
             details.append(f"ACP subprocess stderr:\n{stderr}")
         return "\n".join(details)
 
-    async def _configure_session(self, conn: ClientSideConnection, session_id: str) -> None:
-        """Apply the configured agent-specific mode and model to a new or loaded session."""
-        if self.config.session_mode is not None:
+    async def _configure_session(self, conn: ClientSideConnection, session_id: str, *, read_only: bool) -> None:
+        """Apply the configured mode, or the read-only mode when asked, and the model to a new or loaded session.
+
+        An agent without a read-only mode runs a read-only session in its configured mode.
+        """
+        mode = self.config.session_mode
+        if read_only and self.config.read_only_mode is not None:
+            mode = self.config.read_only_mode
+        elif read_only:
+            _LOGGER.warning("ACP backend %s has no read-only session mode; session %s runs in its configured mode.",
+                            self.name, session_id)
+        if mode is not None:
             await self._call(
                 conn,
                 "session mode configuration",
-                conn.set_session_mode(session_id=session_id, mode_id=self.config.session_mode),
+                conn.set_session_mode(session_id=session_id, mode_id=mode),
                 _SESSION_SETUP_TIMEOUT_SECONDS,
             )
         if self.config.model is not None:

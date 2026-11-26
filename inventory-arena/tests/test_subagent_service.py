@@ -27,6 +27,7 @@ from inventory_arena.services.registry import AppendLog, Registry
 from inventory_arena.services.subagents import (
     ARENA_TOKEN_HEADER,
     ACPSubagentBackend,
+    SessionOptions,
     SubagentActivity,
     SubagentActivityKind,
     SubagentActivitySink,
@@ -55,8 +56,6 @@ class _FakeBackend:
     name = "developer"
     type = "acp"
     resumable = True
-    isolated = False
-    arena_mcp: str | None = None
     response_cache: Path | None = None
     description = "Developer agent"
 
@@ -81,7 +80,7 @@ class _FakeBackend:
         self.contexts.append(context)
         return "thread-1"
 
-    async def resume(self, thread_id: str) -> str:
+    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         """Return the provided thread id."""
         self.resumed_threads.append(thread_id)
         return thread_id
@@ -520,7 +519,7 @@ def test_a_thread_that_cannot_resume_is_replaced_by_a_session_with_the_whole_his
     class ReplacingBackend(_FakeBackend):
         """Answer a resume of the first thread with a new session."""
 
-        async def resume(self, thread_id: str) -> str:
+        async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
             self.resumed_threads.append(thread_id)
             return "thread-2" if thread_id == "thread-1" else thread_id
 
@@ -570,7 +569,7 @@ def test_stop_waits_for_the_turn_cleanup_and_the_next_run_keeps_queued_input(tmp
                     cleaned_up.set()
                 raise AssertionError("The first invocation should have been cancelled.")
 
-            async def resume(self, thread_id: str) -> str:
+            async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
                 """Require prior cleanup to finish before reusing the session."""
                 assert cleaned_up.is_set()
                 return await super().resume(thread_id)
@@ -1598,18 +1597,19 @@ def test_subagent_service_from_config_uses_default_store() -> None:
         for name, backend_type, resumable in (
             ("developer", "acp", True),
             ("evaluator", "process", False),
-            ("judge", "acp", False),
+            # The judge agent can resume threads; the Judge stage still opens a fresh session for every run.
+            ("judge", "acp", True),
         )
     ]
 
 
 def test_subagent_service_from_config_builds_every_stage_backend_from_its_type(tmp_path: Path) -> None:
-    """Configuration types, not subagent names, select each backend and its isolation."""
+    """Configuration types, not subagent names, select each backend."""
     service = SubagentService.from_config(
         SubagentsConfig.model_validate({
             "developer": {"type": "codex"},
             "evaluator": {"type": "process", "runner": ["bash", "site.sh"]},
-            "judge": {"type": "acp", "command": "judge-agent", "isolated": True, "arena_mcp": "judge"},
+            "judge": {"type": "acp", "command": "judge-agent", "resumable": False},
         }),
         registry_path=tmp_path / "jobs",
         arena_mcp_urls={"judge": "http://127.0.0.1:9/mcp-judge/"},
@@ -1620,18 +1620,13 @@ def test_subagent_service_from_config_builds_every_stage_backend_from_its_type(t
     assert isinstance(backends["evaluator"], EvaluationProcessBackend)
     assert backends["evaluator"].prepare_request(Path("runs/a"), Path("src/a")).runner == ["bash", "site.sh"]
     assert isinstance(backends["judge"], ACPSubagentBackend)
-    assert (backends["judge"].isolated, backends["judge"].arena_mcp, backends["judge"].resumable) == (
-        True, "judge", False,
-    )
-    assert (backends["developer"].isolated, backends["developer"].arena_mcp) == (False, None)
+    assert (backends["judge"].resumable, backends["developer"].resumable) == (False, True)
 
 
 class _IsolatedBackend(_RunningStatusBackend):
     """Fake isolated agent that opens one session per run, optionally holding its prompt."""
 
     resumable = False
-    isolated = True
-    arena_mcp: str | None = "judge"
 
     def __init__(self, *, hold_prompt: bool = False) -> None:
         super().__init__()
@@ -1660,6 +1655,8 @@ class _IsolatedBackend(_RunningStatusBackend):
 
 
 _JUDGE_URL = "http://127.0.0.1:9/mcp-judge/"
+# The Judge stage's session: fresh, read-only, and connected to Arena's judge endpoint.
+_JUDGE_SESSION = SessionOptions(read_only=True, isolated=True, arena_mcp="judge")
 
 
 def _isolated_service(
@@ -1706,9 +1703,9 @@ def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Pa
 
         backend.on_new = inspect_session
         # An isolated agent never resumes, not even the experiment's previous session.
-        first = await _dispatch(service, "reviewer")
+        first = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
         await _wait_for_job(service, first.run_id)
-        second = await _dispatch(service, "reviewer")
+        second = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
         await _wait_for_job(service, second.run_id)
 
         first_context, second_context = backend.contexts
@@ -1755,7 +1752,7 @@ def test_activity_reported_while_an_isolated_session_is_configured_reaches_its_r
             backend.activity_sink("session-1", SubagentActivityUpdate(SubagentActivityKind.PROGRESS, started))
 
         backend.on_new = report_setup
-        job = await _dispatch(service, "reviewer")
+        job = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
         await _wait_for_job(service, job.run_id)
 
         assert [item.message for item in service.list_job_activity(job.run_id)] == [started]
@@ -1771,7 +1768,7 @@ def test_an_isolated_run_without_its_arena_mcp_url_fails_before_its_session(tmp_
         backend = _IsolatedBackend()
         service = SubagentService(backends={"judge": backend}, registry=_registry(tmp_path / "jobs"))
 
-        job = await _dispatch(service, "judge")
+        job = await _dispatch(service, "judge", session=_JUDGE_SESSION)
 
         assert job.status is SubagentJobStatus.FAIL
         assert job.response == "The judge session could not start: Arena's judge MCP endpoint has no configured URL."
@@ -1798,7 +1795,7 @@ def test_failed_isolated_session_fails_its_run_without_exposing_the_credential(
             raise RuntimeError(f"agent rejected headers {_token(context)}")
 
         backend.on_new = fail_with_echoed_request
-        job = await _dispatch(service, "reviewer")
+        job = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
         await wait_for_callbacks(event_bus)
 
         (context,) = backend.contexts
@@ -1887,7 +1884,7 @@ def test_shutdown_while_an_isolated_session_is_created_releases_it_and_leaves_th
 
         backend.on_new = hold_creation
         service = _isolated_service(tmp_path, backend, name="judge")
-        job = service.dispatch("judge", **_EXPERIMENT_INPUTS)
+        job = service.dispatch("judge", **_EXPERIMENT_INPUTS, session=_JUDGE_SESSION)
         await asyncio.wait_for(creating.wait(), timeout=2)
         (context,) = backend.contexts
         assert context.cwd is not None
@@ -1971,7 +1968,7 @@ def test_shutdown_releases_isolated_runs_and_restart_interrupts_them(tmp_path: P
     async def scenario() -> None:
         backend = _IsolatedBackend(hold_prompt=True)
         service = _isolated_service(tmp_path, backend, name="judge")
-        job = await _dispatch(service, "judge")
+        job = await _dispatch(service, "judge", session=_JUDGE_SESSION)
         await asyncio.wait_for(backend.prompt_started.wait(), timeout=2)
         (context,) = backend.contexts
         assert context is not None and context.cwd is not None
@@ -1983,7 +1980,7 @@ def test_shutdown_releases_isolated_runs_and_restart_interrupts_them(tmp_path: P
         assert backend.released_threads == ["session-1"]
         assert not context.cwd.exists()
         with pytest.raises(SubagentNotConnectedError, match="shutting down"):
-            await _dispatch(service, "judge")
+            await _dispatch(service, "judge", session=_JUDGE_SESSION)
         assert len(service.list_jobs()) == 1
 
         # A crash can leave a directory behind; restart removes it and interrupts the run.
@@ -1993,7 +1990,7 @@ def test_shutdown_releases_isolated_runs_and_restart_interrupts_them(tmp_path: P
             backends={
                 "judge": ACPSubagentBackend(
                     name="judge",
-                    config=ACPSubagentConfig(type="acp", command="agent", isolated=True, arena_mcp="judge"),
+                    config=ACPSubagentConfig(type="acp", command="agent"),
                     description="Judge",
                 ),
             },

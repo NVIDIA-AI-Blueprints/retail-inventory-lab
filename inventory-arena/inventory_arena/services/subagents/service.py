@@ -27,6 +27,7 @@ from .errors import SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
+    SessionOptions,
     SubagentActivity,
     SubagentJob,
     SubagentJobStatus,
@@ -275,11 +276,13 @@ class SubagentService(ApplicationService):
         report_path: Path | None = None,
         plan_path: Path | None = None,
         launch_metadata: dict[str, object] | None = None,
+        session: SessionOptions | None = None,
     ) -> SubagentJob:
         """Save a job with an experiment's inputs and conversation, and schedule its run.
 
         Every subagent receives the same inputs, and its backend prepares the
-        saved prompt from them. The run opens its session once it starts, so
+        saved prompt from them. ``session`` says how the run's session opens, as
+        the experiment's stage requires. The run opens its session once it starts, so
         dispatch never waits on a backend and returns before the run begins.
         Raises ``SubagentNotConnectedError`` once shutdown has begun.
         """
@@ -295,9 +298,10 @@ class SubagentService(ApplicationService):
                 # Validate metadata paths before scheduling external work.
                 resolve_project_path(self._workspace_root, path)
                 metadata[name] = Path(path).as_posix()
-        if backend.arena_mcp is not None:
+        session = session or SessionOptions()
+        if session.arena_mcp is not None:
             # A server name of the run's own, which no server from the agent's configuration can take.
-            metadata["arena_mcp_server"] = f"arena_{backend.arena_mcp}_{secrets.token_hex(4)}"
+            metadata["arena_mcp_server"] = f"arena_{session.arena_mcp}_{secrets.token_hex(4)}"
 
         # Prepare the prompt.
         prompt = backend.prepare_prompt(metadata)
@@ -305,6 +309,7 @@ class SubagentService(ApplicationService):
         # Create and save the job.
         job = SubagentJob(
             subagent=subagent_name,
+            session=session,
             prompt=prompt,
             messages=[message.model_copy(deep=True) for message in messages],
             launch_metadata=metadata,

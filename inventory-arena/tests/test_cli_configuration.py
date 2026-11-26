@@ -79,7 +79,7 @@ def test_config_command_creates_private_default(
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
     assert set(runtime_config.subagents.backend_configs()) == {"developer", "evaluator", "judge"}
     assert runtime_config.subagents.evaluator.type == "process"
-    assert runtime_config.subagents.judge.session_mode == "read-only"
+    assert runtime_config.subagents.judge.read_only_mode == "read-only"
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
 
 

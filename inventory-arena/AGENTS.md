@@ -23,8 +23,10 @@ handler applies its stage's rule; completions of other runs are ignored.
 the judge, REST, and Dashboard drops alike, and `block` holds an agent stage.
 Keep stage behavior in that table and its handler. Do not add per-stage
 transition code, branch on subagent names, or check backend classes outside the
-backend factory; agent-specific behavior belongs in configuration such as
-`isolated`, `arena_mcp`, `permission_policy`, and `session_mode`.
+backend factory. What a column requires of its runs' sessions (read-only,
+isolated, and an Arena MCP endpoint) belongs in the stage's `session`; what is
+specific to an agent belongs in configuration such as `permission_policy`,
+`session_mode`, and `read_only_mode`.
 
 Every backend implements the same protocol. `prepare_prompt(launch_metadata)`
 returns the prompt saved on a new job: agent backends save an empty prompt and
@@ -73,8 +75,10 @@ remains available through paginated conversation reads. Evaluation accepts
 history and ignores it; the configured process request alone controls
 execution.
 
-The judge is an ACP agent configured under `subagents.judge` with
-`isolated: true` and `arena_mcp: judge`. Each run gets a fresh session in a
+The judge is an ACP agent configured under `subagents.judge`, by default the
+`codex` preset with `permission_policy: deny`. The Judge stage's session options
+make each run read-only and isolated, with the judge endpoint. Each run gets a
+fresh session in a
 private directory, `<AGENT_ROOT>/judge-sessions/<run-id>`, released and deleted
 before the run's end is recorded and never resumed. It reaches `/mcp-judge/` through an
 injected MCP server with a per-run name, `arena_<endpoint>_<8 hex digits>`,

@@ -31,18 +31,22 @@ Each agent stage runs the `subagents` entry of the same name. The developer is
 required and supports `codex`, `claude-code`, or custom `acp` backends.
 `subagents.evaluator` runs the evaluation process described below.
 `subagents.judge` accepts the same backend types as the developer. By default it
-launches the Codex ACP adapter (`npx -y @agentclientprotocol/codex-acp@2.9.0`)
-in its `read-only` mode with `permission_policy: deny`, `isolated: true`, and
-`arena_mcp: judge`. It receives `OPENAI_API_KEY` when Arena's environment or
-`.env` sets it, and can otherwise use an existing Codex login in `~/.codex`.
-A `judge` entry replaces the whole default.
+is the `codex` preset with `permission_policy: deny`. It receives
+`OPENAI_API_KEY` when Arena's environment or `.env` sets it, and can otherwise
+use an existing Codex login in `~/.codex`. A `judge` entry replaces the whole
+default.
 
-- `isolated` runs each review in a fresh session whose working directory is
-  `$AGENT_ROOT/judge-sessions/<run-id>`, deleted when the run ends.
-  Isolated sessions are never resumed.
-- `arena_mcp: judge` adds Arena's `/mcp-judge/` endpoint to that session under
-  a name unique to the run, `arena_judge_<8 hex digits>`, with a credential
-  valid only while the run lasts. It requires `isolated: true`.
+The Judge stage, not the configuration, decides how each review's session opens:
+
+- It runs in the agent's read-only mode: `read-only` for Codex, `plan` for
+  Claude Code, or a custom agent's `read_only_mode`. An agent without one runs
+  in its `session_mode`.
+- It is a fresh session whose working directory is
+  `$AGENT_ROOT/judge-sessions/<run-id>`, deleted when the run ends, and never
+  resumed.
+- Arena adds its `/mcp-judge/` endpoint under a name unique to the run,
+  `arena_judge_<8 hex digits>`, with a credential valid only while the run
+  lasts.
 - Under every permission policy, Arena approves calls to that injected server
   once. `deny` declines every other permission request; when a decline ends the
   agent's turn, Arena asks it to continue with read-only access at most twice

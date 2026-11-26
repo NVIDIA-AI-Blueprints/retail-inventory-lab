@@ -159,8 +159,6 @@ def test_evaluation_backend_executes_generic_runner_and_saves_log(
     assert state == "completed"
     assert backend.type == "process"
     assert backend.resumable is False
-    assert backend.isolated is False
-    assert backend.arena_mcp is None
     assert backend.response_cache is None
     assert len(calls) == 1
     assert calls[0][1]["cwd"] == tmp_path

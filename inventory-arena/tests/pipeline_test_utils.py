@@ -15,7 +15,7 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
 from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentActivity, SubagentJob, SubagentJobStatus
+from inventory_arena.services.subagents import SessionOptions, SubagentActivity, SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 
@@ -50,6 +50,7 @@ class FakeSubagents:
         report_path: Path | None = None,
         plan_path: Path | None = None,
         launch_metadata: dict[str, object] | None = None,
+        session: SessionOptions | None = None,
     ) -> SubagentJob:
         """Save a pending run; the evaluator saves a prepared process request as its prompt."""
         if subagent_name in self.start_errors:
@@ -71,6 +72,7 @@ class FakeSubagents:
             metadata["evaluation_request_id"] = request_id
         job = SubagentJob(
             subagent=subagent_name,
+            session=session or SessionOptions(),
             thread_id=f"{subagent_name}-thread-{len(self.jobs)}",
             prompt=prompt,
             messages=[message.model_copy(deep=True) for message in messages],

@@ -144,7 +144,7 @@ class SubagentJobRunner:
             try:
                 outcome = await self._open_and_invoke(job, backend)
             finally:
-                if backend.isolated:
+                if job.session.isolated:
                     await self._release(self._get_job(run_id), backend)
             if isinstance(outcome, SubagentTurnResult):
                 self.finish_job(run_id, backend, outcome)
@@ -200,20 +200,23 @@ class SubagentJobRunner:
     async def _open_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
         """Open the session the job's turn runs in and record its thread.
 
-        An isolated job gets a fresh session in its own directory. A resumable
-        job continues its experiment's latest thread with only the history that
-        thread has not received; when the agent replaces that thread, or the
-        job starts its experiment's first thread, the session gets the whole
-        history.
+        The job's stage decides how: an isolated job gets a fresh session in
+        its own directory, and a read-only job runs in the agent's read-only
+        mode. A resumable job continues its experiment's latest thread with only
+        the history that thread has not received; when the agent replaces that
+        thread, or the job starts its experiment's first thread, the session
+        gets the whole history.
         """
-        if backend.isolated:
+        if job.session.isolated:
             await self._open_isolated_session(job, backend)
             return
+        read_only = job.session.read_only
         previous = self._latest_thread_run(job) if backend.resumable else None
         if previous is None or previous.thread_id is None:
-            _ = self._update_lifecycle(job.run_id, SessionOpened(await backend.new()))
+            thread_id = await backend.new(SubagentSessionContext(read_only=read_only))
+            _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
             return
-        thread_id = await backend.resume(previous.thread_id)
+        thread_id = await backend.resume(previous.thread_id, read_only=read_only)
         # A resumed thread holds the earlier conversation; a session that replaced it gets the whole history.
         messages = _new_messages_since(previous, job.messages) if thread_id == previous.thread_id else None
         _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id, messages))
@@ -227,7 +230,7 @@ class SubagentJobRunner:
         return max(runs, key=lambda other: other.created_at, default=None)
 
     async def _open_isolated_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
-        """Open a fresh session in the job's own directory, with the Arena MCP endpoint its backend names.
+        """Open a fresh session in the job's own directory, with the Arena MCP endpoint its stage names.
 
         The credential resolves before the session exists, because the agent
         connects to the injected server while Arena creates the session. A
@@ -235,10 +238,11 @@ class SubagentJobRunner:
         """
         token: str | None = None
         servers: tuple[SubagentMcpServer, ...] = ()
-        if backend.arena_mcp is not None:
-            url = self._arena_mcp_urls.get(backend.arena_mcp)
+        endpoint = job.session.arena_mcp
+        if endpoint is not None:
+            url = self._arena_mcp_urls.get(endpoint)
             if url is None:
-                raise RuntimeError(f"Arena's {backend.arena_mcp} MCP endpoint has no configured URL.")
+                raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
             token = secrets.token_urlsafe(32)
             self._credentials[_token_key(token)] = job.run_id
             name = str(job.launch_metadata["arena_mcp_server"])
@@ -252,6 +256,7 @@ class SubagentJobRunner:
             cwd=_create_session_dir(job.subagent, job.run_id),
             mcp_servers=servers,
             title=f"Arena {job.subagent} {job.run_id}",
+            read_only=job.session.read_only,
             on_created=opened,
         )
         try:

@@ -31,6 +31,9 @@ subagents:
   evaluator:
     type: process
     runner: [bash, evaluation/run.sh]
+  judge:
+    type: codex
+    permission_policy: deny
 """
 _DEFAULT_ENV = """\
 # Add secret values yourself. Inventory Agent never writes or displays them.

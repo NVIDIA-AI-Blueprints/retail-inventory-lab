@@ -25,6 +25,7 @@ from inventory_arena.config import (
     LoggingConfig,
     SubagentsConfig,
 )
+from inventory_arena.services.subagents import SessionOptions
 
 
 def test_repository_state_defaults_to_repository_root() -> None:
@@ -170,8 +171,7 @@ def test_subagents_config_defaults_max_concurrent() -> None:
     assert config.developer.model is None
     assert config.developer.model_config_id == "model"
     assert config.developer.resumable is True
-    assert config.developer.isolated is False
-    assert config.developer.arena_mcp is None
+    assert config.developer.read_only_mode is None
 
 
 def test_subagents_config_exposes_one_subagent_per_agent_stage() -> None:
@@ -187,19 +187,21 @@ def test_subagents_config_exposes_one_subagent_per_agent_stage() -> None:
     assert set(SUBAGENT_DESCRIPTIONS) == {"developer", "evaluator", "judge"}
 
 
-def test_default_judge_is_an_isolated_read_only_codex_session() -> None:
-    """An omitted judge reviews in a fresh read-only Codex session that reaches Arena's judge endpoint."""
+def test_default_judge_is_the_codex_preset_declining_permission_requests() -> None:
+    """An omitted judge is Codex; the Judge stage makes its sessions read-only, isolated, and connected to Arena."""
     judge = SubagentsConfig(developer=CodexSubagentConfig()).judge
 
-    assert isinstance(judge, ACPSubagentConfig)
-    assert judge.type == "acp"
-    assert judge.command == "npx"
-    assert judge.args == ["-y", "@agentclientprotocol/codex-acp@2.9.0"]
-    assert judge.env == ["OPENAI_API_KEY"]
-    assert judge.session_mode == "read-only"
-    assert judge.permission_policy == "deny"
-    assert judge.isolated is True
-    assert judge.arena_mcp == "judge"
+    assert judge == CodexSubagentConfig(permission_policy="deny")
+    assert judge.read_only_mode == "read-only"
+
+
+@pytest.mark.parametrize(
+    ("config", "read_only_mode"),
+    [(CodexSubagentConfig(), "read-only"), (ClaudeCodeSubagentConfig(), "plan")],
+)
+def test_agent_presets_name_their_read_only_mode(config: CodexSubagentConfig, read_only_mode: str) -> None:
+    """Each preset knows which of its session modes keeps a read-only stage read-only."""
+    assert config.read_only_mode == read_only_mode
 
 
 def test_default_evaluator_runs_the_project_script() -> None:
@@ -214,13 +216,12 @@ def test_subagents_config_loads_custom_judge_and_evaluator() -> None:
     config = SubagentsConfig.model_validate({
         "developer": {"type": "codex"},
         "evaluator": {"type": "process", "runner": ["bash", "scripts/cluster.sh"]},
-        "judge": {"type": "claude-code", "isolated": True, "arena_mcp": "judge", "permission_policy": "deny"},
+        "judge": {"type": "claude-code", "permission_policy": "deny"},
     })
 
     assert config.evaluator.runner == ["bash", "scripts/cluster.sh"]
     assert isinstance(config.judge, ClaudeCodeSubagentConfig)
-    assert config.judge.isolated is True
-    assert config.judge.arena_mcp == "judge"
+    assert config.judge.permission_policy == "deny"
 
 
 @pytest.mark.parametrize("entry", ["developer", "judge"])
@@ -242,12 +243,17 @@ def test_evaluator_must_use_the_process_type(evaluator: dict[str, object]) -> No
 
 def test_arena_mcp_requires_isolated_sessions() -> None:
     """A per-run credential can only be added to a session that belongs to one run."""
-    with pytest.raises(ValidationError, match="arena_mcp requires isolated: true"):
-        ACPSubagentConfig(type="acp", command="agent", arena_mcp="judge")
+    with pytest.raises(ValidationError, match="arena_mcp requires an isolated session"):
+        SessionOptions(arena_mcp="judge")
 
-    config = ACPSubagentConfig(type="acp", command="agent", isolated=True, arena_mcp="judge")
+    assert SessionOptions(isolated=True, arena_mcp="judge").arena_mcp == "judge"
 
-    assert config.arena_mcp == "judge"
+
+@pytest.mark.parametrize("field", ["isolated", "arena_mcp"])
+def test_session_requirements_belong_to_stages_not_agent_config(field: str) -> None:
+    """Isolation and the Arena endpoint are properties of a stage, so agent configuration rejects them."""
+    with pytest.raises(ValidationError, match=f"{field}\n  Extra inputs are not permitted"):
+        ACPSubagentConfig.model_validate({"type": "acp", "command": "agent", field: True})
 
 
 def test_arena_mcp_accepts_only_known_endpoints() -> None:

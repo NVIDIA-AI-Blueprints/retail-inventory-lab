@@ -338,17 +338,20 @@ Pending ACP permissions appear in the Dashboard and through MCP; jobs report
 
 ### Judge Boundary
 
-The judge is an external ACP agent configured under `subagents.judge`. The
-default runs the Codex adapter in its read-only mode with the `deny`
-permission policy. Its configuration enables two generic ACP options, which the
-runner in `services/subagents/runner.py` applies when it opens a run's session:
+The judge is an external ACP agent configured under `subagents.judge`, by
+default the `codex` preset with the `deny` permission policy. Which agent runs
+it is configuration; how its sessions open is the Judge stage's `session` in
+`STAGES`, which the job records and the runner in `services/subagents/runner.py`
+applies when it opens a run's session, whatever agent is configured:
 
-- `isolated`: each run starts a fresh session in its own directory,
+- read-only: the session runs in the agent's `read_only_mode` (`read-only` for
+  Codex, `plan` for Claude Code), or its `session_mode` when it has none.
+- isolated: each run starts a fresh session in its own directory,
   `$AGENT_ROOT/judge-sessions/<run-id>/`, outside the project and developer
   sandboxes, so project guidance and agent configuration do not load. Arena
   releases the session and deletes the directory before it records the run's
   end, and never resumes it.
-- `arena_mcp: judge`: Arena adds `/mcp-judge/` to the session under a name
+- Arena's judge endpoint: Arena adds `/mcp-judge/` to the session under a name
   unique to the run, `arena_judge_<8 hex digits>`, so no server from the
   agent's own configuration can take its place. The job records the name in
   its launch metadata as `arena_mcp_server`, and the judge assignment names

@@ -109,15 +109,16 @@ backend for any other entry.
 ## Judge configuration and runtime
 
 `subagents.judge` uses the same ACP configuration types as
-`subagents.developer`. The default launches
-`@agentclientprotocol/codex-acp@2.9.0` in its read-only session mode with
-permission policy `deny` and enables two generic ACP options:
+`subagents.developer`; the default is the `codex` preset with permission policy
+`deny`. The Judge stage's session options, not the configuration, make each
+run's session:
 
-- `isolated`: each run gets a fresh session in its own directory,
+- read-only: the agent's `read_only_mode`, or its `session_mode` without one;
+- isolated: each run gets a fresh session in its own directory,
   `<AGENT_ROOT>/<subagent>-sessions/<run-id>`, outside developer sandboxes,
   deleted before the run's end is recorded. Isolated sessions are never
   resumed.
-- `arena_mcp: judge`: Arena injects its `/mcp-judge/` endpoint into the session
+- connected to Arena's judge endpoint: Arena injects `/mcp-judge/` into the session
   under a per-run name, `arena_judge_<8 hex digits>`, recorded as
   `arena_mcp_server` in the job's launch metadata and named in the judge
   assignment, so no server from the agent's own configuration can replace it.
@@ -164,7 +165,7 @@ current run, so its first move or block ends its authority.
 
 ## Follow-ups
 
-- The Codex ACP adapter (`@agentclientprotocol/codex-acp@2.9.0`, the judge
+- The Codex ACP adapter (`@agentclientprotocol/codex-acp`, the judge
   default) sends a non-standard `auth/status_update` notification alongside
   its `_auth/status_update` extension. The ACP Python SDK has no route for it
   and logs an unhandled notification error. The entry is noise and does not

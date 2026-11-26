@@ -64,7 +64,7 @@ from inventory_arena.services.subagents import (
     "config",
     [
         ACPSubagentConfig(type="acp", command="agent", resumable=False),
-        ACPSubagentConfig(type="acp", command="agent", isolated=True, arena_mcp="judge"),
+        ACPSubagentConfig(type="acp", command="agent", read_only_mode="plan"),
         CodexSubagentConfig(model="gpt-5.4"),
         ClaudeCodeSubagentConfig(model="claude-opus-4-6"),
         EvaluationConfig(runner=["bash", "site.sh"]),
@@ -78,13 +78,11 @@ def test_build_subagent_backend_selects_the_backend_from_the_config_type(config:
     assert backend.config is config  # type: ignore[attr-defined]
     if isinstance(config, EvaluationConfig):
         assert isinstance(backend, EvaluationProcessBackend)
-        assert (backend.type, backend.resumable, backend.isolated, backend.arena_mcp) == ("process", False, False, None)
+        assert (backend.type, backend.resumable) == ("process", False)
     else:
         assert isinstance(backend, ACPSubagentBackend)
         assert backend.type == "acp"
-        # An isolated session is never resumed, even when the configuration allows resuming.
-        assert backend.resumable is (config.resumable and not config.isolated)
-        assert (backend.isolated, backend.arena_mcp) == (config.isolated, config.arena_mcp)
+        assert backend.resumable is config.resumable
     assert set(build_subagent_backends({"stage-worker": config}, {"stage-worker": "Do stage work"})) == {
         "stage-worker"
     }
@@ -410,13 +408,10 @@ def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch)
     ]
 
 
-@pytest.mark.parametrize("isolated", [False, True])
 @pytest.mark.parametrize("resumable", [False, True])
-def test_acp_reconciliation_interrupts_every_run_a_restart_ended(isolated: bool, resumable: bool) -> None:
+def test_acp_reconciliation_interrupts_every_run_a_restart_ended(resumable: bool) -> None:
     """An ACP turn never outlives its agent process, so a restart interrupts the run, which its stage reruns."""
-    config = ACPSubagentConfig(
-        type="acp", command="agent", resumable=resumable, isolated=isolated, arena_mcp="judge" if isolated else None,
-    )
+    config = ACPSubagentConfig(type="acp", command="agent", resumable=resumable)
     backend = ACPSubagentBackend(name="worker", config=config, description="Worker")
     for job in (
         SubagentJob(subagent="worker", thread_id="session-1", status=SubagentJobStatus.RUNNING),
@@ -584,9 +579,29 @@ def test_acp_backend_applies_configured_model() -> None:
     )
     connection = FakeConnection()
 
-    asyncio.run(backend._configure_session(connection, "session-1"))  # type: ignore[arg-type]
+    asyncio.run(backend._configure_session(connection, "session-1", read_only=False))  # type: ignore[arg-type]
 
     assert connection.requests == [{"config_id": "codex_model", "session_id": "session-1", "value": "gpt-5.4"}]
+
+
+@pytest.mark.parametrize(("read_only_mode", "expected"), [("plan", "plan"), (None, "auto")])
+def test_read_only_sessions_use_the_agents_read_only_mode_when_it_has_one(
+    read_only_mode: str | None, expected: str,
+) -> None:
+    """A read-only stage's new or loaded session runs in the read-only mode, or the configured mode without one."""
+    backend = _session_backend(session_mode="auto")
+    backend.config.read_only_mode = read_only_mode
+    connection = _SessionConnection()
+    backend._conn = connection  # type: ignore[assignment]
+
+    async def open_sessions() -> None:
+        await backend.new(SubagentSessionContext(read_only=True))
+        await backend.resume("saved-session", read_only=True)
+
+    asyncio.run(open_sessions())
+
+    modes = [params["mode_id"] for method, params in connection.requests if method == "session/set_mode"]
+    assert modes == [expected, expected]
 
 
 def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
@@ -678,8 +693,6 @@ def _session_backend(
             command="agent",
             session_mode=session_mode,
             permission_policy=permission_policy,
-            isolated=True,
-            arena_mcp="judge",
         ),
         description="Judge",
     )

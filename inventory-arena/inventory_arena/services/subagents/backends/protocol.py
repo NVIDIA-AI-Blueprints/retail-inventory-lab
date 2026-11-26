@@ -76,14 +76,16 @@ class SubagentSessionContext:
 
     ``cwd`` replaces the workspace root as the session's working directory,
     ``mcp_servers`` are added to that session only, and ``title`` names the
-    session where the agent supports it. ``on_created`` receives the session
-    ID as soon as the session exists, before the backend configures it, so
-    activity reported during configuration can reach its run.
+    session where the agent supports it. ``read_only`` selects the agent's
+    read-only session mode where it has one. ``on_created`` receives the
+    session ID as soon as the session exists, before the backend configures
+    it, so activity reported during configuration can reach its run.
     """
 
     cwd: Path | None = None
     mcp_servers: tuple[SubagentMcpServer, ...] = ()
     title: str | None = None
+    read_only: bool = False
     on_created: Callable[[str], None] | None = field(default=None, repr=False, compare=False)
 
 
@@ -127,16 +129,6 @@ class SubagentBackend(Protocol):
         ...
 
     @property
-    def isolated(self) -> bool:
-        """Return whether each run gets a fresh session in its own directory."""
-        ...
-
-    @property
-    def arena_mcp(self) -> str | None:
-        """Return the Arena MCP endpoint added to each isolated session, if any."""
-        ...
-
-    @property
     def response_cache(self) -> Path | None:
         """Return the configured response cache directory."""
         ...
@@ -149,8 +141,8 @@ class SubagentBackend(Protocol):
         """Start a new thread, optionally with its own session context, and return its thread ID."""
         ...
 
-    async def resume(self, thread_id: str) -> str:
-        """Resume a thread and return the active thread ID."""
+    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+        """Resume a thread, in its read-only session mode when asked, and return the active thread ID."""
         ...
 
     async def release(self, thread_id: str) -> None:

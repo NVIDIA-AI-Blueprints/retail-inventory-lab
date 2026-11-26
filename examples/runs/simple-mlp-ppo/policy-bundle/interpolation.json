@@ -1,0 +1,9 @@
+{
+  "full_state": true,
+  "models": true,
+  "scale_values": false,
+  "split_fraction": 0.0,
+  "compress_far": false,
+  "emergency_horizon": 0.0,
+  "emergency_cap": 1.0
+}

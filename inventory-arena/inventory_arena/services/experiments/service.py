@@ -14,7 +14,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Coroutine
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -27,7 +27,7 @@ from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import EvaluationRequest
 from ..subagents.events import JobCancelled, JobEnd
-from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
+from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SessionOptions, SubagentJob, SubagentJobStatus
 from .conversation import ConversationMessage
 from .errors import (
     ExperimentActionRejectedError,
@@ -65,6 +65,8 @@ class Stage:
     agent must move the experiment itself. A failed run blocks the stage, or
     returns the experiment to Develop when ``returns_on_failure`` is set.
     Entering a stage that ``clears_results`` discards this run's evaluation.
+    ``session`` says how the stage's runs open their sessions, whichever agent
+    the configuration names.
     """
 
     subagent: str | None = None
@@ -74,6 +76,7 @@ class Stage:
     requires_evaluation: bool = False
     starts_run: bool = False
     terminal: bool = False
+    session: SessionOptions = field(default_factory=SessionOptions)
 
 
 STAGES: dict[ExperimentStatus, Stage] = {
@@ -82,7 +85,10 @@ STAGES: dict[ExperimentStatus, Stage] = {
     ExperimentStatus.EVALUATE: Stage(
         "evaluator", on_success=ExperimentStatus.JUDGE, returns_on_failure=True, clears_results=True,
     ),
-    ExperimentStatus.JUDGE: Stage("judge", requires_evaluation=True),
+    ExperimentStatus.JUDGE: Stage(
+        "judge", requires_evaluation=True,
+        session=SessionOptions(read_only=True, isolated=True, arena_mcp="judge"),
+    ),
     ExperimentStatus.SUCCESS: Stage(terminal=True),
     ExperimentStatus.FAIL: Stage(terminal=True),
 }
@@ -569,6 +575,7 @@ class ExperimentService(ApplicationService):
                 report_path=self.artifact_path(experiment.report_md_path),
                 plan_path=self.artifact_path(experiment.plan_md_path),
                 launch_metadata=metadata,
+                session=stage.session,
             )
         except Exception as error:
             if not self._progressing:

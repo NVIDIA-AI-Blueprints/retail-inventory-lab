@@ -1,0 +1,83 @@
+{
+  "artifacts": {
+    "episodes": "results/constrained_economic_sku_classes/20261120_024439/episodes.parquet",
+    "execution_identity": "results/constrained_economic_sku_classes/20261120_024439/execution_identity.json",
+    "manifest": "results/constrained_economic_sku_classes/20261120_024439/manifest.json",
+    "node_sku_kpis": "results/constrained_economic_sku_classes/20261120_024439/node_sku_kpis.parquet",
+    "summary": "results/constrained_economic_sku_classes/20261120_024439/summary.json"
+  },
+  "bundle_hash": "7b3b94ea29cea8239cb77522f5c9130f4a84944de0c125af66dff94ffa058a25",
+  "execution": {
+    "device": "cuda",
+    "horizon": 545,
+    "num_envs": 32,
+    "policy_seed": 42
+  },
+  "execution_identity": {
+    "algorithm": "sha256",
+    "execution_digest": "93e1d3839273cafa2488c622139e371b915c1656a79fdf4a2addc9b225269a50",
+    "schema_version": 1,
+    "source_scenario_digest": "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940"
+  },
+  "metrics": {
+    "cvar_95": 18723229.12,
+    "cvar_95_total_cost": 18723229.12,
+    "fill_rate": 0.9654824221134186,
+    "mean_fill_rate_percentage": 96.54824221134186,
+    "mean_service_level_percentage": 95.06295354962349,
+    "mean_total_cost": 18643221.8,
+    "service_level": 0.9506295354962349,
+    "total_cost": 18643221.8,
+    "total_cost_std": 36831.24632093723
+  },
+  "observation_contract": "inventory-lab-public-v1",
+  "policy_group_seeds": [
+    8283191608820986708,
+    9109793663901818115,
+    3924564315296757197,
+    7548434884498572185,
+    7503934855240682354,
+    5715614931952712316,
+    5377410239238028375,
+    3359124748115926389,
+    7707212610233077119,
+    8925589490396820345,
+    6341725440955117819,
+    5571802869085836108,
+    8246827557179832185,
+    3046804178662459669,
+    3259742725086435947,
+    6735622407898955188,
+    4101523230023530432,
+    7064881201596841052,
+    7232373384162259186,
+    8340829696340919262,
+    3504108279215356714,
+    7369314271978054953,
+    9074528339717785201,
+    4538060950016283337,
+    2442138331169987821,
+    2101055934894587496,
+    5512820561731831723,
+    2887749850995909336,
+    2721010696784145139,
+    8612649723006122534,
+    827131480851243472,
+    762434639664295908
+  ],
+  "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+  "request_id": "9480d9b0-bea9-49c1-8269-b25c41c2300d",
+  "scenario_digest": "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940",
+  "scenario_reference": "constrained_economic_sku_classes",
+  "scenario_source_reference": {
+    "id": "constrained_economic_sku_classes"
+  },
+  "schema_version": 1,
+  "source_identity": {
+    "git_dirty": true,
+    "git_sha": "ef0e868e722ac9df8efefa7c2a268510c37133e2",
+    "package_version": "0.2.0",
+    "source_sha256": "00811ed65f983bed36877b06bb5b305e6fd5c646dbacfe85bef4f7f695fd4247"
+  },
+  "status": "complete"
+}

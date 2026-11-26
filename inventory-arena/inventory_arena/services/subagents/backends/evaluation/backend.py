@@ -88,16 +88,6 @@ class EvaluationProcessBackend:
         return False
 
     @property
-    def isolated(self) -> bool:
-        """Run every command from the project root rather than a session directory."""
-        return False
-
-    @property
-    def arena_mcp(self) -> None:
-        """Expose no Arena MCP endpoint to a command."""
-        return None
-
-    @property
     def response_cache(self) -> None:
         """Keep evaluator artifacts in their explicit project locations."""
         return None
@@ -136,7 +126,7 @@ class EvaluationProcessBackend:
             raise RuntimeError("Evaluation backend is closed.")
         return f"evaluation-{uuid4()}"
 
-    async def resume(self, thread_id: str) -> str:
+    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
 

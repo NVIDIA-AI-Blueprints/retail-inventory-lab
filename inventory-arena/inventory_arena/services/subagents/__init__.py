@@ -21,6 +21,7 @@ from .errors import (
     SubagentPermissionError,
 )
 from .models import (
+    SessionOptions,
     SubagentActivity,
     SubagentActivityKind,
     SubagentJob,
@@ -34,6 +35,7 @@ __all__ = [
     "ARENA_TOKEN_HEADER",
     "ACPSubagentBackend",
     "EvaluationProcessBackend",
+    "SessionOptions",
     "SubagentActivity",
     "SubagentActivityKind",
     "SubagentActivitySink",

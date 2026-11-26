@@ -59,14 +59,8 @@ subagents:
     type: process
     runner: [bash, evaluation/run.sh]
   judge:
-    type: acp
-    command: npx
-    args: [-y, "@agentclientprotocol/codex-acp@2.9.0"]
-    env: [OPENAI_API_KEY]
-    session_mode: read-only
+    type: codex
     permission_policy: deny
-    isolated: true
-    arena_mcp: judge
 ```
 
 ### Configuration fields
@@ -146,14 +140,14 @@ A custom ACP subagent requires `type: acp` and `command`. Optional fields:
 | `model` | `null` | Model selected for each session. |
 | `model_config_id` | `model` | Session configuration option used to select the model. |
 | `session_mode` | `null` | Agent-advertised mode selected for each session, also passed to the agent as `INITIAL_AGENT_MODE`. |
+| `read_only_mode` | `null` | Agent-advertised mode selected for sessions of stages that must be read-only, such as Judge. Without one, those sessions use `session_mode`. |
 | `permission_policy` | `allow_once` | How Arena answers the agent's permission requests. |
 | `resumable` | `true` | Whether later runs of an experiment resume its session. |
-| `isolated` | `false` | Start each run in a fresh session in its own directory. |
-| `arena_mcp` | `null` | Arena MCP endpoint added to each isolated session; `judge` is the only value. |
 
 The `codex` and `claude-code` presets fix the command, arguments, environment,
-model option ID, and session mode, and are resumable. They may set `type`,
-`model`, `permission_policy` (default `ask`), `isolated`, and `arena_mcp`.
+model option ID, session mode, and read-only mode (`read-only` for Codex,
+`plan` for Claude Code), and are resumable. They may set `type`, `model`, and
+`permission_policy` (default `ask`).
 
 Permission policies:
 
@@ -169,15 +163,24 @@ Permission policies:
 Under every policy, Arena approves once each call to a tool of an MCP server
 that Arena added to the session. Arena never selects a persistent option.
 
-`isolated: true` starts each run in a fresh session whose working directory is
-a new private directory, `<AGENT_ROOT>/<subagent>-sessions/<run-id>/`, outside
-the project. Before Arena records how the run ended, it releases the session,
-deleting it where the agent supports that, and removes the directory; startup
-removes directories left by a crash. Isolated sessions are never resumed. The agent reads the
-project through the absolute paths in its prompt.
+### Stage session requirements
 
-`arena_mcp: judge` requires `isolated: true`. It adds Arena's `/mcp-judge/`
-endpoint to each session as an HTTP MCP server with a name unique to the run,
+A stage, not an agent's configuration, decides how its runs open their
+sessions, so any agent configured for it meets the same requirements. Only
+Judge sets them, and it sets all three:
+
+- Read-only: the session runs in the agent's `read_only_mode`, or in its
+  `session_mode` when it has none.
+- Isolated: each run starts a fresh session whose working directory is a new
+  private directory, `<AGENT_ROOT>/<subagent>-sessions/<run-id>/`, outside the
+  project. Before Arena records how the run ended, it releases the session,
+  deleting it where the agent supports that, and removes the directory;
+  startup removes directories left by a crash. Isolated sessions are never
+  resumed. The agent reads the project through the absolute paths in its
+  prompt.
+- Arena's judge endpoint: Arena adds `/mcp-judge/` to the isolated session.
+
+The judge endpoint is added as an HTTP MCP server with a name unique to the run,
 `arena_judge_<8 hex digits>`, so no server from the agent's own configuration
 can take its place. The job records that name in its `launch_metadata` as
 `arena_mcp_server`, and the judge assignment names it. The server carries an
@@ -189,10 +192,10 @@ loopback address of the same family: `127.0.0.1` for `0.0.0.0`, `[::1]` for `::`
 
 ### Judge subagent
 
-The default `subagents.judge` launches the Codex ACP adapter pinned to
-`2.9.0`, the release whose permission requests Arena's `deny` handling was
-verified against, in its `read-only` mode with `permission_policy: deny`,
-`isolated: true`, and `arena_mcp: judge`. It receives `OPENAI_API_KEY` when that
+The default `subagents.judge` is the `codex` preset with
+`permission_policy: deny`, since nobody watches a review to answer permission
+requests. The Judge stage runs it in Codex's `read-only` mode, in an isolated
+session with Arena's judge endpoint. It receives `OPENAI_API_KEY` when that
 variable is set in Arena's environment or secrets file; otherwise the adapter
 can use an existing Codex login in `~/.codex`, since Arena passes `HOME` but not
 `CODEX_HOME`. A `judge` entry replaces the whole default, so repeat the fields
@@ -209,10 +212,10 @@ makes one call through the Arena MCP server that the assignment names:
 `move_experiment` to `SUCCESS`, to `DEVELOP` with what to fix, or to `FAIL`, or
 `block_experiment` when progress needs a person.
 
-To use another agent as the judge, configure a custom `acp` entry with its
-read-only session mode, `permission_policy: deny`, `isolated: true`, and
-`arena_mcp: judge`. A judge without `arena_mcp: judge` cannot move the
-experiment, so Arena reruns it once and then blocks Judge.
+To use another agent as the judge, configure it as `subagents.judge`, for
+example `type: claude-code`. The Judge stage still gives it an isolated
+session with the judge endpoint; a custom `acp` agent should set
+`read_only_mode` to its read-only session mode.
 
 ## Paths and Environment Variables
 

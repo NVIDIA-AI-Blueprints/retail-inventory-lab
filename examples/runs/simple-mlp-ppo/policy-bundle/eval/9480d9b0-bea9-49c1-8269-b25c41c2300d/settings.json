@@ -1,0 +1,9 @@
+{
+  "device": "cuda",
+  "horizon": 545,
+  "num_envs": 32,
+  "policy_seed": 42,
+  "protocol": "evaluation/protocol.yaml",
+  "protocol_sha256": "59fc5e7589ab1371ec7f41802ee593fd8a380d0d8ddd17ac4d7aac00920ae9d7",
+  "scenario": "constrained_economic_sku_classes"
+}

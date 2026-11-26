@@ -216,28 +216,18 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="Agent-advertised ACP session mode selected for each session when configured.",
     )
+    read_only_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Agent-advertised ACP session mode for stages that require a read-only session, such as Judge. "
+            "Without one, those stages run in session_mode."
+        ),
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="allow_once",
         description="Response policy for ACP permission requests from the subagent.",
     )
-    isolated: bool = Field(
-        default=False,
-        description=(
-            "Start each run in a fresh session whose working directory is a new directory under "
-            "<AGENT_ROOT>/<subagent>-sessions, deleted when the run ends. Isolated sessions are never resumed."
-        ),
-    )
-    arena_mcp: Literal["judge"] | None = Field(
-        default=None,
-        description="Arena MCP endpoint added to each session with a credential that is valid only for its run.",
-    )
-
-    @model_validator(mode="after")
-    def _arena_mcp_requires_isolation(self) -> Self:
-        # A run's credential is added when its session is created, so only fresh sessions can carry it.
-        if self.arena_mcp is not None and not self.isolated:
-            raise ValueError("arena_mcp requires isolated: true")
-        return self
 
 
 class OpinionatedSubagentConfigMixin:
@@ -249,6 +239,7 @@ class OpinionatedSubagentConfigMixin:
         "env",
         "model_config_id",
         "session_mode",
+        "read_only_mode",
     )
 
     @model_validator(mode="after")
@@ -326,6 +317,11 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         min_length=1,
         description="Fixed Codex ACP session mode.",
     )
+    read_only_mode: str | None = Field(
+        default="read-only",
+        min_length=1,
+        description="Fixed Codex ACP session mode for read-only stages.",
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
         description="Route Codex ACP permission requests to the Dashboard.",
@@ -363,6 +359,11 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="Fixed Claude Agent ACP session mode.",
     )
+    read_only_mode: str | None = Field(
+        default="plan",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode for read-only stages.",
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
         description="Route Claude Code ACP permission requests to the Dashboard.",
@@ -394,22 +395,14 @@ AgentSubagentConfig: TypeAlias = Annotated[ACPBackendConfig, Field(discriminator
 SubagentConfig: TypeAlias = ACPBackendConfig | EvaluationConfig
 
 
-def default_judge_config() -> ACPSubagentConfig:
-    """Return the read-only Codex judge used when none is configured.
+def default_judge_config() -> CodexSubagentConfig:
+    """Return the Codex judge used when none is configured.
 
-    The adapter version is pinned because the judge's ``deny`` policy answers
-    permission options that were verified for this release.
+    The Judge stage itself requires a read-only, isolated session with Arena's
+    judge endpoint. Nobody watches a review to answer permission requests, so
+    the default declines them.
     """
-    return ACPSubagentConfig(
-        type="acp",
-        command="npx",
-        args=["-y", "@agentclientprotocol/codex-acp@2.9.0"],
-        env=["OPENAI_API_KEY"],
-        session_mode="read-only",
-        permission_policy="deny",
-        isolated=True,
-        arena_mcp="judge",
-    )
+    return CodexSubagentConfig(permission_policy="deny")
 
 
 class SubagentsConfig(BaseModel):
