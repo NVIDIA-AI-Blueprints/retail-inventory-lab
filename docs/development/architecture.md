@@ -246,8 +246,6 @@ including at shutdown, closes its input, waits up to two seconds for its process
 group to exit, then sends SIGTERM and finally SIGKILL to the whole group, so
 processes that stay in the adapter's group cannot outlive Arena. A process that
 left the group can keep stderr open; Arena stops reading it after two seconds.
-The group is signalled only while its number still belongs to the adapter, so a
-reused PID never receives a signal.
 
 ```mermaid
 flowchart TB

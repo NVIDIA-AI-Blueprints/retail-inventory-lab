@@ -91,10 +91,9 @@ implementation baseline and preserve that work.
    persistence cannot preserve these boundaries without introducing another
    coordinator, retain the existing sidecar until it can.
 
-   Add focused crash-boundary tests for launch intent without a PID, a running
-   process with saved identity, recorded exit before job finalization, and a
-   mismatched/reused PID. Verify both request and thread identity before
-   recovering output or signalling a process. Do not add a permanent dual
+   Add focused crash-boundary tests for launch intent without a process, a
+   still-running process, and a recorded exit before job finalization. Verify
+   both the request and the thread before recovering output. Do not add a permanent dual
    reader or automatically delete historical sidecars. Document the cutover
    requirement to stop active evaluations and reconcile outstanding attempts
    with the old implementation before switching storage.

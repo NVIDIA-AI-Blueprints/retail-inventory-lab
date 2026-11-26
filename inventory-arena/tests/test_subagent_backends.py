@@ -8,7 +8,6 @@ from __future__ import annotations
 import asyncio
 import os
 import signal
-import subprocess
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -59,7 +58,6 @@ from inventory_arena.services.subagents import (
     build_subagent_backend,
     build_subagent_backends,
 )
-from inventory_arena.services.subagents.backends.process_identity import process_identity
 
 
 @pytest.mark.parametrize(
@@ -376,12 +374,11 @@ def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch)
         subprocess_calls.append((args, kwargs))
         return process
 
-    async def record_stop(stopped_process: object, identity: object) -> None:
-        stopped.append((stopped_process, identity, connection.closed))
+    async def record_stop(stopped_process: object) -> None:
+        stopped.append((stopped_process, connection.closed))
 
     monkeypatch.setattr(acp_process_module.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
     monkeypatch.setattr(acp_process_module, "connect_to_agent", lambda *_args: connection)
-    monkeypatch.setattr(acp_process_module, "process_identity", lambda pid: f"identity of {pid}")
     monkeypatch.setattr(acp_process_module, "_stop_process", record_stop)
 
     async def run_process() -> None:
@@ -397,7 +394,7 @@ def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch)
 
     asyncio.run(run_process())
 
-    assert stopped == [(process, "identity of 4242", True)]
+    assert stopped == [(process, True)]
     assert subprocess_calls == [
         (
             ("npx", "codex-acp"),
@@ -1415,25 +1412,3 @@ def test_a_connection_started_while_the_lost_one_closes_keeps_its_sessions() -> 
         assert backend._known_threads == {session}
 
     asyncio.run(scenario())
-
-
-@pytest.mark.skipif(sys.platform != "linux", reason="Process identity reads Linux /proc.")
-def test_closing_never_signals_a_group_whose_number_another_process_took(monkeypatch: pytest.MonkeyPatch) -> None:
-    """After the agent and its group are gone, a new group leader that received the agent's PID gets no signal."""
-    monkeypatch.setattr(acp_process_module, "_SHUTDOWN_TIMEOUT_SECONDS", 0.2)
-    other = subprocess.Popen(["sleep", "30"], start_new_session=True)
-    try:
-        current = process_identity(other.pid)
-        assert current is not None
-        agent = current.model_copy(update={"start_ticks": current.start_ticks - 1})
-
-        async def reaped() -> int:
-            return -9
-
-        process = SimpleNamespace(pid=other.pid, stdin=None, wait=reaped)
-        asyncio.run(acp_process_module._stop_process(process, agent))  # type: ignore[arg-type]
-
-        assert other.poll() is None
-    finally:
-        other.kill()
-        other.wait()
