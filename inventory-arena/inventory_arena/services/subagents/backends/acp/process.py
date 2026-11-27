@@ -8,11 +8,18 @@ terminal foreground process group. In that layout, an operator interrupt also
 reaches the developer and any commands it launched.
 
 The upstream ACP process helper does not currently expose
-``start_new_session`` through its subprocess transport. This module owns only
-that missing process boundary: it starts the agent as the leader of its own
+``start_new_session`` through its subprocess transport. This module owns that
+missing process boundary: it starts the agent as the leader of its own
 session and process group, returns its piped streams to ACP's public
 connection API so protocol, prompt, and cancellation behavior remain
 library-owned, and stops the whole group when the connection closes.
+
+The module also installs one narrow private-API tolerance on each connection
+(``_tolerate_unrouted_notifications``). It swallows the unrouted standard
+``auth/status_update`` notification that Codex ACP sends, which ACP 1.0.0
+cannot route, by replacing the connection's private ``_handler``. That is the
+only place this module depends on ACP internals. The pin tests in
+``tests/test_acp_notifications.py`` guard the version and those attributes.
 """
 
 from __future__ import annotations
@@ -28,11 +35,45 @@ from pathlib import Path
 
 from acp import Client, connect_to_agent
 from acp.client.connection import ClientSideConnection
+from acp.exceptions import RequestError
 from acp.transports import default_environment
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _GROUP_POLL_SECONDS = 0.05
+_IGNORED_NOTIFICATIONS = frozenset({"auth/status_update"})
+_METHOD_NOT_FOUND = -32601
 _LOGGER = logging.getLogger(__name__)
+
+
+def _tolerate_unrouted_notifications(connection: ClientSideConnection) -> None:
+    """Swallow only the known notifications the installed ACP library has no route for; everything else is unchanged.
+
+    Codex ACP sends the standard unstable ``auth/status_update`` notification, which ACP 1.0.0 cannot route. The
+    library would log it as an error on the root logger once per connection. Its legacy ``_auth/status_update`` is
+    routed to the client's ``ext_notification`` and is not affected here. When the private ACP attributes below are
+    absent, the connection is left as it is; the regression test in ``tests/test_acp_notifications.py`` pins them.
+
+    Only method-not-found for that method is swallowed. Any other error from the same method is re-raised and logged
+    by ACP as before, including an error whose message echoes the params. ACP 1.0.0 has no typed route for the method,
+    so no such error can occur with the pinned version; a future dependency that adds one must revisit this.
+    """
+    inner: object = getattr(connection, "_conn", None)
+    handler: object = getattr(inner, "_handler", None)
+    if inner is None or not callable(handler):
+        return
+
+    async def tolerant(method: str, params: object, is_notification: bool) -> object:
+        try:
+            return await handler(method, params, is_notification)
+        except RequestError as exc:
+            if is_notification and exc.code == _METHOD_NOT_FOUND and method in _IGNORED_NOTIFICATIONS:
+                # The params carry the account's email and organization, so only the method name is logged.
+                _LOGGER.debug("Ignored agent notification %s.", method)
+                return None
+            raise
+
+    # ACP exposes no hook for unrouted notifications, so the dispatch handler is replaced. Private to acp 1.0.0.
+    inner._handler = tolerant  # type: ignore[attr-defined]
 
 
 @asynccontextmanager
@@ -59,6 +100,7 @@ async def spawn_isolated_agent_process(
     )
     assert process.stdin is not None and process.stdout is not None
     connection = connect_to_agent(client, process.stdin, process.stdout)
+    _tolerate_unrouted_notifications(connection)
     try:
         yield connection, process
     finally:
