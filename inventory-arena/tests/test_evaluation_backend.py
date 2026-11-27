@@ -19,6 +19,7 @@ import inventory_arena.services.subagents.backends.evaluation.backend as evaluat
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.backends.protocol import (
+    SteeringStatus,
     SubagentReconciliationAction,
     SubagentSessionContext,
     SubagentTurnResult,
@@ -235,6 +236,13 @@ def test_successful_exit_with_an_invalid_result_fails_the_turn(tmp_path: Path, m
     assert "Log: evaluation.log." in result.output
     # The script's stdout follows the reason for diagnosis.
     assert ("arbitrary output" if mode == "text" else '"status"') in result.output
+
+
+def test_an_evaluation_process_takes_no_live_messages(tmp_path: Path) -> None:
+    """The evaluator is a process without an agent session, so steering it is unsupported and sends nothing."""
+    result = asyncio.run(_backend(tmp_path).steer("thread-1", "Hello."))
+
+    assert result.status is SteeringStatus.UNSUPPORTED
 
 
 def test_nonzero_exit_fails_with_its_code_and_stderr(tmp_path: Path) -> None:

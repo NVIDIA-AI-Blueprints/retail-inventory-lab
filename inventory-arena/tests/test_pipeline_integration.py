@@ -26,7 +26,12 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.protocol import SubagentReconciliation, SubagentReconciliationAction
+from inventory_arena.services.subagents.backends.protocol import (
+    SteeringResult,
+    SteeringStatus,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
+)
 from inventory_arena.services.subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES
 from pipeline_test_utils import SCORE_CATALOG, experiment_registry
 
@@ -82,6 +87,9 @@ class _Agent:
 
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
         return None
+
+    async def steer(self, thread_id: str, text: str) -> SteeringResult:
+        return SteeringResult(SteeringStatus.UNSUPPORTED, "The scripted agent cannot be steered.")
 
     async def close(self) -> None:
         return None

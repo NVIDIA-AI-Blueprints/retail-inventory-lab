@@ -36,11 +36,11 @@ SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
 class SteeringStatus(StrEnum):
     """What became of one live steering message."""
 
-    INJECTED = "injected"  # The running agent accepted it; it may not have read it yet.
+    INJECTED = "injected"  # The adapter accepted it; the agent may read it now, later, or never.
     UNSUPPORTED = "unsupported"  # The agent cannot take steering; nothing was sent.
-    NOT_DELIVERED = "not_delivered"  # The agent definitively did not take it, for example because its turn ended.
+    NOT_DELIVERED = "not_delivered"  # The agent did not take it, for example because its turn ended.
     UNCONFIRMED = "unconfirmed"  # Sent, but the result is unknown; it must not be sent again automatically.
-    PROTOCOL_MISMATCH = "protocol_mismatch"  # The agent started a turn Arena does not own.
+    PROTOCOL_MISMATCH = "protocol_mismatch"  # The agent started a turn that Arena does not own; steer it no more.
 
 
 @dataclass(frozen=True, slots=True)

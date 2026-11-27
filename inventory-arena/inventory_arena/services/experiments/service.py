@@ -25,10 +25,10 @@ from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import EvaluationRequest
-from ..subagents.backends.protocol import SteeringStatus
+from ..subagents.backends.protocol import SteeringResult, SteeringStatus
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
-from .conversation import ConversationMessage
+from .conversation import ConversationMessage, bound_message
 from .errors import (
     ExperimentActionRejectedError,
     ExperimentNotFoundError,
@@ -211,36 +211,31 @@ class ExperimentService(ApplicationService):
     async def send_message(
         self, experiment_id: str, content: str, *, message_id: str | None = None,
     ) -> ConversationMessage:
-        """Record a user message and, when the current run's agent supports it, steer that run with it.
+        """Record a user message and, when the current run's agent supports it, also steer that run with it.
 
-        The message always joins the conversation, so an agent that cannot be
-        steered reads it on its next invocation. Steering stays attached to
-        the run that was current when the message arrived: it never dispatches
-        a job, moves the experiment, or reaches a later run. A repeated
-        message ID is not delivered twice. Outcomes other than acceptance are
-        explained in an Arena notice, and an unsupported agent adds none.
+        The message always joins the conversation, so every agent also reads
+        it with its history on its next run, even one that took it live.
+        Steering is best effort and never repeated. The target is the run that
+        is current when the message arrives, read before any await, so the
+        message never reaches a run that started later. A repeated message ID,
+        a move or block that holds the experiment's lock (it is replacing or
+        ending the run, and the next run reads the message from its history),
+        a run that has ended or has not started its turn, and an agent that
+        cannot be steered leave the message in the conversation only.
+        Nothing is dispatched, cancelled, or moved. A delivery that failed, is
+        unconfirmed, or started an unexpected turn adds an Arena notice; an
+        accepted or unsupported one adds none.
         """
         repeated = message_id is not None and any(m.id == message_id for m in self.get(experiment_id).messages)
         message = self.add_message(experiment_id, content, message_id=message_id)
-        if repeated:
+        if repeated or self._lock(experiment_id).locked():
             return message
-        async with self._lock(experiment_id):
-            job = self._current_job(self.get(experiment_id))
+        job = self._current_job(self.get(experiment_id))
         if job is None or job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return message
-        result = await self._subagents.steer_run(job.run_id, content)
-        if result.status is SteeringStatus.INJECTED or result.status is SteeringStatus.UNSUPPORTED:
-            return message
-        explanations = {
-            SteeringStatus.NOT_DELIVERED: "was not delivered to the running agent",
-            SteeringStatus.UNCONFIRMED: "may not have reached the running agent and was not resent",
-            SteeringStatus.PROTOCOL_MISMATCH: "made the agent start an unexpected turn",
-        }
-        self._note(
-            experiment_id,
-            f"Your message {explanations[result.status]}. {result.detail}".strip(),
-            note_id=f"steering:{message.id}",
-        )
+        result = await self._subagents.steer_run(job.run_id, bound_message(content))
+        if (notice := _steering_notice(job.subagent, result)) is not None:
+            self._note(experiment_id, notice, note_id=f"steering:{message.id}")
         return message
 
     def get_messages(self, experiment_id: str) -> list[ConversationMessage]:
@@ -699,6 +694,33 @@ def _log_failure(task: asyncio.Task[None]) -> None:
     """Log an unexpected completion-handler failure."""
     if not task.cancelled() and (error := task.exception()) is not None:
         _LOGGER.error("Experiment completion handling failed.", exc_info=error)
+
+
+def _steering_notice(role: str, result: SteeringResult) -> str | None:
+    """Explain a live message that did not reach its run, or return ``None`` when there is nothing to tell.
+
+    The notice joins the conversation that agents read, so it speaks of the
+    user in the third person and says what the agent will do with the message.
+    """
+    later = f"The {role} reads it from this conversation if it runs again."
+    parts: tuple[str, ...]
+    match result.status:
+        case SteeringStatus.NOT_DELIVERED:
+            parts = (f"The user's message was not delivered to the {role}'s run.", result.detail, later)
+        case SteeringStatus.UNCONFIRMED:
+            parts = (
+                f"The user's message may not have reached the {role}'s run, and Arena did not send it again.",
+                result.detail, later,
+            )
+        case SteeringStatus.PROTOCOL_MISMATCH:
+            parts = (
+                f"The user's message made the {role}'s agent start a turn that Arena does not track instead of "
+                "steering the running one.",
+                "Arena sends this agent no more live messages until it reconnects.",
+            )
+        case _:
+            return None
+    return " ".join(part for part in parts if part)
 
 
 def _evaluation_message(status: SubagentJobStatus, output: str) -> str:

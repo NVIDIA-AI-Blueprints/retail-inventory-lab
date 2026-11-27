@@ -16,7 +16,9 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentActionRejectedError, ExperimentService, ExperimentStatus
 from inventory_arena.services.experiments.conversation import (
     MAX_CONVERSATION_CHARS,
+    TRUNCATION_MARKER,
     ConversationMessage,
+    bound_message,
     format_conversation,
 )
 from inventory_arena.services.experiments.operations import ExperimentOperations
@@ -61,6 +63,17 @@ def test_oversized_message_is_explicitly_truncated_for_prompts(author: str) -> N
     assert f"{author}:\nImportant context." in history
     assert "Message truncated" in history
     assert len(message.content) > MAX_CONVERSATION_CHARS
+
+
+def test_bound_message_keeps_a_message_within_the_budget_and_marks_the_cut() -> None:
+    """A message that fits is untouched; a larger one is cut to the budget and ends with the marker."""
+    assert bound_message("short") == "short"
+    assert bound_message("x" * MAX_CONVERSATION_CHARS) == "x" * MAX_CONVERSATION_CHARS
+
+    bounded = bound_message("Important context. " + "x" * 80_000)
+
+    assert len(bounded) == MAX_CONVERSATION_CHARS and bounded.startswith("Important context.")
+    assert bounded.endswith(TRUNCATION_MARKER)
 
 
 def test_conversation_pages_reconstruct_oversized_messages(tmp_path: Path) -> None:

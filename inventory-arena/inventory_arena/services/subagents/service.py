@@ -254,17 +254,21 @@ class SubagentService(ApplicationService):
 
         The run is checked again here, so a message for a run that ended
         meanwhile is reported as not delivered rather than reaching a later
-        run on the same agent. No lock is held, so steering never waits on the
-        run's own turn. A failure after sending is reported as unconfirmed.
+        run on the same agent. A run that has not submitted its turn has
+        nothing to steer, and nothing is sent. No lock is held, so steering
+        never waits on the run's own turn. A failure after sending is reported
+        as unconfirmed, with a fixed explanation; the error is logged.
         """
         job = self.get_job(run_id)
-        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES or job.thread_id is None or not job.submission_started:
-            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The run is not running.")
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The run has ended.")
+        if job.thread_id is None or not job.submission_started:
+            return SteeringResult(SteeringStatus.UNSUPPORTED, "The run has not started its turn yet.")
         try:
             return await self._get_backend(job.subagent).steer(job.thread_id, text)
         except Exception as exc:
             _LOGGER.warning("Steering run %s failed: %s", run_id, exc)
-            return SteeringResult(SteeringStatus.UNCONFIRMED, f"Delivery is unconfirmed: {exc}")
+            return SteeringResult(SteeringStatus.UNCONFIRMED, "The steering request failed.")
 
     def resolve_session_token(self, token: str | None) -> str | None:
         """Return the live run that an Arena MCP credential belongs to, if any.
