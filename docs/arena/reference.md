@@ -101,6 +101,19 @@ subagents:
     It defaults to the read-only Codex judge shown above; see
     [judge subagent](#judge-subagent).
   - `evaluator` must use the `process` type, and no other entry may use it.
+- `openshell` (optional, default `auto`): one switch for where the developer and
+  judge run. `auto` (also when omitted) runs them in OpenShell sandboxes when
+  they are configured and OpenShell works, and otherwise on the host. `true`
+  requires sandboxes and refuses agent runs when one cannot be provided. `false`
+  runs everything on the host. Evaluation always runs on the host. See
+  [OpenShell sandboxes](#openshell-sandboxes).
+- `sandbox` (optional): the settings for sandboxed runs. `image` (required to
+  sandbox) names the agent image. `providers` lists the OpenShell providers
+  attached for model access, at least one. `gpus` is `all` (default), `none`, or
+  a count from 1 to 64. `gateway` names the OpenShell gateway, and defaults to
+  the one the CLI selects. `listener_host` is `auto` (the Docker bridge
+  address) or an IPv4 address of this host. `listener_port` is `0` (a free port
+  at each start) or a fixed port.
 - The root `judge:` and `evaluation:` sections and
   `subagents.developer_description` were removed without a compatibility path.
   Strict validation rejects them; move a custom evaluation `runner` to
@@ -216,6 +229,93 @@ To use another agent as the judge, configure it as `subagents.judge`, for
 example `type: claude-code`. The Judge stage still gives it an isolated
 session with the judge endpoint; a custom `acp` agent should set
 `read_only_mode` to its read-only session mode.
+
+### OpenShell sandboxes
+
+When `openshell` allows it, Arena runs each developer and judge run in its own
+[OpenShell](https://docs.nvidia.com/openshell/latest/about/installation/)
+sandbox, created when the run starts and deleted when it ends. Arena, the
+evaluator, and the stage pipeline stay on the host.
+
+```yaml
+openshell: auto
+sandbox:
+  image: registry.example.com/arena/agent@sha256:<digest>
+  providers: [arena-model]
+  gpus: all
+subagents:
+  developer:
+    type: codex
+  judge:
+    type: codex
+    permission_policy: deny
+```
+
+Each ACP subagent has a `container_path`: the directory inside the sandbox
+where its adapter keeps session state. Arena mounts the retained state there
+and tells the adapter to use it. Codex and Claude Code have predefined values
+that cannot be changed:
+
+| Subagent type | `container_path` | Set for the adapter |
+| --- | --- | --- |
+| `codex` | `/arena/state/codex` | `CODEX_HOME` |
+| `claude-code` | `/arena/state/claude` | `CLAUDE_CONFIG_DIR` |
+| `acp` (custom) | required to sandbox; absolute, no `..` | the image must make its adapter keep state there |
+
+Every run decides once where it executes:
+
+| `openshell` | CLI not on `PATH` | Sandbox configuration incomplete, or the sandbox fails to start |
+| --- | --- | --- |
+| `false` | host, quiet | host, quiet |
+| `auto` | host, quiet | host, with a warning and a notice in the run's activity |
+| `true` | run refused | run refused |
+
+Without a `sandbox.image`, `auto` runs on the host and logs one line at startup.
+A refused run is an ordinary failed run: its stage blocks, and the first line
+of the response names the reason. A failure caused by the run's own paths
+refuses the run under both `auto` and `true`.
+
+What a sandboxed run gets:
+
+- **Checkout**: read-only, at the same absolute path inside the sandbox.
+- **Developer**: its run and source directories are writable. Its state
+  directory is retained per project, agent, and experiment, under
+  `~/.inventory-agent/projects/<project>/sandboxes`, and never deleted by Arena.
+  A later run resumes the saved thread; if the adapter cannot load it, Arena
+  replays the bounded history into a new thread and records a notice.
+- **Judge**: a fresh, writable state directory, removed after the run. It
+  reaches `/mcp-judge/` through a second listener on the Docker bridge address,
+  which serves only that route, with the run's judge credential.
+- **Scratch**: a private writable directory, with `TMPDIR` and `SQLITE_TMPDIR`
+  pointing into it.
+- **GPUs**: all GPUs by default, through CDI `nvidia.com/gpu=all`. `gpus: 1`
+  requests one GPU with the `--gpu` flag. Real GPU behavior is not yet verified.
+- **Network**: deny by default. Each run may reach its attached providers.
+  The developer and judge may also reach the npm registry
+  (`registry.npmjs.org`) and PyPI (`pypi.org`, `files.pythonhosted.org`), so the
+  agent can install packages. That access is broad: a sandboxed agent can
+  download any package from those registries. The judge may reach only its
+  endpoint on the listener.
+
+Arena verifies each teardown. If it cannot confirm that a run's sandbox is gone, the
+run fails, and the experiment's next dispatch is refused until the cleanup
+succeeds. At startup, Arena deletes the sandboxes that carry this project's
+labels and no live run. Arena never deletes a sandbox without its labels.
+
+The judge listener starts with the API. With `listener_host: auto`, Arena reads
+the Docker bridge's gateway address through `docker network inspect bridge`. If
+that fails, `auto` falls back to the host and `true` refuses, as above.
+
+`inventory-arena status` prints one line when an agent is not on the host, and
+the Dashboard shows the same state in its header.
+
+**Not yet verified against a real gateway.** The unit tests use a fake
+`openshell` executable and a scripted ACP agent. These checks have not been run:
+an actual model turn per agent; a developer resume across two sandboxes; a judge
+reaching the bridge listener; delete and absence checks; a GPU run; the
+sandbox's Landlock policy; the output shapes of `sandbox create`, `get`, and
+`policy get`; and that the Codex and Claude adapters keep session state under
+their `container_path`.
 
 ## Paths and Environment Variables
 

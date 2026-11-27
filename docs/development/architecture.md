@@ -299,6 +299,19 @@ flowchart TB
     Eval -->|launches and monitors| EvalProcess
 ```
 
+### Sandboxed Runs
+
+`services/subagents/sandbox/` holds the OpenShell integration. `decision.py`
+chooses each run's mode from the `openshell` setting, the CLI on `PATH`, and the
+subagent's sandbox settings. `startup.py` reads the environment once, returns
+the settings and the judge listener's address, and sets the status the Dashboard
+shows. `run.py` and `lifecycle.py` own each sandbox from creation to verified
+deletion. The runner, not the backend, makes that decision, and the backend
+factory only builds the adapter's launch command. Host runs and the shared
+connection do not change. `openshell.py`, `mounts.py`, `policy.py`, and `gpus.py`
+build the CLI arguments, mounts, network policy, and GPU flags without running
+anything, so tests can compare them exactly.
+
 ### Manager and Worker Boundary
 
 Project initialization installs an Arena MCP configuration plus repository

@@ -19,8 +19,12 @@ flowchart LR
 ```
 
 Arena launches its ACP developer and judge agents in the same sandbox, so they
-share one filesystem and network policy boundary. Separate worker sandboxes
-would require an Arena worker backend that creates and supervises them.
+share one filesystem and network policy boundary. Arena can also start each of
+those agents in its own OpenShell sandbox, but only from a host that has the
+`openshell` CLI and a gateway. This sandbox has neither, so keep the default
+`openshell: auto` here, or set `openshell: false`, and do not set
+`openshell: true`: with `true`, every agent run is refused. See
+[OpenShell sandboxes](../../docs/arena/reference.md#openshell-sandboxes).
 
 ## Prerequisites
 
