@@ -71,7 +71,10 @@ that receives the bounded history replaces it. Replay the last turn's input
 when delivery was not confirmed by successful completion. Fresh agent threads,
 including every judge run, receive recent history within a 40,000-character
 budget, retaining the latest user instruction where possible. Full history
-remains available through paginated conversation reads. Evaluation accepts
+remains available through paginated conversation reads. A user message sent while a run is live is also steered into that run through
+`ExperimentService.send_message` and `SubagentService.steer_run`, only when its
+ACP connection advertises `_meta.steering.supported`; otherwise it only joins
+the conversation. Steering never cancels, dispatches, or resends. Evaluation accepts
 history and ignores it; the configured process request alone controls
 execution.
 

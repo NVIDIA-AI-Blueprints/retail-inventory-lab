@@ -36,6 +36,8 @@ from ...errors import SubagentNotConnectedError
 from ...models import SubagentJob
 from ...prompts import build_subagent_prompt
 from ..protocol import (
+    SteeringResult,
+    SteeringStatus,
     SubagentActivitySink,
     SubagentReconciliation,
     SubagentReconciliationAction,
@@ -61,6 +63,9 @@ _INITIAL_AGENT_MODE_ENV_VAR = "INITIAL_AGENT_MODE"
 _SET_TITLE_METHOD = "session/set_title"
 # Generous enough for a first `npx -y` run, which downloads the adapter before it answers.
 _START_TIMEOUT_SECONDS = 300
+# Pre-standard extension; the SDK adds the leading underscore to the wire method.
+_STEERING_METHOD = "session/steering"
+_STEERING_TIMEOUT_SECONDS = 30
 _SESSION_SETUP_TIMEOUT_SECONDS = 60
 _SESSION_REQUEST_TIMEOUT_SECONDS = 10
 # A process that left the agent's process group can keep stderr open; stop reading after this.
@@ -276,6 +281,55 @@ class ACPSubagentBackend:
         """Interrupt a run that a restart ended; an ACP turn never outlives its agent process."""
         del job
         return SubagentReconciliation(SubagentReconciliationAction.INTERRUPT, "Arena restarted during this run.")
+
+    def supports_steering(self) -> bool:
+        """Return whether the current connection's initialization advertised ``_meta.steering.supported``.
+
+        Capabilities belong to one process generation: a closed or restarted
+        connection starts without them, and no adapter name implies support.
+        """
+        meta = self._init_response.field_meta if self._init_response is not None else None
+        steering = meta.get("steering") if isinstance(meta, dict) else None
+        return self._conn is not None and isinstance(steering, dict) and steering.get("supported") is True
+
+    async def steer(self, thread_id: str, text: str) -> SteeringResult:
+        """Send text into the turn running on a thread through ``session/steering``.
+
+        Nothing is sent unless this connection advertised steering and the
+        thread has an active prompt. The request asks the adapter not to start
+        a turn when idle. A failure after sending is reported as unconfirmed
+        and never retried here, so one message is never delivered twice.
+        """
+        conn = self._conn
+        if conn is None or not self.supports_steering():
+            return SteeringResult(SteeringStatus.UNSUPPORTED, f"ACP agent {self.name} does not advertise steering.")
+        if thread_id not in self._active_threads:
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The agent's turn is not running.")
+        params: dict[str, object] = {
+            "sessionId": thread_id,
+            "prompt": [{"type": "text", "text": text}],
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        }
+        try:
+            response = await asyncio.wait_for(conn.ext_method(_STEERING_METHOD, params), _STEERING_TIMEOUT_SECONDS)
+        except RequestError as exc:
+            if exc.code == -32601:  # Method not found.
+                return SteeringResult(SteeringStatus.UNSUPPORTED, f"ACP agent {self.name} rejected steering.")
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, f"The agent rejected the message: {exc}")
+        except (TimeoutError, ConnectionError) as exc:
+            return SteeringResult(SteeringStatus.UNCONFIRMED, f"Delivery is unconfirmed: {type(exc).__name__}.")
+        outcome = response.get("outcome") if isinstance(response, dict) else None
+        if outcome == "injected":
+            return SteeringResult(SteeringStatus.INJECTED)
+        if outcome == "promptRequired":
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The agent's turn had already ended.")
+        if outcome == "startedNewTurn":
+            return SteeringResult(
+                SteeringStatus.PROTOCOL_MISMATCH, "The agent started a new turn instead of steering the running one.",
+            )
+        if outcome == "failed":
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The agent could not apply the message.")
+        return SteeringResult(SteeringStatus.UNCONFIRMED, f"Unrecognized steering response: {outcome!r}.")
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running ACP turn; without a connected agent there is nothing to cancel."""

@@ -25,6 +25,7 @@ from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
 from ..subagents.backends.evaluation.contract import EvaluationRequest
+from ..subagents.backends.protocol import SteeringStatus
 from ..subagents.events import JobCancelled, JobEnd
 from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
 from .conversation import ConversationMessage
@@ -205,6 +206,41 @@ class ExperimentService(ApplicationService):
         experiment.updated_at = datetime.now(UTC)
         self._registry.save(experiment)
         self._publish(ExperimentUpdated(experiment.to_dict()))
+        return message
+
+    async def send_message(
+        self, experiment_id: str, content: str, *, message_id: str | None = None,
+    ) -> ConversationMessage:
+        """Record a user message and, when the current run's agent supports it, steer that run with it.
+
+        The message always joins the conversation, so an agent that cannot be
+        steered reads it on its next invocation. Steering stays attached to
+        the run that was current when the message arrived: it never dispatches
+        a job, moves the experiment, or reaches a later run. A repeated
+        message ID is not delivered twice. Outcomes other than acceptance are
+        explained in an Arena notice, and an unsupported agent adds none.
+        """
+        repeated = message_id is not None and any(m.id == message_id for m in self.get(experiment_id).messages)
+        message = self.add_message(experiment_id, content, message_id=message_id)
+        if repeated:
+            return message
+        async with self._lock(experiment_id):
+            job = self._current_job(self.get(experiment_id))
+        if job is None or job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            return message
+        result = await self._subagents.steer_run(job.run_id, content)
+        if result.status is SteeringStatus.INJECTED or result.status is SteeringStatus.UNSUPPORTED:
+            return message
+        explanations = {
+            SteeringStatus.NOT_DELIVERED: "was not delivered to the running agent",
+            SteeringStatus.UNCONFIRMED: "may not have reached the running agent and was not resent",
+            SteeringStatus.PROTOCOL_MISMATCH: "made the agent start an unexpected turn",
+        }
+        self._note(
+            experiment_id,
+            f"Your message {explanations[result.status]}. {result.detail}".strip(),
+            note_id=f"steering:{message.id}",
+        )
         return message
 
     def get_messages(self, experiment_id: str) -> list[ConversationMessage]:

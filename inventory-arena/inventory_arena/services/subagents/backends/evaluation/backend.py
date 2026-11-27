@@ -28,6 +28,8 @@ from .....helpers import resolve_project_path
 from ...errors import SubagentOperationNotSupported, SubagentPermissionError
 from ...models import SubagentActivityKind, SubagentJob
 from ..protocol import (
+    SteeringResult,
+    SteeringStatus,
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentReconciliation,
@@ -199,6 +201,11 @@ class EvaluationProcessBackend:
             action=SubagentReconciliationAction.INTERRUPT,
             reason="Evaluation command was interrupted after submission.",
         )
+
+    async def steer(self, thread_id: str, text: str) -> SteeringResult:
+        """Decline steering: an evaluation process has no agent session to receive it."""
+        del thread_id, text
+        return SteeringResult(SteeringStatus.UNSUPPORTED, "The evaluator is a process and cannot take steering.")
 
     async def stop(self, thread_id: str) -> None:
         """Cancel a running thread, including one whose subprocess launch is pending."""

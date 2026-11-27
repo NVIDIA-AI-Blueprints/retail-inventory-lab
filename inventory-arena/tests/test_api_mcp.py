@@ -118,7 +118,7 @@ def test_mcp_adds_a_message_without_moving_the_experiment() -> None:
     """Managers can persist instructions independently of a board move."""
     experiments, subagents = _services()
     message = ConversationMessage(id="message-1", author="user", content="Try a smaller model.")
-    experiments.add_message.return_value = message
+    experiments.send_message = AsyncMock(return_value=message)
     experiments.move = AsyncMock()
 
     async def call_tool() -> None:
@@ -130,7 +130,7 @@ def test_mcp_adds_a_message_without_moving_the_experiment() -> None:
         assert json.loads(result.data) == message.model_dump(mode="json")
 
     asyncio.run(call_tool())
-    experiments.add_message.assert_called_once_with("experiment-1", message.content, message_id=message.id)
+    experiments.send_message.assert_awaited_once_with("experiment-1", message.content, message_id=message.id)
     experiments.move.assert_not_awaited()
 
 

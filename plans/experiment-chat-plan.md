@@ -5,8 +5,9 @@ the Dashboard chat view, formatted evaluation replies, bounded history for
 fresh and resumed sessions, and durable run activity are implemented. Run
 activity is saved per run under `.arena/subagents/activity/`, excludes raw
 agent thoughts, and is paged in the existing job Activity panel with honest
-retention labels. Messages added during a run currently reach the next
-invocation; live delivery is still pending. The judge is a read-only ACP
+retention labels. A message added during a run is sent to the running agent
+through `_session/steering` when its ACP connection advertises steering, and
+otherwise reaches the agent's next invocation through the conversation. The judge is a read-only ACP
 subagent in the stage pipeline, and Arena notices join the conversation.
 
 ## Remaining work and order
@@ -15,9 +16,12 @@ subagent in the stage pipeline, and Arena notices join the conversation.
    It preserves shared public history while keeping unrelated manager
    conversations and private run activity separate, and the judge reviews
    evaluated policies for reward hacking before they reach Success.
-2. Add capability-gated live steering on the stage pipeline's interfaces.
-   Retain the target run, delivery outcome, and original user text without
-   changing the dispatch snapshot or creating an unowned turn.
+2. Partly done: capability-gated live steering is implemented in the ACP
+   backend, `SubagentService.steer_run`, and `ExperimentService.send_message`,
+   which REST and MCP use. Failed or unconfirmed deliveries add an Arena
+   notice. Still pending: a persisted delivery record, the build-verification
+   gate, the Dashboard composer with a recipient label, and the ordering,
+   reconnect, and stale-acknowledgment tests below.
 
 ## Live steering through ACP (planned)
 

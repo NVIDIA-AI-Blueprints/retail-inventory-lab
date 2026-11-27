@@ -33,6 +33,24 @@ class SubagentActivityUpdate:
 SubagentActivitySink: TypeAlias = Callable[[str, SubagentActivityUpdate], None]
 
 
+class SteeringStatus(StrEnum):
+    """What became of one live steering message."""
+
+    INJECTED = "injected"  # The running agent accepted it; it may not have read it yet.
+    UNSUPPORTED = "unsupported"  # The agent cannot take steering; nothing was sent.
+    NOT_DELIVERED = "not_delivered"  # The agent definitively did not take it, for example because its turn ended.
+    UNCONFIRMED = "unconfirmed"  # Sent, but the result is unknown; it must not be sent again automatically.
+    PROTOCOL_MISMATCH = "protocol_mismatch"  # The agent started a turn Arena does not own.
+
+
+@dataclass(frozen=True, slots=True)
+class SteeringResult:
+    """Outcome of one steering attempt with a user-facing explanation."""
+
+    status: SteeringStatus
+    detail: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class SubagentStatus:
     """Current runtime status for a subagent backend."""
@@ -157,6 +175,10 @@ class SubagentBackend(Protocol):
 
     async def stop(self, thread_id: str) -> None:
         """Interrupt a running turn."""
+        ...
+
+    async def steer(self, thread_id: str, text: str) -> SteeringResult:
+        """Deliver text to the turn running on a thread, or report that the agent cannot take it."""
         ...
 
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
