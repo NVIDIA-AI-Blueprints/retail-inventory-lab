@@ -14,3 +14,7 @@ class SubagentPermissionError(RuntimeError):
 
 class SubagentNotConnectedError(RuntimeError):
     """Raised when a backend operation needs a running connection."""
+
+
+class SubagentDispatchRefusedError(RuntimeError):
+    """Raised when an experiment's next run is refused, such as while a developer sandbox is not confirmed deleted."""

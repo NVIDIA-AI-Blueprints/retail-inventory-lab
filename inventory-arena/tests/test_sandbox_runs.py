@@ -30,6 +30,8 @@ import inventory_arena.services.subagents.backends.acp.backend as acp_backend_mo
 import inventory_arena.services.subagents.backends.acp.process as acp_process_module
 import inventory_arena.services.subagents.sandbox.lifecycle as lifecycle
 from inventory_arena.config import CodexSubagentConfig, default_judge_config
+from inventory_arena.services.experiments import ExperimentStatus
+from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
     ARENA_TOKEN_HEADER,
@@ -43,8 +45,10 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends.protocol import SubagentActivitySink
+from inventory_arena.services.subagents.errors import SubagentDispatchRefusedError
 from inventory_arena.services.subagents.sandbox import ArenaListener, SandboxSettings
-from inventory_arena.services.subagents.sandbox.openshell import sandbox_name
+from inventory_arena.services.subagents.sandbox.openshell import MANAGED_LABEL, PROJECT_LABEL, RUN_LABEL, sandbox_name
+from pipeline_test_utils import build_service
 
 
 def _free_port() -> int:
@@ -99,8 +103,21 @@ if action == "create":
             key, _, value = argv[index + 1].partition("=")
             labels[key] = value
     phase = "Provisioning" if mode == "never-ready" else "Ready"
-    (state / f"{name}.json").write_text(json.dumps({"present": True, "phase": phase}))
+    (state / f"{name}.json").write_text(json.dumps({"present": True, "phase": phase, "labels": labels}))
     print(json.dumps({"name": name, "id": f"id-{name}", "phase": phase, "labels": labels}))
+    sys.exit(0)
+if action == "list":
+    if mode == "list-fail":
+        print("list refused", file=sys.stderr)
+        sys.exit(1)
+    # Lists every present sandbox whatever the selector says, so the sweep's own label check is exercised.
+    listed = []
+    for record in sorted(state.glob("arena-*.json")):
+        data = json.loads(record.read_text())
+        if data["present"]:
+            listed.append({"name": record.stem, "id": f"id-{record.stem}", "phase": data["phase"],
+                           "labels": data.get("labels", {})})
+    print(json.dumps({"sandboxes": listed}))
     sys.exit(0)
 if action in ("get", "delete"):
     name = argv[2]
@@ -110,7 +127,7 @@ if action in ("get", "delete"):
         if not data["present"]:
             print(NOT_FOUND, file=sys.stderr)
             sys.exit(1)
-        print(json.dumps({"name": name, "id": f"id-{name}", "phase": data["phase"], "labels": {}}))
+        print(json.dumps({"name": name, "id": f"id-{name}", "phase": data["phase"], "labels": data.get("labels", {})}))
         sys.exit(0)
     if mode == "delete-fail":
         print("delete refused", file=sys.stderr)
@@ -159,13 +176,19 @@ class FakeOpenShell:
 
 
 class _Launches:
-    """Record the local commands the sandboxed backends launch, and optionally fail them."""
+    """Record the local commands the sandboxed backends launch, and optionally fail them.
+
+    ``state_dir`` is the host directory the scripted agent persists sessions in, which
+    stands in for the mounted state directory; ``load_mode`` set to ``fail`` refuses loads.
+    """
 
     def __init__(self, record: Path) -> None:
         self.record = record
         self.commands: list[tuple[str, tuple[str, ...]]] = []
         self.prompt_mode = "reply"
         self.fail_launch = False
+        self.state_dir: Path | None = None
+        self.load_mode: str | None = None
 
 
 class _HostBackend:
@@ -298,6 +321,10 @@ def launches(base: Path, monkeypatch: pytest.MonkeyPatch) -> _Launches:
         if recorded.fail_launch:
             raise FileNotFoundError("openshell")
         merged = {**(env or {}), "SCRIPT_RECORD": str(record), "SCRIPT_PROMPT": recorded.prompt_mode}
+        if recorded.state_dir is not None:
+            merged["SCRIPT_STATE_DIR"] = str(recorded.state_dir)
+        if recorded.load_mode is not None:
+            merged["SCRIPT_LOAD"] = recorded.load_mode
         return real_spawn(client, sys.executable, str(SCRIPT), env=merged, cwd=cwd)
 
     monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", substitute)
@@ -839,6 +866,439 @@ def test_a_delete_request_that_is_refused_is_judged_by_absence(
 
         assert ended.status is SubagentJobStatus.FAIL
         assert ended.launch_metadata["execution"]["cleanup"] == "unverified"
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+# Resume, retained state and the dispatch gate.
+
+_RESUME_FAILED = "The previous session could not be resumed; replaying the bounded history."
+_DEVELOPER_RETAINED = Path("state") / "agent-state" / "developer" / "exp-1"
+
+
+def _retained(base: Path) -> Path:
+    """Return the host path of the developer's retained state for experiment exp-1."""
+    return base / _DEVELOPER_RETAINED
+
+
+def _records(launches: _Launches, event: str) -> list[dict[str, Any]]:
+    """Return the agent's recorded requests of one kind, in order."""
+    if not launches.record.exists():
+        return []
+    entries = [json.loads(line) for line in launches.record.read_text(encoding="utf-8").splitlines()]
+    return [entry for entry in entries if entry["event"] == event]
+
+
+def _session_files(state: Path) -> list[str]:
+    """Return the session files that the scripted agent persisted in a state directory."""
+    sessions = state / "sessions"
+    return sorted(path.name for path in sessions.iterdir()) if sessions.is_dir() else []
+
+
+def _record_sandbox(state: Path, name: str, labels: dict[str, str]) -> None:
+    """Write a sandbox the fake CLI reports as present, with the given labels."""
+    (state / f"{name}.json").write_text(json.dumps({"present": True, "phase": "Ready", "labels": labels}))
+
+
+def _project_labels(run_id: str) -> dict[str, str]:
+    return {MANAGED_LABEL: "true", PROJECT_LABEL: PROJECT, RUN_LABEL: run_id}
+
+
+def test_a_sandboxed_developer_resumes_the_previous_thread_from_retained_state(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """The second sandboxed developer run loads the first run's thread from the retained state, with no notice."""
+    launches.state_dir = _retained(base)
+
+    async def scenario() -> None:
+        service, host_developer, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        first = await _ended(service, _dispatch(service, "developer").run_id)
+        assert first.status is SubagentJobStatus.DONE, first.response
+        assert first.thread_id is not None
+
+        second = await _ended(service, _dispatch(service, "developer").run_id)
+
+        assert second.status is SubagentJobStatus.DONE, second.response
+        assert second.thread_id == first.thread_id
+        assert _notices(service, second.run_id) == []
+        assert [entry["session"] for entry in _records(launches, "load_session")] == [first.thread_id]
+        assert _session_files(_retained(base)) == [first.thread_id]
+        assert host_developer.invoked == []
+        assert len(fake_openshell.calls("create")) == 2
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_without_retained_files_the_next_developer_run_starts_a_thread_quietly(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """A previous thread with an empty retained state is not loaded: the run starts a thread without a notice."""
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        first = await _ended(service, _dispatch(service, "developer").run_id)
+        second = await _ended(service, _dispatch(service, "developer").run_id)
+
+        assert second.status is SubagentJobStatus.DONE, second.response
+        assert second.thread_id != first.thread_id
+        assert _records(launches, "load_session") == []
+        assert _notices(service, second.run_id) == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_failed_resume_replays_the_bounded_history_in_a_new_thread_with_one_notice(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """A refused load starts a new thread with the history and one notice; the run itself does not fail."""
+    launches.state_dir = _retained(base)
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        first = await _ended(service, _dispatch(service, "developer").run_id)
+        assert first.thread_id is not None
+        launches.load_mode = "fail"
+        history = [ConversationMessage(author="user", content="Build the fallback path.")]
+        job = service.dispatch(
+            "developer", messages=history, experiment_id="exp-1", run_dir=Path("runs/a"), src_dir=Path("src/a"),
+        )
+
+        second = await _ended(service, job.run_id)
+
+        assert second.status is SubagentJobStatus.DONE, second.response
+        assert second.thread_id is not None and second.thread_id != first.thread_id
+        assert [entry["session"] for entry in _records(launches, "load_session")] == [first.thread_id]
+        assert _notices(service, job.run_id) == [_RESUME_FAILED]
+        prompts = [entry["text"] for entry in _records(launches, "prompt") if entry["session"] == second.thread_id]
+        assert any("Build the fallback path." in text for text in prompts)
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_the_retained_state_survives_runs_and_is_never_deleted_by_them(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """Each sandboxed run leaves the retained directory in place with the sessions earlier runs wrote."""
+    launches.state_dir = _retained(base)
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await _ended(service, _dispatch(service, "developer").run_id)
+        before = _session_files(_retained(base))
+        await _ended(service, _dispatch(service, "developer").run_id)
+
+        assert _retained(base).is_dir()
+        assert _session_files(_retained(base))[: len(before)] == before
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_host_developer_run_never_touches_the_retained_state(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """A host developer run in the same experiment leaves the retained directory and the agent alone."""
+    launches.state_dir = _retained(base)
+
+    async def scenario() -> None:
+        sandboxed, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await _ended(sandboxed, _dispatch(sandboxed, "developer").run_id)
+        before = _session_files(_retained(base))
+        await sandboxed.stop_all()
+        host, host_developer, _ = _service(base, openshell=False, sandbox=_sandbox(base))
+        host_job = await _ended(host, _dispatch(host, "developer").run_id)
+
+        assert host_job.status is SubagentJobStatus.DONE
+        assert host_developer.invoked == [host_job.run_id]
+        assert _session_files(_retained(base)) == before
+        assert _records(launches, "load_session") == []
+        await host.stop_all()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink"])
+def test_a_non_directory_at_the_retained_path_is_quarantined_and_never_deleted(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, kind: str,
+) -> None:
+    """A file or symlink at the retained path is renamed aside, never deleted, and a fresh directory replaces it."""
+    retained = _retained(base)
+    retained.parent.mkdir(parents=True)
+    if kind == "file":
+        _ = retained.write_text("precious", encoding="utf-8")
+    else:
+        elsewhere = base / "elsewhere"
+        elsewhere.mkdir()
+        _ = (elsewhere / "keep.txt").write_text("keep", encoding="utf-8")
+        retained.symlink_to(elsewhere, target_is_directory=True)
+    launches.state_dir = retained
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        ended = await _ended(service, _dispatch(service, "developer").run_id)
+
+        assert ended.status is SubagentJobStatus.DONE, ended.response
+        assert retained.is_dir() and not retained.is_symlink()
+        (quarantined,) = [path for path in retained.parent.iterdir() if ".quarantine-" in path.name]
+        if kind == "file":
+            assert quarantined.read_text(encoding="utf-8") == "precious"
+        else:
+            assert quarantined.is_symlink()
+            assert (base / "elsewhere" / "keep.txt").read_text(encoding="utf-8") == "keep"
+        assert _records(launches, "load_session") == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_judge_runs_never_resume_and_their_state_is_removed_after_each_run(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """Every judge run gets a fresh thread and a fresh state directory, and both are gone once it ends."""
+
+    async def scenario() -> None:
+        service, _, host_judge = _service(base, openshell=True, sandbox=_sandbox(base))
+        first = await _ended(service, _dispatch(service, "judge", JUDGE_SESSION).run_id)
+        second = await _ended(service, _dispatch(service, "judge", JUDGE_SESSION).run_id)
+
+        assert first.status is SubagentJobStatus.DONE, first.response
+        assert second.status is SubagentJobStatus.DONE, second.response
+        assert _records(launches, "load_session") == []
+        assert len(_records(launches, "new_session")) == 2
+        for run_id in (first.run_id, second.run_id):
+            assert not (base / "state" / "judge-state" / run_id).exists()
+        assert host_judge.invoked == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_the_startup_sweep_deletes_only_this_projects_labelled_sandboxes(
+    base: Path, fake_openshell: FakeOpenShell,
+) -> None:
+    """At startup every sandbox with this project's labels is deleted and verified gone; others are left alone."""
+    owned, unlabelled, foreign = "arena-aaaaaaaaaaaa", "arena-bbbbbbbbbbbb", "arena-cccccccccccc"
+    _record_sandbox(fake_openshell.state, owned, _project_labels("run-old"))
+    _record_sandbox(fake_openshell.state, unlabelled, {})
+    _record_sandbox(fake_openshell.state, foreign, {MANAGED_LABEL: "true", PROJECT_LABEL: "other-project"})
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await service.reconcile()
+
+    asyncio.run(scenario())
+
+    assert not fake_openshell.present(owned)
+    assert fake_openshell.present(unlabelled)
+    assert fake_openshell.present(foreign)
+    assert [call[2] for call in fake_openshell.calls("delete")] == [owned]
+    (listing,) = fake_openshell.calls("list")
+    assert listing[listing.index("--selector") + 1] == f"{MANAGED_LABEL}=true,{PROJECT_LABEL}={PROJECT}"
+
+
+def test_a_leftover_sandbox_that_cannot_be_deleted_is_recorded_as_unverified_until_a_later_startup(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A sweep that cannot confirm absence marks the run's cleanup unverified; a later sweep that can clears it."""
+    fake_openshell.mode("delete-stuck")
+
+    async def first_process() -> SubagentJob:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        ended = await _ended(service, _dispatch(service, "developer").run_id)
+        await service.stop_all()
+        return ended
+
+    ended = asyncio.run(first_process())
+    name = sandbox_name(PROJECT, ended.run_id)
+    assert ended.launch_metadata["execution"]["cleanup"] == "unverified"
+
+    async def restart() -> SubagentJob:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await service.reconcile()
+        job = service.get_job(ended.run_id)
+        await service.stop_all()
+        return job
+
+    with caplog.at_level(logging.WARNING):
+        held = asyncio.run(restart())
+    assert held.launch_metadata["execution"] == {"mode": "sandbox", "sandbox": name, "cleanup": "unverified"}
+    assert f"did not confirm that leftover sandbox {name} was deleted" in caplog.text
+
+    fake_openshell.mode("ok")
+    cleared = asyncio.run(restart())
+    assert cleared.launch_metadata["execution"]["cleanup"] == "verified"
+    assert not fake_openshell.present(name)
+
+
+def test_the_startup_sweep_is_silent_without_the_cli(base: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """With no openshell on PATH the sweep does nothing and logs nothing above DEBUG."""
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await service.reconcile()
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(scenario())
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_a_failed_listing_logs_one_warning_and_startup_continues(
+    base: Path, fake_openshell: FakeOpenShell, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """When the listing fails, startup logs one warning and carries on to start the service."""
+    fake_openshell.mode("list-fail")
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        await service.start()
+        await service.stop_all()
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(scenario())
+    warnings = [record for record in caplog.records if "Unable to list OpenShell sandboxes" in record.getMessage()]
+    assert len(warnings) == 1
+    assert warnings[0].levelno == logging.WARNING
+
+
+def test_an_unverified_developer_cleanup_refuses_the_next_dispatch_and_names_the_sandbox(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+) -> None:
+    """While a developer's sandbox is not confirmed deleted, the experiment's next dispatch is refused with its name."""
+    fake_openshell.mode("delete-stuck")
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        stuck = await _ended(service, _dispatch(service, "developer").run_id)
+        name = sandbox_name(PROJECT, stuck.run_id)
+        creates = len(fake_openshell.calls("create"))
+
+        with pytest.raises(SubagentDispatchRefusedError) as refused:
+            await service.ensure_dispatch_allowed("exp-1")
+        assert "exp-1" in str(refused.value) and name in str(refused.value)
+        with pytest.raises(SubagentDispatchRefusedError, match=name):
+            _ = _dispatch(service, "developer")
+
+        assert len(fake_openshell.calls("create")) == creates
+        assert service.get_job(stuck.run_id).launch_metadata["execution"]["cleanup"] == "unverified"
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_retry_that_confirms_absence_clears_the_flag_and_the_dispatch_proceeds(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+) -> None:
+    """Once the retry confirms absence, the flag is cleared and the experiment's next developer run starts."""
+    fake_openshell.mode("delete-stuck")
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        stuck = await _ended(service, _dispatch(service, "developer").run_id)
+        name = sandbox_name(PROJECT, stuck.run_id)
+        fake_openshell.mode("ok")
+
+        await service.ensure_dispatch_allowed("exp-1")
+
+        assert service.get_job(stuck.run_id).launch_metadata["execution"]["cleanup"] == "verified"
+        assert not fake_openshell.present(name)
+        nxt = await _ended(service, _dispatch(service, "developer").run_id)
+        assert nxt.status is SubagentJobStatus.DONE, nxt.response
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_judge_with_an_unverified_cleanup_warns_and_never_blocks(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A judge's unverified cleanup is retried and reported as a warning; dispatch for the experiment still proceeds."""
+    fake_openshell.mode("delete-stuck")
+
+    async def scenario() -> None:
+        service, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        stuck = await _ended(service, _dispatch(service, "judge", JUDGE_SESSION).run_id)
+        assert stuck.launch_metadata["execution"]["cleanup"] == "unverified"
+
+        await service.ensure_dispatch_allowed("exp-1")
+        nxt = _dispatch(service, "judge", JUDGE_SESSION)
+        await _ended(service, nxt.run_id)
+        await service.stop_all()
+
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(scenario())
+    assert "dispatch continues" in caplog.text
+
+
+def test_host_only_experiments_skip_the_gate_without_touching_openshell(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """With no sandboxed run in the experiment, the gate reads the records only and never calls the CLI."""
+
+    async def scenario() -> None:
+        service, host_developer, _ = _service(base, openshell=False, sandbox=_sandbox(base))
+        job = await _ended(service, _dispatch(service, "developer").run_id)
+
+        await service.ensure_dispatch_allowed("exp-1")
+
+        assert job.status is SubagentJobStatus.DONE
+        assert host_developer.invoked == [job.run_id]
+        assert not (fake_openshell.state / "calls.jsonl").exists()
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_refused_developer_dispatch_blocks_its_stage_with_the_reason(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+) -> None:
+    """Through the experiment service, a refused developer dispatch blocks Develop with the sandbox name."""
+    fake_openshell.mode("delete-stuck")
+
+    async def scenario() -> None:
+        subagents, _, _ = _service(base, openshell=True, sandbox=_sandbox(base))
+        experiments = build_service(repo, subagents=subagents)  # type: ignore[arg-type]
+        experiment = experiments.create(name="Policy search", slug="policy-search")
+        stuck_job = subagents.dispatch(
+            "developer", messages=[], experiment_id=experiment.id, run_dir=Path("runs/a"), src_dir=Path("src/a"),
+        )
+        stuck = await _ended(subagents, stuck_job.run_id)
+        name = sandbox_name(PROJECT, stuck.run_id)
+
+        moved, job = await experiments.move(experiment.id, ExperimentStatus.DEVELOP, message="Build it.")
+
+        assert job is None and moved.status is ExperimentStatus.DEVELOP
+        assert moved.block is not None
+        assert "could not start" in moved.block.reason and name in moved.block.reason
+        assert len(fake_openshell.calls("create")) == 1
+        await subagents.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_a_create_failure_under_auto_records_the_host_run_with_its_sandbox_and_cleanup(
+    base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches, fast_lifecycle: None,
+) -> None:
+    """A run that falls back after creating its sandbox keeps the sandbox name and cleanup, and records the host."""
+    fake_openshell.mode("create-fail")
+
+    async def scenario() -> None:
+        service, host_developer, _ = _service(base, openshell="auto", sandbox=_sandbox(base))
+        ended = await _ended(service, _dispatch(service, "developer").run_id)
+
+        assert ended.status is SubagentJobStatus.DONE
+        assert host_developer.invoked == [ended.run_id]
+        assert ended.launch_metadata["execution"] == {
+            "mode": "host",
+            "fallback": "sandbox-start-failed",
+            "sandbox": sandbox_name(PROJECT, ended.run_id),
+            "cleanup": "verified",
+        }
         await service.stop_all()
 
     asyncio.run(scenario())

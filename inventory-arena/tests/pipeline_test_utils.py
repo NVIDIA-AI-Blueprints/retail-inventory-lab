@@ -95,6 +95,10 @@ class FakeSubagents:
             and all(job.launch_metadata.get(key) == value for key, value in (launch_metadata or {}).items())
         ]
 
+    async def ensure_dispatch_allowed(self, experiment_id: str) -> None:
+        """Never refuse: the fake runs no sandboxes, so there is no cleanup to hold a dispatch."""
+        del experiment_id
+
     async def stop_run(self, run_id: str) -> None:
         """Cancel one live run."""
         self.stopped.append(run_id)

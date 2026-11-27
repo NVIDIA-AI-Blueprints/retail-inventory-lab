@@ -14,15 +14,20 @@ retained state. The developer's state directory is never deleted here; the
 judge's state and the scratch directories are removed once the sandbox is
 verified gone.
 
-A sandboxed developer always starts a new thread. Resuming a thread from
-retained state is not built yet.
+A developer's retained state directory is created with mode 0700 if missing. Anything
+else at its path is renamed aside to a ``.quarantine-<UTC timestamp>`` sibling and a
+fresh directory takes its place; nothing is deleted. The runner resumes the
+developer's previous thread only when this directory already holds files.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
+import stat
+from datetime import UTC, datetime
 from pathlib import Path
 
 from ..backends.protocol import SubagentBackend
@@ -37,6 +42,7 @@ from .policy import build_policy, listener_url
 from .settings import SandboxLaunch, SandboxSettings
 
 _SEGMENT_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+_LOGGER = logging.getLogger(__name__)
 
 
 class SandboxRun:
@@ -67,6 +73,12 @@ class SandboxRun:
         self._scratch: Path | None = None
         self._judge_state: Path | None = None
         self._policy_file: Path | None = None
+        self._retained_session: bool = False
+
+    @property
+    def has_retained_session(self) -> bool:
+        """Return whether a developer's retained state directory already holds files from an earlier run."""
+        return self._retained_session
 
     def prepare(self) -> None:
         """Validate the run's inputs and plan its mounts, policy and labels; creates only local directories.
@@ -97,7 +109,8 @@ class SandboxRun:
                 # Only a directory this run created is removed later.
                 self._judge_state = state_dir
             else:
-                _make_private_dir(state_dir)
+                _prepare_retained_dir(state_dir)
+                self._retained_session = any(state_dir.iterdir())
         except SandboxRunPathsError:
             raise
         except (OSError, ValueError) as exc:
@@ -199,9 +212,11 @@ class SandboxRun:
         experiment = str(self._metadata.get("experiment_id", ""))
         if not _is_segment(experiment):
             raise SandboxRunPathsError()
+        if not _is_segment(self.subagent):
+            raise SandboxEnvironmentError(REASON_SETUP_FAILED)
         run_dir = self._path_metadata("run_dir")
         src_dir = self._path_metadata("src_dir")
-        return root / "agent-state" / self.subagent / experiment, run_dir, src_dir
+        return self._settings.retained_state_root() / self.subagent / experiment, run_dir, src_dir
 
     def _path_metadata(self, key: str) -> Path | None:
         """Return a job's run or source directory as an absolute path under the checkout, or None when absent."""
@@ -219,6 +234,35 @@ def _is_segment(value: str) -> bool:
 
 def _make_private_dir(path: Path) -> None:
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def _prepare_retained_dir(path: Path) -> None:
+    """Create a retained state directory, or rename aside whatever non-directory occupies its path.
+
+    A plain directory is kept as it is. A file, a symbolic link, or any other entry is
+    renamed to a ``.quarantine-<UTC timestamp>`` sibling, so its contents survive for
+    inspection, and a fresh directory is created in its place.
+    """
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        mode = None
+    if mode is not None and not stat.S_ISDIR(mode):
+        target = _quarantine_path(path)
+        os.rename(path, target)
+        _LOGGER.warning("Moved a non-directory at a developer state path aside to %s.", target)
+    _make_private_dir(path)
+
+
+def _quarantine_path(path: Path) -> Path:
+    """Return an unused sibling name for a quarantined entry, stamped with the current UTC time."""
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    candidate = path.with_name(f"{path.name}.quarantine-{stamp}")
+    index = 1
+    while os.path.lexists(candidate):
+        candidate = path.with_name(f"{path.name}.quarantine-{stamp}-{index}")
+        index += 1
+    return candidate
 
 
 def _write_policy(state_root: Path, name: str, text: str) -> Path:

@@ -35,6 +35,13 @@ class SandboxSettings:
     agents: Mapping[str, ACPBackendConfig]
     listener: ArenaListener | None = None
     device_dir: Path = Path("/dev")
+    # Where developers' retained state directories live, one per agent and experiment. The application
+    # passes AGENT_ROOT/projects/<key>/sandboxes; unset, they stay under state_root.
+    retained_root: Path | None = None
+
+    def retained_state_root(self) -> Path:
+        """Return the directory that holds each developer's retained state, by agent and experiment."""
+        return self.retained_root if self.retained_root is not None else self.state_root / "agent-state"
 
     def complete_for(self, subagent: str) -> bool:
         """Return whether the subagent has everything a sandboxed run needs from configuration."""

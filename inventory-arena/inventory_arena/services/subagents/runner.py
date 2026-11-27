@@ -54,6 +54,7 @@ ARENA_TOKEN_HEADER = "X-Arena-Token"
 
 _REDACTED = "[redacted]"
 _REFUSAL_HINT = "Set openshell to auto or false to run this agent on the host."
+_RESUME_FALLBACK_NOTICE = "The previous session could not be resumed; replaying the bounded history."
 _CLEANUP_FAILURE = (
     "The {subagent} run ended, but OpenShell did not confirm that its sandbox was deleted; "
     "it may still be running."
@@ -222,6 +223,7 @@ class SubagentJobRunner:
                 decision = decide_environment_failure(self._openshell, exc.reason)
                 if decision.mode is ExecutionMode.REFUSED:
                     return self._refuse(job, exc.reason)
+                self._record_fallback(job, exc.reason)
             except Exception as exc:
                 # An unexpected failure still ends the run; leaving it unended would strand its stage.
                 _LOGGER.exception("Subagent job %s failed in its sandbox.", job.run_id)
@@ -252,6 +254,17 @@ class SubagentJobRunner:
             f"The {job.subagent} session could not start: OpenShell sandbox unavailable ({reason}): {_REFUSAL_HINT}"
         )
         return BackendObserved(SubagentJobStatus.FAIL, response=message)
+
+    def _record_fallback(self, job: SubagentJob, reason: str) -> None:
+        """Record that a sandboxed run ran on the host, keeping its sandbox name and cleanup state.
+
+        Only a run that created a sandbox has an execution record to correct; a run
+        that never reached a sandbox keeps its host job record unchanged.
+        """
+        current = self._get_job(job.run_id).launch_metadata.get("execution")
+        if isinstance(current, dict) and current.get("mode") == "sandbox":
+            execution: dict[str, object] = {**current, "mode": "host", "fallback": reason}
+            _ = self._update_lifecycle(job.run_id, ExecutionRecorded(execution))
 
     def _fall_back(self, job: SubagentJob, reason: str) -> None:
         """Log and record that a run executes on the host because its sandbox was unavailable."""
@@ -371,26 +384,66 @@ class SubagentJobRunner:
         mode. A resumable job continues its experiment's latest thread with only
         the history that thread has not received; when the agent replaces that
         thread, or the job starts its experiment's first thread, the session
-        gets the whole history. A sandboxed developer always starts a new
-        thread; resuming from its retained state is not built yet.
+        gets the whole history. A sandboxed developer resumes from its retained
+        state only when that state holds files; otherwise it starts a new thread.
         """
         if job.session.isolated:
             await self._open_isolated_session(job, backend, sandbox)
             return
         read_only = job.session.read_only
-        resumable = backend.resumable and sandbox is None
-        previous = self._latest_thread_run(job) if resumable else None
-        if previous is None or previous.thread_id is None:
-            def exited(return_code: int) -> None:
-                _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
-
-            thread_id = await backend.new(SubagentSessionContext(read_only=read_only, on_exit=exited))
-            _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
+        previous = self._latest_thread_run(job) if backend.resumable else None
+        previous_thread = previous.thread_id if previous is not None else None
+        if previous is None or previous_thread is None or (sandbox is not None and not sandbox.has_retained_session):
+            await self._start_thread(job, backend, read_only)
             return
-        thread_id = await backend.resume(previous.thread_id, read_only=read_only)
+        if sandbox is not None:
+            await self._resume_sandboxed_thread(job, backend, previous, previous_thread, read_only)
+            return
+        thread_id = await backend.resume(previous_thread, read_only=read_only)
         # A resumed thread holds the earlier conversation; a session that replaced it gets the whole history.
-        messages = _new_messages_since(previous, job.messages) if thread_id == previous.thread_id else None
+        messages = _new_messages_since(previous, job.messages) if thread_id == previous_thread else None
         _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id, messages))
+
+    async def _start_thread(self, job: SubagentJob, backend: SubagentBackend, read_only: bool) -> None:
+        """Start a new thread for the job and record it."""
+
+        def exited(return_code: int) -> None:
+            _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
+
+        thread_id = await backend.new(SubagentSessionContext(read_only=read_only, on_exit=exited))
+        _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
+
+    async def _resume_sandboxed_thread(
+        self,
+        job: SubagentJob,
+        backend: SubagentBackend,
+        previous: SubagentJob,
+        previous_thread: str,
+        read_only: bool,
+    ) -> None:
+        """Resume a sandboxed developer's previous thread from its retained state, or start a replacement.
+
+        A resume that fails does not fail the run. The run then records one notice
+        and starts a new thread that receives the bounded history. A sandbox whose
+        agent never initialized raises ``SubagentNotConnectedError``, which the caller
+        treats as an environment failure.
+        """
+        try:
+            thread_id: str | None = await backend.resume(previous_thread, read_only=read_only)
+        except SubagentNotConnectedError:
+            raise
+        except Exception:
+            _LOGGER.warning("Subagent job %s could not resume thread %s.", job.run_id, previous_thread, exc_info=True)
+            thread_id = None
+        if thread_id == previous_thread:
+            messages = _new_messages_since(previous, job.messages)
+            _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id, messages))
+            return
+        if thread_id is None:
+            thread_id = await backend.new(SubagentSessionContext(read_only=read_only))
+        # A backend that could not load the thread may already have started a replacement; either way it is new.
+        _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
+        _ = self._update_lifecycle(job.run_id, RunNotice(_RESUME_FALLBACK_NOTICE))
 
     def _latest_thread_run(self, job: SubagentJob) -> SubagentJob | None:
         """Return the experiment's latest earlier run of the job's subagent that had a thread."""

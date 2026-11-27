@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import shutil
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
@@ -23,7 +24,7 @@ from ..registry import Registry
 from .activity import ACTIVITY_PAGE_SIZE, RunActivity
 from .backends import SubagentBackend, SubagentStatus, build_sandboxed_subagent_backend, build_subagent_backends
 from .backends.protocol import SubagentTurnState
-from .errors import SubagentNotConnectedError, SubagentPermissionError
+from .errors import SubagentDispatchRefusedError, SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
@@ -48,6 +49,9 @@ from .runner import (
     remove_session_dir,
 )
 from .sandbox.decision import OpenShellSetting
+from .sandbox.errors import SandboxCleanupError
+from .sandbox.lifecycle import delete_and_verify, sweep_project_sandboxes
+from .sandbox.openshell import EXECUTABLE, CliError, CliNotFound, OpenShellCli
 from .sandbox.settings import SandboxLaunch, SandboxSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -160,15 +164,17 @@ class SubagentService(ApplicationService):
 
     @override
     async def reconcile(self) -> None:
-        """End the jobs that were alive when the previous process stopped.
+        """End the jobs that were alive when the previous process stopped, then sweep leftover sandboxes.
 
         A run releases its session before its end is recorded, so only these
-        runs can have left a session directory behind, after a crash.
+        runs can have left a session directory behind, after a crash. No run is
+        live at this point, so every sandbox of this project is leftover.
         """
         alive = self.list_jobs(alive_only=True)
         stats = await self._reconciler.reconcile()
         for job in alive:
             remove_session_dir(job.subagent, job.run_id)
+        await self._sweep_sandboxes()
         _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
     @override
@@ -317,6 +323,10 @@ class SubagentService(ApplicationService):
         """
         if self._closing:
             raise SubagentNotConnectedError(_CLOSING_MESSAGE)
+        # Only developer runs block here; a judge's unverified cleanup is a warning (see ensure_dispatch_allowed).
+        blocking = [job for job in self._unresolved_cleanups(experiment_id) if not job.session.isolated]
+        if blocking:
+            raise SubagentDispatchRefusedError(_unverified_cleanup_message(experiment_id, blocking))
 
         # Validate project paths and build the launch metadata before scheduling the run.
         backend = self._get_backend(subagent_name)
@@ -355,6 +365,91 @@ class SubagentService(ApplicationService):
         _LOGGER.info("Scheduled subagent job %s for %s.", job.run_id, subagent_name)
         return job
 
+    async def ensure_dispatch_allowed(self, experiment_id: str) -> None:
+        """Retry each unverified sandbox cleanup of an experiment's runs; refuse while a developer's stays unverified.
+
+        Each run whose cleanup is recorded as ``unverified`` gets one teardown retry
+        against its recorded sandbox name: delete, then verify absence. A retry that
+        verifies absence clears the flag. A developer run is sandboxed with writable
+        mounts, so a cleanup that still cannot be verified refuses the dispatch with
+        the sandbox name. A judge run is only warned about and never blocks: its
+        sandbox writes only its scratch directory and a fresh state directory, never
+        the experiment's run or source directories or any retained state.
+        """
+        if self._closing:
+            return
+        blocking: list[SubagentJob] = []
+        for job in self._unresolved_cleanups(experiment_id):
+            if await self._retry_cleanup(job):
+                self._record_cleanup(job, "verified")
+            elif job.session.isolated:
+                _LOGGER.warning(
+                    "Judge run %s of experiment %s: sandbox %s is still not confirmed deleted; dispatch continues.",
+                    job.run_id, experiment_id, _execution_field(job, "sandbox") or "(unrecorded)",
+                )
+            else:
+                blocking.append(job)
+        if blocking:
+            raise SubagentDispatchRefusedError(_unverified_cleanup_message(experiment_id, blocking))
+
+    def _unresolved_cleanups(self, experiment_id: str) -> list[SubagentJob]:
+        """Return the experiment's runs whose sandbox cleanup is recorded as unverified."""
+        return [
+            job for job in self.list_jobs(launch_metadata={"experiment_id": experiment_id})
+            if _execution_field(job, "cleanup") == "unverified"
+        ]
+
+    async def _retry_cleanup(self, job: SubagentJob) -> bool:
+        """Delete a run's recorded sandbox and verify its absence; False when that cannot be confirmed."""
+        name = _execution_field(job, "sandbox")
+        if name is None or shutil.which(EXECUTABLE) is None:
+            return False
+        gateway = self._sandbox.gateway if self._sandbox is not None else None
+        try:
+            await delete_and_verify(OpenShellCli(gateway=gateway), name)
+        except (SandboxCleanupError, CliError, ValueError, OSError):
+            return False
+        return True
+
+    def _record_cleanup(self, job: SubagentJob, state: str) -> None:
+        """Set the cleanup state in a run's execution record, keeping the rest of the record."""
+        current = job.launch_metadata.get("execution")
+        base: dict[str, object] = dict(current) if isinstance(current, dict) else {}
+        execution: dict[str, object] = {**base, "cleanup": state}
+        _ = self._update_lifecycle(job.run_id, ExecutionRecorded(execution))
+
+    async def _sweep_sandboxes(self) -> None:
+        """Delete every sandbox of this project; at startup no run owns one.
+
+        Without sandbox settings there is no project label to sweep with, and
+        without the CLI there is nothing to sweep, so both return quietly. A failed
+        listing logs one warning and startup continues. A deletion that is not
+        verified is recorded on its run as unverified, so the dispatch gate holds
+        that experiment until the cleanup is confirmed.
+        """
+        settings = self._sandbox
+        if settings is None:
+            return
+        if shutil.which(EXECUTABLE) is None:
+            _LOGGER.debug("The openshell CLI is not on PATH; no leftover sandboxes to sweep.")
+            return
+        try:
+            swept = await sweep_project_sandboxes(OpenShellCli(gateway=settings.gateway), settings.project)
+        except CliNotFound:
+            _LOGGER.debug("The openshell CLI is not on PATH; no leftover sandboxes to sweep.")
+            return
+        except (CliError, ValueError, OSError):
+            _LOGGER.warning("Unable to list OpenShell sandboxes at startup; continuing without the sweep.")
+            return
+        for sandbox in swept:
+            if sandbox.verified:
+                _LOGGER.info("Deleted leftover sandbox %s.", sandbox.name)
+            else:
+                _LOGGER.warning("OpenShell did not confirm that leftover sandbox %s was deleted.", sandbox.name)
+            job = self._registry.get(sandbox.run_id) if sandbox.run_id is not None else None
+            if job is not None and _execution_field(job, "sandbox") == sandbox.name:
+                self._record_cleanup(job, "verified" if sandbox.verified else "unverified")
+
     async def stop_run(self, run_id: str) -> None:
         """Stop a live run and wait until its turn and session have ended; an ended run is left unchanged.
 
@@ -380,9 +475,10 @@ class SubagentService(ApplicationService):
         The first ending wins: a run that already ended ignores later updates,
         and whoever ended it published its end.
         """
-        # Ignore updates for a run that already ended.
+        # Ignore updates for a run that already ended, except its execution record: the dispatch gate
+        # and the startup sweep correct a sandbox's cleanup state after the run has ended.
         job = self.get_job(run_id)
-        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES and not isinstance(update, ExecutionRecorded):
             self._run_backends.pop(run_id, None)
             return job
 
@@ -457,6 +553,24 @@ class SubagentService(ApplicationService):
     def _set_waiting(self, run_id: str, waiting: bool) -> None:
         """Record whether a run waits for a permission choice, as its activity reports."""
         _ = self._update_lifecycle(run_id, PermissionStateChanged(waiting=waiting))
+
+
+def _execution_field(job: SubagentJob, key: str) -> str | None:
+    """Return a string field of a run's execution record, or None when the record or field is absent."""
+    execution = job.launch_metadata.get("execution")
+    if not isinstance(execution, dict):
+        return None
+    value = execution.get(key)
+    return value if isinstance(value, str) else None
+
+
+def _unverified_cleanup_message(experiment_id: str, jobs: Sequence[SubagentJob]) -> str:
+    """Name the experiment and each sandbox whose deletion OpenShell did not confirm."""
+    sandboxes = ", ".join(_execution_field(job, "sandbox") or "(unrecorded)" for job in jobs)
+    return (
+        f"Experiment {experiment_id} cannot start a run: OpenShell did not confirm that sandbox {sandboxes} "
+        "was deleted, so it may still be running."
+    )
 
 
 def _job_status_from_turn_state(state: SubagentTurnState) -> SubagentJobStatus:

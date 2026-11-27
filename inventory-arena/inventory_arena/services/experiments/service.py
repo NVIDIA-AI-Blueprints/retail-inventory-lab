@@ -507,6 +507,8 @@ class ExperimentService(ApplicationService):
 
         subagents = self._subagents
         try:
+            # Retries an unverified sandbox cleanup first; a developer whose cleanup stays unverified refuses the run.
+            await subagents.ensure_dispatch_allowed(experiment_id)
             # Every agent stage receives the same inputs, with absolute paths for isolated sessions.
             metadata: dict[str, object] = {
                 EXPERIMENT_STAGE_METADATA_KEY: target.value,
