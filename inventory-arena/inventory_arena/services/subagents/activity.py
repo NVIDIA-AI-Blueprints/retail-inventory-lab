@@ -96,7 +96,15 @@ class RunActivity:
         if update.kind is SubagentActivityKind.PERMISSION:
             self._track_permission(run_id, changed[-1])
             self._on_waiting(run_id, update.tool_status == "pending" or run_id in self._permissions)
-        # Every created or extended entry is saved and published; none is dropped.
+        self._queue(run_id, changed)
+
+    def notice(self, run_id: str, message: str) -> None:
+        """Record a notice about a run that belongs to no thread, such as a fallback to the host."""
+        update = SubagentActivityUpdate(kind=SubagentActivityKind.NOTICE, message=message)
+        self._queue(run_id, self._append(run_id, None, update, message.strip()))
+
+    def _queue(self, run_id: str, changed: list[SubagentActivity]) -> None:
+        """Save and publish every created or extended entry, in batches; none is dropped."""
         for activity in changed:
             unsaved = self._unsaved.setdefault(run_id, {})
             unsaved[activity.sequence] = activity
@@ -189,7 +197,7 @@ class RunActivity:
             del self._permissions[run_id]
 
     def _append(
-        self, run_id: str, thread_id: str, update: SubagentActivityUpdate, message: str,
+        self, run_id: str, thread_id: str | None, update: SubagentActivityUpdate, message: str,
     ) -> list[SubagentActivity]:
         """Append an update and return each entry it created or changed.
 

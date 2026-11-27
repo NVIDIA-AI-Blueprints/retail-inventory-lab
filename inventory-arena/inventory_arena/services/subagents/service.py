@@ -21,7 +21,7 @@ from ..eventbus import ApplicationService, EventBus
 from ..experiments.conversation import ConversationMessage
 from ..registry import Registry
 from .activity import ACTIVITY_PAGE_SIZE, RunActivity
-from .backends import SubagentBackend, SubagentStatus, build_subagent_backends
+from .backends import SubagentBackend, SubagentStatus, build_sandboxed_subagent_backend, build_subagent_backends
 from .backends.protocol import SubagentTurnState
 from .errors import SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
@@ -35,9 +35,11 @@ from .models import (
 from .reconciler import SubagentServiceReconciler
 from .runner import (
     BackendObserved,
+    ExecutionRecorded,
     JobFinished,
     PermissionStateChanged,
     ProcessExited,
+    RunNotice,
     SessionOpened,
     SubagentJobRunner,
     SubagentLifecycleUpdate,
@@ -45,6 +47,8 @@ from .runner import (
     job_event_payload,
     remove_session_dir,
 )
+from .sandbox.decision import OpenShellSetting
+from .sandbox.settings import SandboxLaunch, SandboxSettings
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVITY_LOG_DIR = "activity"
@@ -73,6 +77,8 @@ class SubagentService(ApplicationService):
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
         arena_mcp_urls: Mapping[str, str] | None = None,
+        openshell: OpenShellSetting = False,
+        sandbox: SandboxSettings | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
 
@@ -81,8 +87,11 @@ class SubagentService(ApplicationService):
         self._workspace_root = root
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
+        self._sandbox: SandboxSettings | None = sandbox
+        # Each sandboxed run's own agent backend, by run ID. Only the service and the run's task know it.
+        self._run_backends: dict[str, SubagentBackend] = {}
 
-        # Initialize run execution: the runner and restart reconciliation.
+        # Initialize run execution: the runner and restart reconciliation. Only ACP subagents can run in a sandbox.
         self._runner: SubagentJobRunner = SubagentJobRunner(
             get_job=self.get_job,
             experiment_jobs=lambda experiment_id: self.list_jobs(launch_metadata={"experiment_id": experiment_id}),
@@ -90,6 +99,10 @@ class SubagentService(ApplicationService):
             max_concurrent=max_concurrent,
             workspace_root=root,
             arena_mcp_urls=arena_mcp_urls,
+            openshell=openshell,
+            sandbox=sandbox,
+            sandboxable=frozenset(name for name, backend in self._backends.items() if backend.type == "acp"),
+            build_sandboxed_backend=self._build_sandboxed_backend,
         )
         self._reconciler: SubagentServiceReconciler = SubagentServiceReconciler(
             backends=self._backends,
@@ -121,12 +134,15 @@ class SubagentService(ApplicationService):
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
         arena_mcp_urls: Mapping[str, str] | None = None,
+        openshell: OpenShellSetting = False,
+        sandbox: SandboxSettings | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path.
 
         ``arena_mcp_urls`` maps each Arena MCP endpoint name that a subagent
-        may name in ``arena_mcp`` to its URL; a run that needs a missing
-        endpoint fails clearly.
+        may name in ``arena_mcp`` to its URL on the host; a run that needs a
+        missing endpoint fails clearly. ``openshell`` and ``sandbox`` decide
+        where runs execute; the default keeps every run on the host.
         """
         return cls(
             backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
@@ -138,6 +154,8 @@ class SubagentService(ApplicationService):
             max_concurrent=config.max_concurrent if max_concurrent is None else max_concurrent,
             event_bus=event_bus,
             arena_mcp_urls=arena_mcp_urls,
+            openshell=openshell,
+            sandbox=sandbox,
         )
 
     @override
@@ -182,6 +200,23 @@ class SubagentService(ApplicationService):
             return self._backends[subagent_name]
         except KeyError as exc:
             raise KeyError(f"unknown subagent: {subagent_name}") from exc
+
+    def _backend_for_run(self, run_id: str, subagent_name: str) -> SubagentBackend:
+        """Return the backend that runs a job: its sandboxed run's own backend, or the subagent's host backend."""
+        return self._run_backends.get(run_id) or self._get_backend(subagent_name)
+
+    def _build_sandboxed_backend(self, launch: SandboxLaunch) -> SubagentBackend:
+        """Create the agent backend of one sandboxed run, owned by that run until it ends."""
+        if self._sandbox is None:
+            raise RuntimeError("sandboxed runs need sandbox settings")
+        config = self._sandbox.agents[launch.subagent]
+        backend = build_sandboxed_subagent_backend(
+            launch.subagent, config, self._get_backend(launch.subagent).description, launch,
+        )
+        backend.set_workspace_root(self._workspace_root)
+        backend.set_activity_sink(partial(self._activity.record, launch.subagent))
+        self._run_backends[launch.run_id] = backend
+        return backend
 
     def list_subagents(self) -> list[dict[str, str | bool]]:
         """Return configured subagent runtime specs."""
@@ -246,7 +281,7 @@ class SubagentService(ApplicationService):
         job = self.get_job(run_id)
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES or job.thread_id is None:
             raise SubagentPermissionError("Subagent job is not awaiting a permission decision.")
-        backend = self._get_backend(job.subagent)
+        backend = self._backend_for_run(run_id, job.subagent)
         await backend.resolve_permission(job.thread_id, permission_id, option_id)
 
     def resolve_session_token(self, token: str | None) -> str | None:
@@ -331,7 +366,7 @@ class SubagentService(ApplicationService):
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
             return
         if job.submission_started and job.thread_id is not None:
-            await self._get_backend(job.subagent).stop(job.thread_id)
+            await self._backend_for_run(run_id, job.subagent).stop(job.thread_id)
         await self._runner.cancel(run_id)
         _ = self._update_lifecycle(
             run_id, BackendObserved(SubagentJobStatus.CANCELLED, f"cancelled by stop_run for {run_id}"),
@@ -348,6 +383,7 @@ class SubagentService(ApplicationService):
         # Ignore updates for a run that already ended.
         job = self.get_job(run_id)
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            self._run_backends.pop(run_id, None)
             return job
 
         # Record the run's session thread and route that thread's activity to the run.
@@ -365,6 +401,16 @@ class SubagentService(ApplicationService):
             job.return_code = update.return_code
             job.updated_at = datetime.now(UTC)
             self._registry.save(job)
+            return job
+
+        # Record a sandboxed run's identity and cleanup state, or a notice about the run's execution.
+        if isinstance(update, ExecutionRecorded):
+            job.launch_metadata["execution"] = dict(update.execution)
+            job.updated_at = datetime.now(UTC)
+            self._registry.save(job)
+            return job
+        if isinstance(update, RunNotice):
+            self._activity.notice(run_id, update.message)
             return job
 
         response: str | None
@@ -401,6 +447,7 @@ class SubagentService(ApplicationService):
         job.updated_at = job.finished_at = datetime.now(UTC)
         self._registry.save(job)
         self._activity.close(run_id)
+        self._run_backends.pop(run_id, None)
         if self._event_bus is not None:
             event_type = JobCancelled if status is SubagentJobStatus.CANCELLED else JobEnd
             event_type(job_event_payload(job)).publish(self._event_bus)

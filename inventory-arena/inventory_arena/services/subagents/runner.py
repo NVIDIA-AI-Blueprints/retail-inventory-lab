@@ -8,6 +8,13 @@ that order, within the shared capacity, and only then records how it ended.
 An isolated run gets a fresh session in ``<AGENT_ROOT>/<subagent>-sessions/
 <run-id>`` and, when its backend names an Arena MCP endpoint, a credential that
 exists only in memory until the session is released.
+
+Where a run executes is decided once per run. A sandboxed run gets its own
+sandbox and its own ACP backend, created by the service's factory; the runner
+owns the sandbox from creation to verified deletion. An environment failure
+before the agent starts falls back to the host under ``auto`` with a notice,
+and is refused under ``true``. A failure caused by the run's own directories
+refuses the run in every mode.
 """
 
 from __future__ import annotations
@@ -18,7 +25,8 @@ import logging
 import os
 import secrets
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Coroutine, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
@@ -26,12 +34,30 @@ from typing import TypeAlias
 from ... import config as arena_config
 from ..experiments.conversation import ConversationMessage
 from .backends import SubagentBackend, SubagentMcpServer, SubagentSessionContext, SubagentTurnResult
+from .errors import SubagentNotConnectedError
 from .models import SubagentJob, SubagentJobStatus
+from .sandbox.decision import (
+    REASON_RUN_PATHS_INVALID,
+    ExecutionDecision,
+    ExecutionMode,
+    OpenShellSetting,
+    decide_environment_failure,
+    decide_execution,
+)
+from .sandbox.errors import SandboxCleanupError, SandboxEnvironmentError, SandboxRunPathsError
+from .sandbox.openshell import EXECUTABLE, OpenShellCli
+from .sandbox.run import SandboxRun
+from .sandbox.settings import SandboxLaunch, SandboxSettings
 
 ARENA_TOKEN_HEADER = "X-Arena-Token"
 """HTTP header that carries an isolated run's Arena MCP credential."""
 
 _REDACTED = "[redacted]"
+_REFUSAL_HINT = "Set openshell to auto or false to run this agent on the host."
+_CLEANUP_FAILURE = (
+    "The {subagent} run ended, but OpenShell did not confirm that its sandbox was deleted; "
+    "it may still be running."
+)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -77,16 +103,43 @@ class PermissionStateChanged:
     waiting: bool
 
 
+@dataclass(frozen=True, slots=True)
+class ExecutionRecorded:
+    """Record the sandbox identity and cleanup state of a sandboxed run in its launch metadata."""
+
+    execution: Mapping[str, object]
+
+
+@dataclass(frozen=True, slots=True)
+class RunNotice:
+    """Record a run-level notice in the run's activity, such as a fallback to the host."""
+
+    message: str
+
+
 SubagentLifecycleUpdate: TypeAlias = (
-    SessionOpened | ProcessExited | SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
+    SessionOpened
+    | ProcessExited
+    | SubmissionStarted
+    | BackendObserved
+    | JobFinished
+    | PermissionStateChanged
+    | ExecutionRecorded
+    | RunNotice
 )
 GetSubagentJob: TypeAlias = Callable[[str], SubagentJob]
 ListExperimentJobs: TypeAlias = Callable[[str], list[SubagentJob]]
 UpdateSubagentLifecycle: TypeAlias = Callable[[str, SubagentLifecycleUpdate], SubagentJob]
+BuildSandboxedBackend: TypeAlias = Callable[[SandboxLaunch], SubagentBackend]
 
 
 class SubagentJobRunner:
-    """Run subagent jobs through service-owned lifecycle callbacks."""
+    """Run subagent jobs through service-owned lifecycle callbacks.
+
+    ``openshell`` and ``sandbox`` decide where a run executes. ``sandboxable``
+    names the subagents that have an ACP backend; the others always run on the
+    host. ``build_sandboxed_backend`` creates the per-run backend of a sandboxed run.
+    """
 
     def __init__(
         self,
@@ -97,6 +150,10 @@ class SubagentJobRunner:
         max_concurrent: int,
         workspace_root: Path,
         arena_mcp_urls: Mapping[str, str] | None = None,
+        openshell: OpenShellSetting = False,
+        sandbox: SandboxSettings | None = None,
+        sandboxable: frozenset[str] = frozenset(),
+        build_sandboxed_backend: BuildSandboxedBackend | None = None,
     ) -> None:
         self._get_job: GetSubagentJob = get_job
         self._experiment_jobs: ListExperimentJobs = experiment_jobs
@@ -104,6 +161,10 @@ class SubagentJobRunner:
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._workspace_root: Path = workspace_root.expanduser().resolve()
         self._arena_mcp_urls: dict[str, str] = dict(arena_mcp_urls or {})
+        self._openshell: OpenShellSetting = openshell
+        self._sandbox: SandboxSettings | None = sandbox
+        self._sandboxable: frozenset[str] = sandboxable
+        self._build_sandboxed_backend: BuildSandboxedBackend | None = build_sandboxed_backend
         # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
         self._credentials: dict[str, str] = {}
         # The task of each run that has not finished yet.
@@ -134,7 +195,7 @@ class SubagentJobRunner:
         return self._credentials.get(_token_key(token)) if token else None
 
     async def run_job(self, run_id: str, backend: SubagentBackend) -> None:
-        """Open a job's session, invoke its backend, release the session, and record how the run ended.
+        """Decide where a job runs, run it, and record how it ended.
 
         Capacity covers the whole run. A cancelled run, whether stopped or
         shut down, releases its session and records nothing: a stop records
@@ -143,20 +204,152 @@ class SubagentJobRunner:
         """
         async with self._capacity:
             job = self._get_job(run_id)
-            try:
-                outcome = await self._open_and_invoke(job, backend)
-            finally:
-                if job.session.isolated:
-                    await self._release(self._get_job(run_id), backend)
+            outcome = await self._execute(job, backend)
             _ = self._update_lifecycle(run_id, outcome)
 
-    async def _open_and_invoke(
-        self, job: SubagentJob, backend: SubagentBackend,
-    ) -> JobFinished | BackendObserved:
-        """Open the job's session and invoke its backend; a failure becomes the run's failed ending."""
+    async def _execute(self, job: SubagentJob, backend: SubagentBackend) -> JobFinished | BackendObserved:
+        """Run the job in the sandbox its decision names, or on the host, and return how it ended."""
+        decision = self._decide(job)
+        if decision.mode is ExecutionMode.REFUSED:
+            return self._refuse(job, decision.reason)
+        if decision.mode is ExecutionMode.SANDBOX:
+            try:
+                return await self._run_sandboxed(job)
+            except SandboxRunPathsError:
+                return self._refuse(job, REASON_RUN_PATHS_INVALID)
+            except SandboxEnvironmentError as exc:
+                # The sandbox is already gone here, so a fallback never runs beside it.
+                decision = decide_environment_failure(self._openshell, exc.reason)
+                if decision.mode is ExecutionMode.REFUSED:
+                    return self._refuse(job, exc.reason)
+            except Exception as exc:
+                # An unexpected failure still ends the run; leaving it unended would strand its stage.
+                _LOGGER.exception("Subagent job %s failed in its sandbox.", job.run_id)
+                failure = f"The {job.subagent} session could not start: {exc}"
+                return BackendObserved(SubagentJobStatus.FAIL, response=failure)
+        if decision.fallback:
+            self._fall_back(job, decision.reason)
         try:
-            await self._open_session(job, backend)
+            return await self._open_and_invoke(job, backend, sandbox=None)
+        finally:
+            if job.session.isolated:
+                await self._release(self._get_job(job.run_id), backend)
+
+    def _decide(self, job: SubagentJob) -> ExecutionDecision:
+        """Return where a job runs, from the setting, the CLI on PATH, and the subagent's sandbox settings."""
+        complete = self._sandbox is not None and self._sandbox.complete_for(job.subagent)
+        return decide_execution(
+            self._openshell,
+            cli_available=shutil.which(EXECUTABLE) is not None,
+            sandbox_complete=complete,
+            sandboxable=job.subagent in self._sandboxable,
+        )
+
+    def _refuse(self, job: SubagentJob, reason: str) -> BackendObserved:
+        """Fail a run that the sandbox setting refuses; the stage blocks with this first line."""
+        _LOGGER.warning("Subagent job %s refused: OpenShell sandbox unavailable (%s).", job.run_id, reason)
+        message = (
+            f"The {job.subagent} session could not start: OpenShell sandbox unavailable ({reason}): {_REFUSAL_HINT}"
+        )
+        return BackendObserved(SubagentJobStatus.FAIL, response=message)
+
+    def _fall_back(self, job: SubagentJob, reason: str) -> None:
+        """Log and record that a run executes on the host because its sandbox was unavailable."""
+        _LOGGER.warning("Subagent job %s runs on the host: OpenShell sandbox unavailable (%s).", job.run_id, reason)
+        _ = self._update_lifecycle(
+            job.run_id, RunNotice(f"Ran on the host: OpenShell sandbox unavailable ({reason})."),
+        )
+
+    async def _run_sandboxed(self, job: SubagentJob) -> JobFinished | BackendObserved:
+        """Create the run's sandbox, run the job in it, and delete the sandbox before returning.
+
+        Environment and path failures propagate after the sandbox is torn down,
+        so the caller may fall back or refuse. A cleanup that is not verified
+        fails the run and is never a fallback.
+        """
+        settings = self._sandbox
+        if settings is None:
+            raise RuntimeError("a sandboxed run needs sandbox settings")
+        cli = OpenShellCli(gateway=settings.gateway)
+        sandbox = SandboxRun(job=job, settings=settings, workspace_root=self._workspace_root, cli=cli)
+        try:
+            outcome = await self._invoke_sandboxed(job, sandbox)
+        except (SandboxEnvironmentError, SandboxRunPathsError):
+            # The sandbox must be gone before the caller falls back or refuses; a cleanup that fails never falls back.
+            try:
+                await self._end_sandbox(job, sandbox)
+            except SandboxCleanupError:
+                return BackendObserved(SubagentJobStatus.FAIL, response=_CLEANUP_FAILURE.format(subagent=job.subagent))
+            raise
+        except BaseException:
+            # Cancellation: tear down shielded, then let the cancellation through.
+            with suppress(SandboxCleanupError):
+                await self._end_sandbox(job, sandbox)
+            raise
+        try:
+            await self._end_sandbox(job, sandbox)
+        except SandboxCleanupError:
+            return BackendObserved(SubagentJobStatus.FAIL, response=_CLEANUP_FAILURE.format(subagent=job.subagent))
+        return outcome
+
+    async def _invoke_sandboxed(self, job: SubagentJob, sandbox: SandboxRun) -> JobFinished | BackendObserved:
+        """Prepare, create, and start the run's agent in its sandbox, then run the job there."""
+        sandbox.prepare()
+        # Persist the sandbox name before creation, so a crash after this point still names the sandbox.
+        _ = self._update_lifecycle(
+            job.run_id, ExecutionRecorded({"mode": "sandbox", "sandbox": sandbox.name, "cleanup": "pending"}),
+        )
+        await sandbox.create()
+        if self._build_sandboxed_backend is None:
+            raise RuntimeError("a sandboxed run needs a backend factory")
+        backend = self._build_sandboxed_backend(sandbox.launch())
+        sandbox.backend = backend
+        return await self._open_and_invoke(job, backend, sandbox=sandbox)
+
+    async def _end_sandbox(self, job: SubagentJob, sandbox: SandboxRun) -> None:
+        """Release the run's session, stop its agent, and delete its sandbox, shielded from cancellation."""
+        await _shielded(self._teardown_sandbox(job, sandbox))
+
+    async def _teardown_sandbox(self, job: SubagentJob, sandbox: SandboxRun) -> None:
+        """Stop the run's agent and delete its sandbox; record the cleanup state and raise when it is not verified."""
+        backend = sandbox.backend
+        if backend is not None:
+            if job.session.isolated:
+                await self._release(self._get_job(job.run_id), backend)
+            try:
+                await backend.close()
+            except Exception:
+                _LOGGER.warning("Unable to close the agent of subagent job %s.", job.run_id, exc_info=True)
+        try:
+            await sandbox.delete()
+        except SandboxCleanupError:
+            _ = self._update_lifecycle(
+                job.run_id, ExecutionRecorded({"mode": "sandbox", "sandbox": sandbox.name, "cleanup": "unverified"}),
+            )
+            _LOGGER.error(
+                "Subagent job %s: sandbox %s was not confirmed deleted; it may still be running.",
+                job.run_id, sandbox.name,
+            )
+            raise
+        if sandbox.creation_started:
+            _ = self._update_lifecycle(
+                job.run_id, ExecutionRecorded({"mode": "sandbox", "sandbox": sandbox.name, "cleanup": "verified"}),
+            )
+        sandbox.remove_local()
+
+    async def _open_and_invoke(
+        self, job: SubagentJob, backend: SubagentBackend, *, sandbox: SandboxRun | None,
+    ) -> JobFinished | BackendObserved:
+        """Open the job's session and invoke its backend; a failure becomes the run's failed ending.
+
+        In a sandbox, a session whose agent never initialized is an environment
+        failure, raised for the caller to fall back or refuse.
+        """
+        try:
+            await self._open_session(job, backend, sandbox)
         except Exception as exc:
+            if sandbox is not None and isinstance(exc, SubagentNotConnectedError):
+                raise SandboxEnvironmentError("sandbox-start-failed") from exc
             reason = f"The {job.subagent} session could not start: {str(exc) or type(exc).__name__}"
             _LOGGER.warning("Subagent job %s ended before its turn: %s", job.run_id, reason)
             return BackendObserved(status=SubagentJobStatus.FAIL, response=reason)
@@ -170,7 +363,7 @@ class SubagentJobRunner:
             _LOGGER.exception("Backend execution failed for subagent job %s.", job.run_id)
             return BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc))
 
-    async def _open_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
+    async def _open_session(self, job: SubagentJob, backend: SubagentBackend, sandbox: SandboxRun | None) -> None:
         """Open the session the job's turn runs in and record its thread.
 
         The job's stage decides how: an isolated job gets a fresh session in
@@ -178,13 +371,15 @@ class SubagentJobRunner:
         mode. A resumable job continues its experiment's latest thread with only
         the history that thread has not received; when the agent replaces that
         thread, or the job starts its experiment's first thread, the session
-        gets the whole history.
+        gets the whole history. A sandboxed developer always starts a new
+        thread; resuming from its retained state is not built yet.
         """
         if job.session.isolated:
-            await self._open_isolated_session(job, backend)
+            await self._open_isolated_session(job, backend, sandbox)
             return
         read_only = job.session.read_only
-        previous = self._latest_thread_run(job) if backend.resumable else None
+        resumable = backend.resumable and sandbox is None
+        previous = self._latest_thread_run(job) if resumable else None
         if previous is None or previous.thread_id is None:
             def exited(return_code: int) -> None:
                 _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
@@ -205,20 +400,27 @@ class SubagentJobRunner:
         ]
         return max(runs, key=lambda other: other.created_at, default=None)
 
-    async def _open_isolated_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
+    async def _open_isolated_session(
+        self, job: SubagentJob, backend: SubagentBackend, sandbox: SandboxRun | None,
+    ) -> None:
         """Open a fresh session in the job's own directory, with the Arena MCP endpoint its stage names.
 
         The credential resolves before the session exists, because the agent
         connects to the injected server while Arena creates the session. A
-        failure is reported without the credential.
+        sandboxed run reaches the endpoint through the judge listener and works
+        in its scratch directory. A failure is reported without the credential.
         """
         token: str | None = None
         servers: tuple[SubagentMcpServer, ...] = ()
         endpoint = job.session.arena_mcp
         if endpoint is not None:
-            url = self._arena_mcp_urls.get(endpoint)
-            if url is None:
-                raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
+            url: str | None
+            if sandbox is not None:
+                url = sandbox.endpoint_url(endpoint)
+            else:
+                url = self._arena_mcp_urls.get(endpoint)
+                if url is None:
+                    raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
             token = secrets.token_urlsafe(32)
             self._credentials[_token_key(token)] = job.run_id
             name = str(job.launch_metadata["arena_mcp_server"])
@@ -228,8 +430,9 @@ class SubagentJobRunner:
             # Route activity that the agent reports while Arena configures the session to this run.
             _ = self._update_lifecycle(job.run_id, SessionOpened(session_id))
 
+        cwd = Path(sandbox.workdir) if sandbox is not None else _create_session_dir(job.subagent, job.run_id)
         context = SubagentSessionContext(
-            cwd=_create_session_dir(job.subagent, job.run_id),
+            cwd=cwd,
             mcp_servers=servers,
             title=f"Arena {job.subagent} {job.run_id}",
             read_only=job.session.read_only,
@@ -253,6 +456,22 @@ class SubagentJobRunner:
             _LOGGER.warning("Unable to release session %s of subagent %s.", job.thread_id, job.subagent, exc_info=True)
         finally:
             remove_session_dir(job.subagent, job.run_id)
+
+
+async def _shielded(work: Coroutine[object, object, None]) -> None:
+    """Run cleanup to completion even when the caller is cancelled, then re-raise the cancellation.
+
+    A cleanup error that happens during cancellation is logged by the cleanup
+    itself; the cancellation is what the caller sees.
+    """
+    task: asyncio.Task[None] = asyncio.ensure_future(work)
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        _ = await asyncio.wait((task,))
+        if not task.cancelled():
+            _ = task.exception()
+        raise
 
 
 def job_event_payload(job: SubagentJob) -> dict[str, object]:

@@ -11,11 +11,24 @@ from typing import Final, Literal
 
 OpenShellSetting = bool | Literal["auto"] | None
 
-ReasonCode = Literal["disabled", "cli-missing", "sandbox-incomplete", "sandbox-enabled"]
+ReasonCode = Literal[
+    "disabled",
+    "not-sandboxable",
+    "cli-missing",
+    "sandbox-incomplete",
+    "sandbox-enabled",
+    "run-paths-invalid",
+    "sandbox-setup-failed",
+    "sandbox-start-failed",
+]
 REASON_DISABLED: Final = "disabled"
+REASON_NOT_SANDBOXABLE: Final = "not-sandboxable"
 REASON_CLI_MISSING: Final = "cli-missing"
 REASON_SANDBOX_INCOMPLETE: Final = "sandbox-incomplete"
 REASON_SANDBOX_ENABLED: Final = "sandbox-enabled"
+REASON_RUN_PATHS_INVALID: Final = "run-paths-invalid"
+REASON_SETUP_FAILED: Final = "sandbox-setup-failed"
+REASON_START_FAILED: Final = "sandbox-start-failed"
 
 
 class ExecutionMode(StrEnum):
@@ -45,17 +58,21 @@ def decide_execution(
     *,
     cli_available: bool,
     sandbox_complete: bool,
+    sandboxable: bool = True,
 ) -> ExecutionDecision:
     """Return the execution mode for one run from the ``openshell`` setting and the environment.
 
     ``None`` means ``auto``. ``false`` always runs on the host. ``auto`` falls back to
     the host when the CLI is missing or the sandbox configuration is incomplete.
-    ``true`` refuses the run instead of falling back.
+    ``true`` refuses the run instead of falling back. A run whose subagent cannot run
+    in a sandbox, such as evaluation, stays on the host without a fallback notice.
     """
     if setting is False:
         return ExecutionDecision(ExecutionMode.HOST, REASON_DISABLED)
     if setting is not True and setting is not None and setting != "auto":
         raise ValueError(f"unsupported openshell setting: {setting!r}")
+    if not sandboxable:
+        return ExecutionDecision(ExecutionMode.HOST, REASON_NOT_SANDBOXABLE)
 
     strict = setting is True
     if not cli_available:
@@ -65,3 +82,16 @@ def decide_execution(
         mode = ExecutionMode.REFUSED if strict else ExecutionMode.HOST
         return ExecutionDecision(mode, REASON_SANDBOX_INCOMPLETE, fallback=not strict)
     return ExecutionDecision(ExecutionMode.SANDBOX, REASON_SANDBOX_ENABLED)
+
+
+def decide_environment_failure(setting: OpenShellSetting, reason: ReasonCode) -> ExecutionDecision:
+    """Return the decision for a sandbox that failed for an environment reason after it was chosen.
+
+    ``auto`` falls back to the host, with a notice; ``true`` refuses the run. The
+    caller must have removed the sandbox before asking, so the fallback never
+    runs beside a live sandbox.
+    """
+    if setting is False:
+        raise ValueError("a run cannot fail in a sandbox that the setting disabled")
+    strict = setting is True
+    return ExecutionDecision(ExecutionMode.REFUSED if strict else ExecutionMode.HOST, reason, fallback=not strict)

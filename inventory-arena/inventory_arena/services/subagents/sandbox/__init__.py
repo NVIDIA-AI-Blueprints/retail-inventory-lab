@@ -3,8 +3,9 @@
 
 """OpenShell sandbox selection and primitives for subagent runs."""
 
-from .decision import ExecutionDecision, ExecutionMode, decide_execution
-from .gpus import GpuFlags, GpuRequest, gpu_flags
+from .decision import ExecutionDecision, ExecutionMode, decide_environment_failure, decide_execution
+from .errors import SandboxCleanupError, SandboxEnvironmentError, SandboxRunPathsError
+from .gpus import GpuFlags, GpuRequest, gpu_device_paths, gpu_flags
 from .mounts import (
     Mount,
     MountError,
@@ -29,7 +30,8 @@ from .openshell import (
     sandbox_labels,
     sandbox_name,
 )
-from .policy import ArenaListener, GeneratedPolicy, build_policy
+from .policy import ArenaListener, GeneratedPolicy, build_policy, listener_url
+from .settings import SandboxLaunch, SandboxSettings
 
 __all__ = [
     "ArenaListener",
@@ -51,12 +53,20 @@ __all__ = [
     "MountRequest",
     "OpenShellCli",
     "Role",
+    "SandboxCleanupError",
     "SandboxCreateSpec",
+    "SandboxEnvironmentError",
     "SandboxInfo",
+    "SandboxLaunch",
+    "SandboxRunPathsError",
+    "SandboxSettings",
     "build_policy",
+    "decide_environment_failure",
     "decide_execution",
     "docker_driver_config",
+    "gpu_device_paths",
     "gpu_flags",
+    "listener_url",
     "plan_mounts",
     "run_command",
     "sandbox_labels",

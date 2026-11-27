@@ -64,6 +64,11 @@ class GeneratedPolicy:
     sha256: str
 
 
+def listener_url(listener: ArenaListener) -> str:
+    """Return the URL the judge's MCP server has inside a sandbox."""
+    return f"http://{listener.host}:{listener.port}{JUDGE_ENDPOINT_PATH}"
+
+
 def build_policy(
     *,
     role: Role,
@@ -73,11 +78,13 @@ def build_policy(
     uid: int,
     gid: int,
     binaries: Sequence[str] = ("/**",),
+    device_paths: Sequence[str] = (),
 ) -> GeneratedPolicy:
     """Return the policy for one run as YAML text and its hash.
 
     The judge requires a listener and the developer forbids one. Filesystem lists
-    are the system defaults plus the mount targets (writable or read-only).
+    are the system defaults, the mount targets (writable or read-only), and the
+    ``device_paths`` the run needs writable, such as GPU device nodes.
     """
     if role == "judge" and listener is None:
         raise ValueError("the judge policy needs the Arena listener")
@@ -91,8 +98,10 @@ def build_policy(
     if not binaries or any(not binary.startswith("/") for binary in binaries):
         raise ValueError("sandbox binaries must be absolute paths or globs")
 
+    if any(not path.startswith("/") or "\0" in path for path in device_paths):
+        raise ValueError("device paths must be absolute paths without NUL characters")
     read_only = sorted({*SYSTEM_READ_ONLY_PATHS, *(str(m.target) for m in mounts if m.read_only)})
-    read_write = sorted({*SYSTEM_READ_WRITE_PATHS, *(str(m.target) for m in mounts if not m.read_only)})
+    read_write = sorted({*SYSTEM_READ_WRITE_PATHS, *device_paths, *(str(m.target) for m in mounts if not m.read_only)})
     network: dict[str, object] = {}
     if listener is not None:
         _check_listener(listener)

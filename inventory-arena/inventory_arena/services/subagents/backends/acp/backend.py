@@ -91,12 +91,16 @@ class ACPSubagentBackend:
     One agent process serves every session of this backend and is started
     again when it has exited. Isolated sessions get their own working
     directory and MCP servers from the session context and are released when
-    their run ends.
+    their run ends. A backend built for one sandboxed run starts its agent
+    through ``launch_argv`` instead of the configured command.
     """
 
     name: str
     config: ACPBackendConfig
     description: str
+    # The full local command that starts the adapter inside a sandbox, executable first. Unset, the
+    # backend launches its configured command on the host.
+    launch_argv: tuple[str, ...] | None = None
     _client: _ACPBackendClient = field(init=False)
     _process_context: AbstractAsyncContextManager[tuple[ClientSideConnection, Process]] | None = None
     _process: Process | None = None
@@ -359,14 +363,21 @@ class ACPSubagentBackend:
     async def _connect(self) -> ClientSideConnection:
         """Spawn the agent, initialize it, and keep what the connection advertises."""
         self._stderr_chunks.clear()
-        process_context = spawn_isolated_agent_process(
-            self._client,
-            self.config.command,
-            *self.config.args,
-            env=self._process_env(),
-            cwd=self._workspace_root,
-        )
-        conn, process = await process_context.__aenter__()
+        command, args = self._launch_command()
+        try:
+            process_context = spawn_isolated_agent_process(
+                self._client,
+                command,
+                *args,
+                env=self._process_env(),
+                cwd=self._workspace_root,
+            )
+            conn, process = await process_context.__aenter__()
+        except OSError as exc:
+            # A sandboxed agent that cannot start never initialized, which the runner treats as an environment failure.
+            if self.launch_argv is None:
+                raise
+            raise SubagentNotConnectedError(self._error_message("initialization", exc)) from exc
         self._process_context = process_context
         self._process = process
         if process.stderr is not None:
@@ -396,6 +407,12 @@ class ACPSubagentBackend:
         self._init_response = initialized if isinstance(initialized, InitializeResponse) else None
         _LOGGER.info("Connected ACP backend %s.", self.name)
         return conn
+
+    def _launch_command(self) -> tuple[str, tuple[str, ...]]:
+        """Return the executable and arguments that start this backend's agent process."""
+        if self.launch_argv is None:
+            return self.config.command, tuple(self.config.args)
+        return self.launch_argv[0], self.launch_argv[1:]
 
     async def _call(
         self,

@@ -48,6 +48,8 @@ class SubagentActivityKind(StrEnum):
     PROGRESS = "progress"
     TOOL = "tool"
     PERMISSION = "permission"
+    # A run-level notice, such as a fallback to the host; it belongs to no thread.
+    NOTICE = "notice"
 
 
 TERMINAL_SUBAGENT_JOB_STATUSES = {
@@ -109,12 +111,16 @@ class SubagentJob(BaseModel):
 
 
 class SubagentActivity(BaseModel):
-    """Ephemeral, job-scoped activity shown while a subagent runs."""
+    """Ephemeral, job-scoped activity shown while a subagent runs.
+
+    Every kind belongs to a thread except a notice, which is recorded for the run
+    itself, before or without a thread.
+    """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     run_id: str = Field(min_length=1)
-    thread_id: str = Field(min_length=1)
+    thread_id: str | None = Field(default=None, min_length=1)
     sequence: int = Field(ge=1)
     kind: SubagentActivityKind
     message: str = Field(min_length=1)
@@ -123,3 +129,10 @@ class SubagentActivity(BaseModel):
     permission_id: str | None = Field(default=None, min_length=1)
     permission_options: list[SubagentPermissionOption] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @model_validator(mode="after")
+    def _thread_unless_notice(self) -> Self:
+        # Only notices may be recorded without a thread.
+        if self.thread_id is None and self.kind is not SubagentActivityKind.NOTICE:
+            raise ValueError("only notices may omit a thread")
+        return self
