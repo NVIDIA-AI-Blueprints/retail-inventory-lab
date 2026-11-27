@@ -358,7 +358,7 @@ test("a running judge appears in the conversation like other workers, and a draf
   assert.doesNotMatch(html, /Reviewing…/);
   assert.match(html, />Running<\/span>/);
   assert.match(html, /Review the service level\.<\/textarea>/);
-  assert.match(html, /New messages are saved for the next run/);
+  assert.match(html, /New messages are saved for the next run\. A running agent that supports live steering also receives them now\./);
   assert.match(html, /data-send-developer[^>]* disabled/);
   assert.doesNotMatch(html, /data-save-message[^>]* disabled/);
   assert.doesNotMatch(html, /data-delete-experiment-id/);
@@ -524,6 +524,29 @@ test("saving during an active run records a message without moving the experimen
   assert.equal(view.context.state.conversationDrafts[experiment.id], undefined);
   assert.equal(view.field.disabled, false);
   assert.equal(view.sendButton.disabled, true);
+});
+
+test("a saved message clears the box and the pending label survives a refresh while the request waits", async () => {
+  const view = composerHarness("Use fewer layers.", { running: true });
+  let release;
+  view.context.fetchJson = async () => { await new Promise((resolve) => { release = resolve; }); };
+
+  const pending = view.context.sendConversationMessage(view.form);
+  assert.equal(view.feedback.textContent, "Saving…");
+  // A live message can wait for the agent while a refresh renders the composer from the unchanged draft.
+  const html = view.context.renderConversationComposer(view.context.state.selectedActivity.experiment);
+  assert.match(html, /data-conversation-feedback[^>]*>Saving…<\/p>/);
+  assert.match(html, /<textarea[^>]* disabled>Use fewer layers\.<\/textarea>/);
+  release();
+  await pending;
+
+  assert.equal(view.field.value, "");
+  assert.equal(view.feedback.textContent, "");
+  assert.equal(view.context.state.submittingMessageLabel, null);
+  assert.doesNotMatch(
+    view.context.renderConversationComposer(view.context.state.selectedActivity.experiment),
+    /Saving…/,
+  );
 });
 
 test("sending to the developer moves the experiment to Develop with a new message or the saved conversation", async () => {

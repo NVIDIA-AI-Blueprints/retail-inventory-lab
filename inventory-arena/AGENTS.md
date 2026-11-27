@@ -71,12 +71,20 @@ that receives the bounded history replaces it. Replay the last turn's input
 when delivery was not confirmed by successful completion. Fresh agent threads,
 including every judge run, receive recent history within a 40,000-character
 budget, retaining the latest user instruction where possible. Full history
-remains available through paginated conversation reads. A user message sent while a run is live is also steered into that run through
-`ExperimentService.send_message` and `SubagentService.steer_run`, only when its
-ACP connection advertises `_meta.steering.supported`; otherwise it only joins
-the conversation. Steering never cancels, dispatches, or resends. Evaluation accepts
-history and ignores it; the configured process request alone controls
-execution.
+remains available through paginated conversation reads. A user message is also
+steered into the experiment's current run, through
+`ExperimentService.send_message`, `SubagentService.steer_run`, and
+`SubagentBackend.steer`, when that run's ACP connection advertised
+`_meta.steering.supported` and its turn is running; every stage is steered
+alike, and the evaluation process cannot be. Arena picks the run as it saves the
+message, holds no lock while it waits for the agent, and sends nothing while a
+move or block replaces the run. Steering is at most once and is never retried.
+Arena sends no cancellation, but the adapter decides how a live message affects
+the turn. An accepted message was taken by the adapter, not necessarily read,
+so the next invocation still receives it in its history. A message that was not
+delivered, whose delivery is unconfirmed, or that made the agent start a turn
+Arena does not track adds an Arena notice. Evaluation accepts history and
+ignores it; the configured process request alone controls execution.
 
 The judge is an ACP agent configured under `subagents.judge`, by default the
 `codex` preset with `permission_policy: deny`. The Judge stage's session options

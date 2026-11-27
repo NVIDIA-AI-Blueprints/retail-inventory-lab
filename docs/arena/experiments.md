@@ -100,8 +100,11 @@ start, the card still moves, is blocked there, and the board shows the reason.
 Open an experiment to read its conversation, plan, and report. The conversation
 contains user messages, worker final responses, judge replies, and Arena
 notices, such as automatic returns and blocks, labelled by author with distinct
-avatars and colors. **Save message** adds a message for the next run.
-**Send to developer**, available while no work is active, moves the experiment
+avatars and colors. **Save message** adds a message to the conversation
+without moving the experiment. If an active run's agent supports live steering,
+Arena also sends the message into that run now, and every agent reads it with
+its history on its next run; a message that could not be delivered live adds an
+Arena notice. **Send to developer**, available while no work is active, moves the experiment
 to Develop with the message; each agent receives the shared history when it
 starts. Evaluation keeps using the project
 scripts and settings.
