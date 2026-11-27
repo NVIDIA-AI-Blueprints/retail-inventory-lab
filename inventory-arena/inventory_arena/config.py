@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 from collections.abc import Mapping
 from hashlib import sha256
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
 
 import yaml
@@ -17,6 +18,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     ValidationError,
     field_validator,
     model_validator,
@@ -217,6 +219,25 @@ class ACPBaseSubagentConfig(BaseModel):
         default="allow_once",
         description="Response policy for ACP permission requests from the subagent.",
     )
+    container_path: str | None = Field(
+        default=None,
+        description=(
+            "Absolute directory inside an OpenShell sandbox where the adapter keeps its session state. "
+            "Required to run this subagent in a sandbox; host runs do not use it."
+        ),
+    )
+
+    @field_validator("container_path")
+    @classmethod
+    def _valid_container_path(cls, value: str | None) -> str | None:
+        """Require an absolute POSIX path without parent-directory segments."""
+        if value is None:
+            return None
+        if not value.startswith("/") or "\0" in value:
+            raise ValueError("container_path must be an absolute POSIX path")
+        if ".." in PurePosixPath(value).parts:
+            raise ValueError("container_path must not contain '..' segments")
+        return value
 
 
 class OpinionatedSubagentConfigMixin:
@@ -229,6 +250,7 @@ class OpinionatedSubagentConfigMixin:
         "model_config_id",
         "session_mode",
         "read_only_mode",
+        "container_path",
     )
 
     @model_validator(mode="after")
@@ -315,6 +337,11 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         default="ask",
         description="Route Codex ACP permission requests to the Dashboard.",
     )
+    container_path: str | None = Field(
+        default="/arena/state/codex",
+        description="Fixed directory inside an OpenShell sandbox where Codex ACP keeps its state.",
+    )
+    state_env_var: ClassVar[str] = "CODEX_HOME"
 
 
 class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig):
@@ -357,6 +384,11 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         default="ask",
         description="Route Claude Code ACP permission requests to the Dashboard.",
     )
+    container_path: str | None = Field(
+        default="/arena/state/claude",
+        description="Fixed directory inside an OpenShell sandbox where Claude Agent ACP keeps its state.",
+    )
+    state_env_var: ClassVar[str] = "CLAUDE_CONFIG_DIR"
 
 
 class EvaluationConfig(BaseModel):
@@ -427,6 +459,76 @@ class SubagentsConfig(BaseModel):
         return dict(SUBAGENT_DESCRIPTIONS)
 
 
+_SINGLE_TOKEN = re.compile(r"\S+")
+
+
+class SandboxConfig(BaseModel):
+    """OpenShell sandbox settings shared by every sandboxed agent run.
+
+    Field shapes are checked here; whether a sandbox is complete enough to use
+    is decided per run, because it depends on the subagents and the environment.
+    """
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    image: str | None = Field(
+        default=None,
+        description="Agent image reference the sandbox runs; required to sandbox agents.",
+    )
+    providers: list[str] = Field(
+        default_factory=list,
+        description="OpenShell provider names attached to the sandbox, for model access.",
+    )
+    gpus: Literal["all", "none"] | Annotated[int, Field(strict=True, ge=1, le=64)] = Field(
+        default="all",
+        description="GPUs exposed to the sandbox: all, none, or a count from 1 to 64.",
+    )
+    gateway: str | None = Field(
+        default=None,
+        description="OpenShell gateway name; omitted uses the gateway the CLI selects.",
+    )
+    listener_host: str = Field(
+        default="auto",
+        description="Address the judge's MCP listener binds: auto, or an IPv4 address of this host.",
+    )
+    listener_port: int = Field(
+        default=0,
+        ge=0,
+        le=65535,
+        strict=True,
+        description="Port of the judge's MCP listener; 0 selects a free port at each start.",
+    )
+
+    @field_validator("image", "gateway")
+    @classmethod
+    def _single_token(cls, value: str | None) -> str | None:
+        """Require a nonblank name or reference with no embedded whitespace."""
+        if value is not None and not _SINGLE_TOKEN.fullmatch(value):
+            raise ValueError("must be a nonblank value without whitespace")
+        return value
+
+    @field_validator("providers")
+    @classmethod
+    def _provider_names(cls, names: list[str]) -> list[str]:
+        """Require each provider name to be nonblank without whitespace."""
+        for name in names:
+            if not _SINGLE_TOKEN.fullmatch(name):
+                raise ValueError("provider names must be nonblank without whitespace")
+        return names
+
+    @field_validator("listener_host")
+    @classmethod
+    def _listener_host(cls, value: str) -> str:
+        """Accept ``auto`` or an IPv4 address literal."""
+        if value == "auto":
+            return value
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError as exc:
+            raise ValueError("listener_host must be 'auto' or an IPv4 address") from exc
+        return value
+
+
 class APIConfig(BaseModel):
     """HTTP API service configuration."""
 
@@ -490,6 +592,14 @@ class InventoryAgentConfig(BaseModel):
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
+    openshell: StrictBool | Literal["auto"] | None = Field(
+        default=None,
+        description="Run developer and judge agents in OpenShell: auto (also when omitted), true, or false.",
+    )
+    sandbox: SandboxConfig | None = Field(
+        default=None,
+        description="OpenShell sandbox settings; required for agents to run in a sandbox.",
+    )
 
     @classmethod
     def from_yaml_file(cls, path: Path) -> InventoryAgentConfig:

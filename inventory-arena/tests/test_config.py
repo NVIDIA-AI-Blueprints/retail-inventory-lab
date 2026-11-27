@@ -23,6 +23,7 @@ from inventory_arena.config import (
     InventoryAgentConfig,
     InventoryAgentConfigError,
     LoggingConfig,
+    SandboxConfig,
     SubagentsConfig,
 )
 from inventory_arena.services.subagents import SessionOptions
@@ -606,3 +607,213 @@ def test_config_rejects_invalid_metric_catalog_on_load(tmp_path: Path) -> None:
     )
     with pytest.raises(InventoryAgentConfigError, match="priority-1"):
         InventoryAgentConfig.from_yaml_file(path)
+
+
+_DEVELOPER_ACP = {"developer": {"type": "acp", "command": "npx"}}
+
+
+def test_openshell_and_sandbox_default_to_absent() -> None:
+    """Configurations without the OpenShell keys keep running agents on the host."""
+    config = InventoryAgentConfig.model_validate({"subagents": _DEVELOPER_ACP})
+
+    assert config.openshell is None
+    assert config.sandbox is None
+
+
+def test_default_config_template_names_the_openshell_switch() -> None:
+    """The generated configuration sets openshell to auto and stays valid."""
+    from inventory_arena.cli import editors
+
+    assert "openshell: auto" in editors._DEFAULT_CONFIG.splitlines()
+    config = InventoryAgentConfig.model_validate(yaml.safe_load(editors._DEFAULT_CONFIG))
+
+    assert config.openshell == "auto"
+
+
+@pytest.mark.parametrize("value", [True, False, "auto", None])
+def test_openshell_accepts_switch_values(value: bool | str | None) -> None:
+    """The openshell switch accepts true, false, auto, and an omitted value."""
+    config = InventoryAgentConfig.model_validate({"openshell": value, "subagents": _DEVELOPER_ACP})
+
+    assert config.openshell == value
+
+
+@pytest.mark.parametrize("value", ["true", "false", "yes", "on", "AUTO", "", 1, 0, "enabled"])
+def test_openshell_rejects_other_values(value: object) -> None:
+    """Strings other than auto and integers are not valid openshell settings."""
+    with pytest.raises(ValidationError, match="openshell"):
+        InventoryAgentConfig.model_validate({"openshell": value, "subagents": _DEVELOPER_ACP})
+
+
+def test_sandbox_section_loads_documented_shape() -> None:
+    """A complete sandbox section keeps each documented field."""
+    config = InventoryAgentConfig.model_validate({
+        "openshell": "auto",
+        "sandbox": {
+            "image": "registry.example.com/arena/agent@sha256:" + "a" * 64,
+            "providers": ["arena-model"],
+            "gpus": 2,
+            "gateway": "openshell",
+            "listener_host": "172.17.0.1",
+            "listener_port": 8765,
+        },
+        "subagents": _DEVELOPER_ACP,
+    })
+
+    assert config.sandbox == SandboxConfig(
+        image="registry.example.com/arena/agent@sha256:" + "a" * 64,
+        providers=["arena-model"],
+        gpus=2,
+        gateway="openshell",
+        listener_host="172.17.0.1",
+        listener_port=8765,
+    )
+
+
+def test_sandbox_config_defaults() -> None:
+    """An empty sandbox section has no image, no providers, all GPUs, and auto listener settings."""
+    sandbox = SandboxConfig()
+
+    assert sandbox.image is None
+    assert sandbox.providers == []
+    assert sandbox.gpus == "all"
+    assert sandbox.gateway is None
+    assert sandbox.listener_host == "auto"
+    assert sandbox.listener_port == 0
+
+
+@pytest.mark.parametrize("gpus", ["all", "none", 1, 64])
+def test_sandbox_gpus_accepts_all_none_and_counts(gpus: str | int) -> None:
+    """GPU selection is all, none, or an integer count from 1 to 64."""
+    assert SandboxConfig(gpus=gpus).gpus == gpus
+
+
+@pytest.mark.parametrize("gpus", ["some", "ALL", "", 0, 65, -1, True, "4", 2.0])
+def test_sandbox_gpus_rejects_other_values(gpus: object) -> None:
+    """GPU selection rejects unknown names, out-of-range counts, booleans, and strings."""
+    with pytest.raises(ValidationError, match="gpus"):
+        SandboxConfig(gpus=gpus)
+
+
+@pytest.mark.parametrize("port", [0, 1, 65535])
+def test_sandbox_listener_port_accepts_tcp_range(port: int) -> None:
+    """The listener port accepts 0 and every TCP port number."""
+    assert SandboxConfig(listener_port=port).listener_port == port
+
+
+@pytest.mark.parametrize("port", [-1, 65536, "8080", None])
+def test_sandbox_listener_port_rejects_out_of_range_values(port: object) -> None:
+    """The listener port rejects numbers outside 0 to 65535 and non-integers."""
+    with pytest.raises(ValidationError, match="listener_port"):
+        SandboxConfig(listener_port=port)
+
+
+@pytest.mark.parametrize("host", ["auto", "127.0.0.1", "172.17.0.1"])
+def test_sandbox_listener_host_accepts_auto_or_ipv4(host: str) -> None:
+    """The listener host is auto or an IPv4 address literal."""
+    assert SandboxConfig(listener_host=host).listener_host == host
+
+
+@pytest.mark.parametrize("host", ["localhost", "::1", "999.1.1.1", "", "10.0.0", "host.openshell.internal"])
+def test_sandbox_listener_host_rejects_other_values(host: str) -> None:
+    """Hostnames, IPv6 literals, and malformed IPv4 addresses are rejected."""
+    with pytest.raises(ValidationError, match="listener_host"):
+        SandboxConfig(listener_host=host)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("image", ""), ("image", "  "), ("image", "registry/agent latest"), ("gateway", ""), ("gateway", "a b")],
+)
+def test_sandbox_image_and_gateway_must_be_single_tokens(field: str, value: str) -> None:
+    """Image and gateway names are nonblank references without whitespace."""
+    with pytest.raises(ValidationError, match=field):
+        SandboxConfig.model_validate({field: value})
+
+
+@pytest.mark.parametrize("providers", [[""], [" "], ["arena model"], ["arena-model", ""]])
+def test_sandbox_providers_must_be_nonblank_names(providers: list[str]) -> None:
+    """Each provider name is nonblank and has no whitespace."""
+    with pytest.raises(ValidationError, match="provider names"):
+        SandboxConfig(providers=providers)
+
+
+def test_sandbox_config_rejects_unknown_fields() -> None:
+    """The sandbox section rejects keys outside its documented shape."""
+    with pytest.raises(ValidationError, match="network"):
+        SandboxConfig.model_validate({"network": "host"})
+    with pytest.raises(ValidationError, match="extra"):
+        InventoryAgentConfig.model_validate({
+            "sandbox": {"image": "agent:latest", "extra": True},
+            "subagents": _DEVELOPER_ACP,
+        })
+
+
+def test_sandbox_config_is_frozen() -> None:
+    """Sandbox settings are immutable once loaded."""
+    sandbox = SandboxConfig(image="agent:latest")
+
+    with pytest.raises(ValidationError):
+        sandbox.image = "other:latest"  # pyright: ignore[reportAttributeAccessIssue]
+
+
+def test_codex_and_claude_presets_name_their_container_paths() -> None:
+    """Each preset fixes its state directory and the variable its adapter reads it from."""
+    assert CodexSubagentConfig().container_path == "/arena/state/codex"
+    assert CodexSubagentConfig.state_env_var == "CODEX_HOME"
+    assert ClaudeCodeSubagentConfig().container_path == "/arena/state/claude"
+    assert ClaudeCodeSubagentConfig.state_env_var == "CLAUDE_CONFIG_DIR"
+
+
+@pytest.mark.parametrize(
+    ("config_type", "path"),
+    [(CodexSubagentConfig, "/elsewhere/codex"), (ClaudeCodeSubagentConfig, "/arena/state/other")],
+)
+def test_preset_rejects_overridden_container_path(
+    config_type: type[CodexSubagentConfig] | type[ClaudeCodeSubagentConfig], path: str
+) -> None:
+    """A preset's container path is locked like its launch settings."""
+    with pytest.raises(ValidationError, match="does not allow overriding: container_path"):
+        config_type(container_path=path)
+
+
+def test_preset_accepts_its_own_container_path_explicitly() -> None:
+    """Restating a preset's fixed container path is not an override."""
+    assert CodexSubagentConfig(container_path="/arena/state/codex").container_path == "/arena/state/codex"
+
+
+def test_custom_acp_may_leave_container_path_unset() -> None:
+    """Custom ACP entries without a container path stay valid for host runs."""
+    config = ACPSubagentConfig(type="acp", command="custom-acp")
+
+    assert config.container_path is None
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/arena/state/custom", "/opt/adapter-state/"],
+)
+def test_custom_acp_accepts_absolute_container_paths(path: str) -> None:
+    """Custom ACP entries may name any absolute container path."""
+    assert ACPSubagentConfig(type="acp", command="custom-acp", container_path=path).container_path == path
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["relative/state", "", " ", "/arena/../etc", "../state", "/arena/state/..", "/arena/\0x"],
+)
+def test_container_path_rejects_relative_or_parent_paths(path: str) -> None:
+    """Container paths are absolute POSIX paths without parent-directory segments."""
+    with pytest.raises(ValidationError, match="container_path"):
+        ACPSubagentConfig(type="acp", command="custom-acp", container_path=path)
+
+
+def test_container_path_validation_applies_through_the_subagents_section() -> None:
+    """Invalid container paths fail the whole configuration load."""
+    with pytest.raises(ValidationError, match="container_path"):
+        InventoryAgentConfig.model_validate({
+            "subagents": {
+                "developer": {"type": "acp", "command": "npx", "container_path": "state"},
+            },
+        })
+
