@@ -38,6 +38,12 @@ from ..subagents import (
     SubagentPermissionError,
     SubagentService,
 )
+from .agent_listener import (
+    JUDGE_MCP_PATH,
+    AgentListener,
+    AgentListenerAddress,
+    build_agent_listener_app,
+)
 from .mcp import build_judge_http_app, build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
@@ -55,7 +61,7 @@ _SSE_HEARTBEAT_SECONDS = 15.0
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
-_JUDGE_MCP_PATH = "/mcp-judge"
+_JUDGE_MCP_PATH = JUDGE_MCP_PATH
 _EXPERIMENT_NOT_FOUND = "Experiment not found."
 _JOB_NOT_FOUND = "Subagent job not found."
 
@@ -86,6 +92,7 @@ class APIService(ApplicationService):
         experiments: ExperimentService,
         subagents: SubagentService,
         event_bus: EventBus,
+        agent_listener: AgentListenerAddress | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._config: APIConfig = config
@@ -96,6 +103,14 @@ class APIService(ApplicationService):
         self._server_task: asyncio.Task[None] | None = None
         self._mcp_server: FastMCP = build_mcp_server(experiments, subagents)
         self._judge_mcp_server: FastMCP = build_judge_mcp_server(experiments, subagents)
+        # Only an explicit address adds the judge listener; the API itself keeps its own listener.
+        self._agent_listener: AgentListener | None = None
+        if agent_listener is not None:
+            self._agent_listener = AgentListener(
+                build_agent_listener_app(self._judge_mcp_server, self._subagents),
+                host=agent_listener.host,
+                port=agent_listener.port,
+            )
         self.app: FastAPI = self._build_app()
 
     @classmethod
@@ -140,6 +155,12 @@ class APIService(ApplicationService):
             raise
         _LOGGER.info("API service listening on %s:%s.", self._config.host, self._config.port)
         _LOGGER.info("FastMCP serving manager tools at %s and judge tools at %s/.", _MCP_PATH, _JUDGE_MCP_PATH)
+        if self._agent_listener is not None:
+            try:
+                await self._agent_listener.start()
+            except BaseException:
+                await self.stop_all()
+                raise
 
     async def _serve(self) -> None:
         """Run Uvicorn while translating its process-level startup failure."""
@@ -164,6 +185,8 @@ class APIService(ApplicationService):
         """Stop the HTTP server and close active event streams."""
         for queue in tuple(self._event_queues):
             queue.put_nowait(None)
+        if self._agent_listener is not None:
+            await self._agent_listener.stop()
         if self._server is not None:
             self._server.should_exit = True
         if self._server_task is not None:
