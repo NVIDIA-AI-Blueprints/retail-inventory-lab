@@ -5711,12 +5711,12 @@ This software is provided by the copyright holders and contributors “as is” 
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.9.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.9.0 sha256=f412365628cbc7b5aa322f68b2e996c76ce2a0f291fe27e8b676a771c6f92abe -->
-## skills latest -> 1.9.0 (UNPINNED) (MIT)
+<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.9.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.9.1 sha256=668efb05d9cefdc5c132675a3dde633b2821338a16fd1cca0c04e64da6fa646e -->
+## skills latest -> 1.9.1 (UNPINNED) (MIT)
 
-Package: https://www.npmjs.com/package/skills/v/1.9.0
+Package: https://www.npmjs.com/package/skills/v/1.9.1
 
-License reference: https://registry.npmjs.org/skills/1.9.0
+License reference: https://registry.npmjs.org/skills/1.9.1
 
 ### Attribution Statements
 
@@ -5732,7 +5732,7 @@ Copyright (c) 2026 Vercel, Inc.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/skills/-/skills-1.9.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/skills/-/skills-1.9.1.tgz#package/LICENSE
 
 ````text
 MIT License
@@ -10031,12 +10031,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfastapi%7C0.163.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastapi%2F0.163.0%2F sha256=65351be17cd8e3b2a9bcdd50d62988b0cccce5370baf8b60b989cd0d7d198787 -->
-## fastapi 0.163.0 (MIT)
+<!-- notice:start Python%7Cfastapi%7C0.165.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastapi%2F0.165.0%2F sha256=d2fc4e23583598dcde83b4f7552f4497a8da281a17c05a9fe46b1a6348cd4587 -->
+## fastapi 0.165.0 (MIT)
 
-Package: https://pypi.org/project/fastapi/0.163.0/
+Package: https://pypi.org/project/fastapi/0.165.0/
 
-License reference: https://pypi.org/pypi/fastapi/0.163.0/json
+License reference: https://pypi.org/pypi/fastapi/0.165.0/json
 
 ### Attribution Statements
 
@@ -10050,9 +10050,9 @@ Copyright (c) 2018 Sebastián Ramírez
 
 ### License Text
 
-#### fastapi-0.163.0.dist-info/licenses/LICENSE
+#### fastapi-0.165.0.dist-info/licenses/LICENSE
 
-Source: https://files.pythonhosted.org/packages/de/b0/2d68e967b2fc6012ef1e7e91253c8222a2a895a45dee3677562deb93987e/fastapi-0.163.0-py3-none-any.whl#fastapi-0.163.0.dist-info/licenses/LICENSE
+Source: https://pypi.org/project/fastapi/0.165.0/ (fastapi-0.165.0.dist-info/licenses/LICENSE)
 
 ````text
 The MIT License (MIT)
