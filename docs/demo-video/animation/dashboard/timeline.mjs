@@ -199,6 +199,13 @@ export const STATUSES = [
   ['FAIL', 'Terminal state: the experiment goal was not met and the final report is written.', 'danger', true],
 ].map(([status, description, tone, terminal]) => ({
   status, label: status.charAt(0) + status.slice(1).toLowerCase(), description, tone, terminal,
+  subagent: null, requires_evaluation: false, clears_results: false, resets_counters: false,
+  ...{
+    DRAFT: { clears_results: true, resets_counters: true },
+    DEVELOP: { subagent: 'developer', clears_results: true },
+    EVALUATE: { subagent: 'evaluator', clears_results: true },
+    SUCCESS: { requires_evaluation: true },
+  }[status],
 }));
 
 // --------------------------------------------------------------- builders

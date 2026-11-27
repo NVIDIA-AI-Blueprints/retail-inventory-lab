@@ -8,10 +8,10 @@ simulation support algorithmic discovery.
 ## Discover Policies With Arena
 
 1. [Get started](arena/getting-started.md): install, configure, and start Arena.
-2. [Run experiments](arena/experiments.md): plan, dispatch, review, and compare policies.
+2. [Run experiments](arena/experiments.md): plan, start, review, and compare policies.
 3. [Configure Slurm connections](arena/slurm.md): access requirements and a manager-agent setup prompt.
-4. [Operate Arena](arena/operations.md): services, tracing, permissions, failures, and recovery.
-5. [Arena reference](arena/reference.md): CLI commands, configuration, model endpoints, and MCP tools.
+4. [Operate Arena](arena/operations.md): services, permissions, blocks, and recovery.
+5. [Arena reference](arena/reference.md): CLI commands, configuration, subagents, and MCP tools.
 6. [Evaluation runners](arena/evaluation-runners.md): evaluation files, shared settings, and customization.
 
 ## Deployment

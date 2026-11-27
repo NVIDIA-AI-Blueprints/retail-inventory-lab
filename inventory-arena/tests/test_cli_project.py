@@ -22,7 +22,6 @@ from inventory_arena.cli import project as project_cli
 from inventory_arena.cli import project_setup
 from inventory_arena.cli.runtime import main
 from inventory_arena.services.experiments.models import Experiment, ExperimentStatus
-from inventory_arena.services.experiments.service import ExperimentService
 from inventory_arena.services.registry import Registry
 
 
@@ -385,10 +384,10 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     arena_lifecycle = (
         project / ".agents" / "skills" / "inventory-agent-manager" / "references" / "arena-lifecycle.md"
     ).read_text(encoding="utf-8")
-    assert "dispatch_experiment" in arena_lifecycle
-    assert "restart_experiment" in arena_lifecycle
-    assert "delete_experiment" in arena_lifecycle
-    assert "resume_judge_item" in arena_lifecycle
+    for tool in ("move_experiment", "block_experiment", "delete_experiment"):
+        assert tool in arena_lifecycle
+    for removed in ("dispatch_experiment", "restart_experiment", "finish_experiment", "resume_judge_item"):
+        assert removed not in arena_lifecycle
     assert os.access(
         project / ".agents" / "skills" / "run-slurm-cluster" / "scripts" / "submit_slurm_job.sh",
         os.X_OK,
@@ -480,12 +479,10 @@ def test_project_git_defaults_track_only_final_policy_bundles(tmp_path: Path, so
     ]
 
 
-@pytest.mark.parametrize("retired_skill_kind", ["directory", "symlink"])
 def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     fake_uv: Path,
-    retired_skill_kind: str,
 ) -> None:
     """Project updates replace bundled guidance while preserving custom skills."""
     project = tmp_path / "existing-project"
@@ -502,12 +499,6 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
     custom_skill.write_text("custom\n", encoding="utf-8")
     python_skill = project / ".agents" / "skills" / "python-development"
     shutil.rmtree(python_skill)
-    retired_skill = project / ".agents" / "skills" / "operate-inventory-agent"
-    if retired_skill_kind == "symlink":
-        retired_skill.symlink_to(custom_skill.parent, target_is_directory=True)
-    else:
-        retired_skill.mkdir()
-        (retired_skill / "SKILL.md").write_text("old operations skill\n", encoding="utf-8")
 
     # A second supported harness config should be detected and repaired in the same update.
     gemini_config = project / ".gemini" / "settings.json"
@@ -526,8 +517,6 @@ def test_project_update_reinstalls_guidance_and_verifies_detected_harnesses(
         ".agents", "skills", "inventory-agent-manager", "SKILL.md"
     ).read_text(encoding="utf-8")
     assert not (manager_skill / "obsolete.md").exists()
-    assert not retired_skill.exists()
-    assert not retired_skill.is_symlink()
     assert custom_skill.read_text(encoding="utf-8") == "custom\n"
     assert (python_skill / "SKILL.md").read_text(encoding="utf-8") == project_setup._PROJECT_TEMPLATE.joinpath(
         ".agents", "skills", "python-development", "SKILL.md"
@@ -1132,10 +1121,11 @@ def test_project_status_prints_static_ascii_kanban(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Project status prints persisted experiments in lifecycle columns."""
-    service, registry = _experiment_service(tmp_path)
+    registry = _experiment_registry(tmp_path, monkeypatch)
     registry.save(
         Experiment(
             id="experiment-draft",
+            **_EXPERIMENT_PATHS,
             name="Draft policy",
             status=ExperimentStatus.DRAFT,
         )
@@ -1143,11 +1133,11 @@ def test_project_status_prints_static_ascii_kanban(
     registry.save(
         Experiment(
             id="experiment-develop",
+            **_EXPERIMENT_PATHS,
             name="Develop policy",
             status=ExperimentStatus.DEVELOP,
         )
     )
-    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status"])
 
@@ -1165,21 +1155,22 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """JSON output is an ordered machine-readable board snapshot."""
-    service, registry = _experiment_service(tmp_path)
+    registry = _experiment_registry(tmp_path, monkeypatch)
     for experiment in (
         Experiment(
             id="experiment-older",
+            **_EXPERIMENT_PATHS,
             name="Older",
             updated_at=datetime(2026, 1, 1, tzinfo=UTC),
         ),
         Experiment(
             id="experiment-newer",
+            **_EXPERIMENT_PATHS,
             name="Newer",
             updated_at=datetime(2026, 1, 2, tzinfo=UTC),
         ),
     ):
         registry.save(experiment)
-    monkeypatch.setattr(ExperimentService, "from_config", lambda: service)
 
     result = CliRunner().invoke(main, ["project", "status", "--json"])
 
@@ -1192,18 +1183,18 @@ def test_project_status_json_preserves_columns_and_orders_recent_first(
     ]
 
 
-def _experiment_service(tmp_path: Path) -> tuple[ExperimentService, Registry[Experiment]]:
-    """Build an isolated experiment service for project command tests."""
-    registry = Registry(
-        tmp_path / "experiments",
-        record_type=Experiment,
-        key=lambda experiment: experiment.id,
-    )
-    service = ExperimentService(
-        registry=registry,
-        repo_root=tmp_path,
-    )
-    return service, registry
+def _experiment_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Registry[Experiment]:
+    """Point the project status command at an isolated experiment registry."""
+    monkeypatch.setattr(config, "EXPERIMENT_STORE", tmp_path / "experiments")
+    return Registry(tmp_path / "experiments", record_type=Experiment, key=lambda experiment: experiment.id)
+
+
+_EXPERIMENT_PATHS = {
+    "plan_md_path": Path("plans/a.md"),
+    "src_dir_path": Path("src/a"),
+    "run_dir_path": Path("runs/a"),
+    "report_md_path": Path("src/a/README.md"),
+}
 
 
 def _project_paths(project: Path) -> Iterator[Path]:

@@ -54,23 +54,16 @@ _READ_ONLY_ARENA_TOOLS = (
     "get_subagent_job",
     "list_subagent_jobs",
     "list_pending_subagent_permissions",
-    "list_blocked_judge_items",
 )
 _MUTATING_ARENA_TOOLS = (
     "create_experiment",
     "update_experiment",
-    "pause_experiment",
-    "restart_experiment",
     "delete_experiment",
-    "cancel_experiment",
-    "finish_experiment",
+    "move_experiment",
     "block_experiment",
-    "dispatch_experiment",
     "add_experiment_message",
-    "continue_experiment_job",
     "resolve_subagent_permission",
     "stop_subagent",
-    "resume_judge_item",
 )
 
 
@@ -105,14 +98,6 @@ def reinstall_project_guidance(project_root: Path) -> None:
         elif skill_target.exists():
             skill_target.unlink()
         _copy_template_tree(skill_source, skill_target)
-
-    # Arena operations now belong to inventory-agent-manager. Remove the old
-    # discovery entry only after its replacement and references are installed.
-    retired_skill = skills_target / "operate-inventory-agent"
-    if retired_skill.is_symlink() or retired_skill.is_file():
-        retired_skill.unlink()
-    elif retired_skill.is_dir():
-        shutil.rmtree(retired_skill)
 
 
 def configured_harnesses(project_root: Path) -> tuple[str, ...]:

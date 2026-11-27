@@ -9,17 +9,21 @@ reaches the developer and any commands it launched.
 
 The upstream ACP process helper does not currently expose
 ``start_new_session`` through its subprocess transport. This module owns only
-that missing process boundary: it starts the developer in a separate session,
-then returns its piped streams to ACP's public connection API so protocol,
-prompt, and cancellation behavior remain library-owned.
+that missing process boundary: it starts the agent as the leader of its own
+session and process group, returns its piped streams to ACP's public
+connection API so protocol, prompt, and cancellation behavior remain
+library-owned, and stops the whole group when the connection closes.
 """
 
 from __future__ import annotations
 
 import asyncio
 import asyncio.subprocess as aio_subprocess
+import logging
+import os
+import signal
 from collections.abc import AsyncGenerator, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from acp import Client, connect_to_agent
@@ -27,6 +31,8 @@ from acp.client.connection import ClientSideConnection
 from acp.transports import default_environment
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
+_GROUP_POLL_SECONDS = 0.05
+_LOGGER = logging.getLogger(__name__)
 
 
 @asynccontextmanager
@@ -51,11 +57,7 @@ async def spawn_isolated_agent_process(
         cwd=str(cwd) if cwd is not None else None,
         start_new_session=True,
     )
-    if process.stdin is None or process.stdout is None:
-        process.kill()
-        await process.wait()
-        raise RuntimeError("isolated ACP process requires piped stdin and stdout")
-
+    assert process.stdin is not None and process.stdout is not None
     connection = connect_to_agent(client, process.stdin, process.stdout)
     try:
         yield connection, process
@@ -67,13 +69,38 @@ async def spawn_isolated_agent_process(
 
 
 async def _stop_process(process: aio_subprocess.Process) -> None:
-    """Wait for graceful exit, then terminate or kill a stuck ACP process."""
+    """Close the agent's input, then stop its whole process group, escalating to SIGKILL.
+
+    The group also holds the processes the agent started, such as the adapter
+    behind ``npx``; one left running would keep the agent's pipes open. Every
+    wait is bounded.
+    """
+    if process.stdin is not None:
+        process.stdin.close()
+    for stop_signal in (0, signal.SIGTERM, signal.SIGKILL):
+        if await _signal_group(process.pid, stop_signal):
+            break
+    else:
+        _LOGGER.warning("ACP agent process group %d is still running after SIGKILL.", process.pid)
+    with suppress(TimeoutError):
+        await asyncio.wait_for(process.wait(), _SHUTDOWN_TIMEOUT_SECONDS)
+
+
+async def _signal_group(group: int, stop_signal: int) -> bool:
+    """Send a signal to the agent's process group and return whether the group empties within the timeout.
+
+    Signal 0 only checks the group, leaving it time to exit on its own.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _SHUTDOWN_TIMEOUT_SECONDS
     try:
-        await asyncio.wait_for(process.wait(), timeout=_SHUTDOWN_TIMEOUT_SECONDS)
-    except TimeoutError:
-        process.terminate()
-        try:
-            await asyncio.wait_for(process.wait(), timeout=_SHUTDOWN_TIMEOUT_SECONDS)
-        except TimeoutError:
-            process.kill()
-            await process.wait()
+        os.killpg(group, stop_signal)
+        while loop.time() < deadline:
+            await asyncio.sleep(_GROUP_POLL_SECONDS)
+            os.killpg(group, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+

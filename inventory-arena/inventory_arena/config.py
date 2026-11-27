@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
 from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
@@ -16,7 +17,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    SecretStr,
     ValidationError,
     field_validator,
     model_validator,
@@ -35,15 +35,15 @@ EXPERIMENT_STORE_DEFAULT = "experiments"
 EXPERIMENT_STORE_ENV_VAR = "AGENT_EXPERIMENT_STORE"
 LOG_DIR_DEFAULT = "logs"
 LOG_DIR_ENV_VAR = "AGENT_LOGS"
-JUDGE_INBOX_STORE_DEFAULT = "judge_inbox"
-JUDGE_INBOX_STORE_ENV_VAR = "AGENT_JUDGE_INBOX_STORE"
 SUBAGENT_STORE_DEFAULT = "subagents"
 SUBAGENT_STORE_ENV_VAR = "AGENT_SUBAGENT_STORE"
 
 _PathKind = Literal["file", "dir"]
-DEVELOPER_SUBAGENT_DESCRIPTION = (
-    "ACP-compatible coding agent for implementation, debugging, tests, and repository changes."
-)
+SUBAGENT_DESCRIPTIONS = {
+    "developer": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
+    "evaluator": "Runs the project's configured evaluation command as a managed process.",
+    "judge": "Read-only ACP agent that reviews evaluated experiments and moves them to their next stage.",
+}
 
 
 class InventoryAgentConfigError(ValueError):
@@ -159,68 +159,21 @@ class MetricCatalog(BaseModel):
             raise ValueError("a nonempty catalog requires exactly one priority-1 primary metric")
         return self
 
-
-class ModelConfig(BaseModel):
-    """OpenAI-compatible model settings for Inventory Agent."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    url: str = Field(
-        min_length=1,
-        description="Base URL for the OpenAI-compatible chat completion API.",
-    )
-    name: str = Field(
-        min_length=1,
-        description="Model identifier to pass to the chat completion API.",
-    )
-    api_key_var: str | None = Field(
-        default=None,
-        min_length=1,
-        description="Optional environment variable name containing the model API key.",
-    )
-    temperature: float = Field(
-        default=0,
-        ge=0,
-        le=2,
-        description="Sampling temperature passed to the model API.",
-    )
-    max_retries: int = Field(
-        default=3,
-        ge=0,
-        description="Maximum number of model request retries.",
-    )
-    timeout: float = Field(
-        default=120,
-        gt=0,
-        description="Model request timeout in seconds.",
-    )
-
-    @property
-    def api_key(self) -> SecretStr | None:
-        """Return the configured API key from the process environment."""
-        if self.api_key_var is None:
-            return None
-        env_value = os.environ.get(self.api_key_var)
-        return SecretStr(env_value) if env_value else None
-
-    @property
-    def api_key_never_null(self) -> SecretStr:
-        """Return the configured API key from the process environment."""
-        return self.api_key or SecretStr("not-set")
+    def validate_reported(self, reported: Mapping[str, float]) -> dict[str, float]:
+        """Return the catalog's metrics from a reported result, checking each one's bounds."""
+        missing = [metric.key for metric in self.metrics if metric.key not in reported]
+        if missing:
+            raise ValueError(f"missing configured metrics: {', '.join(missing)}")
+        for metric in self.metrics:
+            value = reported[metric.key]
+            if metric.minimum is not None and value < metric.minimum:
+                raise ValueError(f"metric {metric.key} must be >= {metric.minimum:g}")
+            if metric.maximum is not None and value > metric.maximum:
+                raise ValueError(f"metric {metric.key} must be <= {metric.maximum:g}")
+        return {metric.key: reported[metric.key] for metric in self.metrics}
 
 
-class SubagentConfigBase(BaseModel):
-    """Shared configuration options for managed subagents."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    response_cache: Path | None = Field(
-        default=None,
-        description="Directory where completed responses are cached; relative paths use the project workspace.",
-    )
-
-
-class ACPBaseSubagentConfig(SubagentConfigBase):
+class ACPBaseSubagentConfig(BaseModel):
     """Shared configuration for ACP-backed managed subagents."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
@@ -252,6 +205,14 @@ class ACPBaseSubagentConfig(SubagentConfigBase):
         min_length=1,
         description="Agent-advertised ACP session mode selected for each session when configured.",
     )
+    read_only_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Agent-advertised ACP session mode for stages that require a read-only session, such as Judge. "
+            "Without one, those stages run in session_mode."
+        ),
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="allow_once",
         description="Response policy for ACP permission requests from the subagent.",
@@ -267,6 +228,7 @@ class OpinionatedSubagentConfigMixin:
         "env",
         "model_config_id",
         "session_mode",
+        "read_only_mode",
     )
 
     @model_validator(mode="after")
@@ -344,6 +306,11 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         min_length=1,
         description="Fixed Codex ACP session mode.",
     )
+    read_only_mode: str | None = Field(
+        default="read-only",
+        min_length=1,
+        description="Fixed Codex ACP session mode for read-only stages.",
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
         description="Route Codex ACP permission requests to the Dashboard.",
@@ -381,68 +348,83 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         min_length=1,
         description="Fixed Claude Agent ACP session mode.",
     )
+    read_only_mode: str | None = Field(
+        default="plan",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode for read-only stages.",
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
         description="Route Claude Code ACP permission requests to the Dashboard.",
     )
 
 
+class EvaluationConfig(BaseModel):
+    """Run the project's evaluation command as a managed process.
+
+    The process type is reserved for ``subagents.evaluator``.
+    """
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
+
+    type: Literal["process"] = Field(default="process", description="Managed process backend type.")
+    runner: list[str] = Field(default_factory=lambda: ["bash", "evaluation/run.sh"], min_length=1)
+
+    @field_validator("runner")
+    @classmethod
+    def _valid_runner(cls, arguments: list[str]) -> list[str]:
+        """Require explicit arguments suitable for process execution."""
+        if any(not argument.strip() or "\0" in argument for argument in arguments):
+            raise ValueError("evaluation runner arguments must be nonblank and contain no NUL characters")
+        return arguments
+
+
 ACPBackendConfig: TypeAlias = ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig
+AgentSubagentConfig: TypeAlias = Annotated[ACPBackendConfig, Field(discriminator="type")]
+SubagentConfig: TypeAlias = ACPBackendConfig | EvaluationConfig
 
 
-SubagentConfig: TypeAlias = Annotated[
-    ACPSubagentConfig | CodexSubagentConfig | ClaudeCodeSubagentConfig,
-    Field(discriminator="type"),
-]
+def default_judge_config() -> CodexSubagentConfig:
+    """Return the Codex judge used when none is configured.
+
+    The Judge stage itself requires a read-only, isolated session with Arena's
+    judge endpoint. Nobody watches a review to answer permission requests, so
+    the default declines them.
+    """
+    return CodexSubagentConfig(permission_policy="deny")
 
 
 class SubagentsConfig(BaseModel):
-    """Configuration for Arena-managed subagents."""
+    """The subagent that runs each agent stage.
+
+    Only ``evaluator`` runs the evaluation process; ``developer`` and ``judge``
+    are ACP agents.
+    """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
     max_concurrent: int = Field(
         default=4,
         ge=1,
-        description="Maximum number of subagent jobs that may run at the same time.",
+        description="Maximum number of subagent runs, across all stages, that may run at the same time.",
     )
-    developer_description: str = Field(
-        default=DEVELOPER_SUBAGENT_DESCRIPTION,
-        min_length=1,
-        description="Description exposed for the developer subagent.",
+    developer: AgentSubagentConfig = Field(description="ACP agent that runs the Develop stage.")
+    evaluator: EvaluationConfig = Field(
+        default_factory=EvaluationConfig,
+        description="Evaluation process that runs the Evaluate stage.",
     )
-
-    developer: SubagentConfig = Field(
-        description="Backend configuration for the developer subagent.",
+    judge: AgentSubagentConfig = Field(
+        default_factory=default_judge_config,
+        description="ACP agent that runs the Judge stage.",
     )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        return {"developer": self.developer}
+        return {"developer": self.developer, "evaluator": self.evaluator, "judge": self.judge}
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
-        return {"developer": self.developer_description}
-
-
-class JudgeConfig(BaseModel):
-    """Configuration for the internal experiment judge."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    model: ModelConfig = Field(
-        description="OpenAI-compatible model used for judge evaluations.",
-    )
-    tool_call_limit: int = Field(
-        default=100,
-        ge=1,
-        description="Maximum tool calls allowed for one judge evaluation.",
-    )
-    max_concurrent: int = Field(
-        default=4,
-        ge=1,
-        description="Maximum number of judge evaluations that may run concurrently across experiments.",
-    )
+        return dict(SUBAGENT_DESCRIPTIONS)
 
 
 class APIConfig(BaseModel):
@@ -461,6 +443,17 @@ class APIConfig(BaseModel):
         le=65535,
         description="TCP port used by the Inventory Agent API server.",
     )
+
+    def local_url(self, path: str = "") -> str:
+        """Return the URL that local clients use to reach this API.
+
+        A wildcard bind is reached through the loopback address of its family; an
+        IPv6 wildcard listens on IPv6 only.
+        """
+        host = {"0.0.0.0": "127.0.0.1", "::": "::1", "[::]": "::1"}.get(self.host, self.host)
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        return f"http://{host}:{self.port}{path}"
 
 
 class LoggingConfig(BaseModel):
@@ -488,30 +481,12 @@ class ExperimentConfig(BaseModel):
     metric_catalog: MetricCatalog = Field(default_factory=MetricCatalog)
 
 
-class EvaluationConfig(BaseModel):
-    """Choose the project runner used for newly dispatched evaluations."""
-
-    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
-
-    runner: list[str] = Field(default_factory=lambda: ["bash", "evaluation/run.sh"], min_length=1)
-
-    @field_validator("runner")
-    @classmethod
-    def _valid_runner(cls, arguments: list[str]) -> list[str]:
-        """Require explicit arguments suitable for process execution."""
-        if any(not argument.strip() or "\0" in argument for argument in arguments):
-            raise ValueError("evaluation runner arguments must be nonblank and contain no NUL characters")
-        return arguments
-
-
 class InventoryAgentConfig(BaseModel):
     """Top-level Inventory Agent configuration."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    judge: JudgeConfig
     experiments: ExperimentConfig = Field(default_factory=ExperimentConfig)
-    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
@@ -621,13 +596,6 @@ SUBAGENT_STORE = _get_path(
 )
 EXPERIMENT_STORE = _get_path(
     EXPERIMENT_STORE_DEFAULT, EXPERIMENT_STORE_ENV_VAR, kind="dir", root=PROJECT_STATE_ROOT, create=False
-)
-JUDGE_INBOX_STORE = _get_path(
-    JUDGE_INBOX_STORE_DEFAULT,
-    JUDGE_INBOX_STORE_ENV_VAR,
-    kind="dir",
-    root=PROJECT_STATE_ROOT,
-    create=False,
 )
 LOG_DIR = _get_path(LOG_DIR_DEFAULT, LOG_DIR_ENV_VAR, kind="dir")
 

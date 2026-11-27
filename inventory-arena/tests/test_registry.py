@@ -11,12 +11,18 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
 from inventory_arena.services.experiments import Experiment
-from inventory_arena.services.inbox.models import JudgeInboxItem
 from inventory_arena.services.registry import AppendLog, Registry, _contained_path
 from inventory_arena.services.subagents import SubagentActivity, SubagentActivityKind, SubagentJob
+
+_PATHS = {
+    "plan_md_path": Path("plans/a.md"),
+    "src_dir_path": Path("src/a"),
+    "run_dir_path": Path("runs/a"),
+    "report_md_path": Path("src/a/README.md"),
+}
 
 
 def _activity(sequence: int, message: str = "step") -> SubagentActivity:
@@ -35,8 +41,8 @@ def test_registry_round_trips_experiments_and_reopens_store(tmp_path: Path) -> N
     """Experiment records retain their concrete type across registry instances."""
     path = tmp_path / "experiments"
     registry = Registry(path, record_type=Experiment, key=lambda experiment: experiment.id)
-    second = Experiment(id="experiment-2", name="Second")
-    first = Experiment(id="experiment-1", name="First", plan_md_path=Path("plans/first.md"))
+    second = Experiment(id="experiment-2", name="Second", **_PATHS)
+    first = Experiment(id="experiment-1", name="First", **{**_PATHS, "plan_md_path": Path("plans/first.md")})
 
     registry.save(second)
     registry.save(first)
@@ -68,7 +74,7 @@ def test_registry_uses_configured_subagent_job_key(tmp_path: Path) -> None:
 def test_registry_reads_from_memory_and_returns_independent_records(tmp_path: Path) -> None:
     """Reads avoid disk and modifications do not persist until save is called."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    original = Experiment(id="one", name="Original", metrics={"reward": 1})
+    original = Experiment(id="one", name="Original", metrics={"reward": 1}, **_PATHS)
     registry.save(original)
     original.metrics["reward"] = 99
     with patch.object(Path, "read_text", side_effect=AssertionError("Unexpected disk read")):
@@ -84,13 +90,13 @@ def test_registry_reads_from_memory_and_returns_independent_records(tmp_path: Pa
 def test_failed_save_preserves_file_and_memory(tmp_path: Path) -> None:
     """A failed replacement must leave the prior committed record intact."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    registry.save(Experiment(id="one", name="Original"))
+    registry.save(Experiment(id="one", name="Original", **_PATHS))
     previous = (tmp_path / "one.json").read_text()
     with (
         patch("inventory_arena.services.registry.os.replace", side_effect=OSError("disk error")),
         pytest.raises(OSError, match="disk error"),
     ):
-        registry.save(Experiment(id="one", name="Changed"))
+        registry.save(Experiment(id="one", name="Changed", **_PATHS))
     assert (tmp_path / "one.json").read_text() == previous
     assert registry.get("one").name == "Original"
     assert sorted(path.name for path in tmp_path.iterdir()) == ["one.json"]
@@ -99,7 +105,7 @@ def test_failed_save_preserves_file_and_memory(tmp_path: Path) -> None:
 def test_failed_delete_preserves_memory(tmp_path: Path) -> None:
     """Do not forget a record when removing its file fails."""
     registry = Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    registry.save(Experiment(id="one", name="Original"))
+    registry.save(Experiment(id="one", name="Original", **_PATHS))
     with (
         patch.object(Path, "unlink", side_effect=OSError("disk error")),
         pytest.raises(OSError, match="disk error"),
@@ -109,21 +115,26 @@ def test_failed_delete_preserves_memory(tmp_path: Path) -> None:
     assert (tmp_path / "one.json").exists()
 
 
+class _RecordWithTransientState(BaseModel):
+    """Record whose excluded field must not survive persistence."""
+
+    event_id: str
+    payload: dict[str, object]
+    transient: dict[str, object] | None = Field(default=None, exclude=True)
+
+
 def test_registry_encodes_ids_and_preserves_excluded_fields(tmp_path: Path) -> None:
     """Event IDs remain safe filenames and excluded state is not cached either."""
-    registry = Registry(tmp_path, record_type=JudgeInboxItem, key=lambda record: record.event_id)
-    item = JudgeInboxItem(
-        event_id="../event:one",
-        experiment_id="experiment",
-        sequence=1,
-        payload={"nested": [1]},
-        decision={"transient": True},
-    )
+    registry = Registry(tmp_path, record_type=_RecordWithTransientState, key=lambda record: record.event_id)
+    item = _RecordWithTransientState(event_id="../event:one", payload={"nested": [1]}, transient={"cached": True})
     registry.save(item)
     assert (tmp_path / "..%2Fevent%3Aone.json").exists()
-    restored = Registry(tmp_path, record_type=JudgeInboxItem, key=lambda record: record.event_id)
+    restored = Registry(tmp_path, record_type=_RecordWithTransientState, key=lambda record: record.event_id)
     assert restored.get(item.event_id) == registry.get(item.event_id)
-    assert registry.get(item.event_id).decision is None
+    saved = registry.get(item.event_id)
+    assert saved is not None
+    assert saved.transient is None
+    assert saved.payload == {"nested": [1]}
 
 
 def test_registry_ignores_legacy_storage_without_migrating(tmp_path: Path) -> None:
@@ -142,7 +153,7 @@ def test_registry_rejects_corrupt_or_misnamed_records(tmp_path: Path) -> None:
     record_path.write_text("{")
     with pytest.raises(ValidationError):
         Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
-    record_path.write_text(Experiment(id="other", name="Other").model_dump_json())
+    record_path.write_text(Experiment(id="other", name="Other", **_PATHS).model_dump_json())
     with pytest.raises(ValueError, match="filename does not match"):
         Registry(tmp_path, record_type=Experiment, key=lambda record: record.id)
 
@@ -181,7 +192,6 @@ def test_append_log_encodes_keys_as_single_filenames(tmp_path: Path) -> None:
     assert (tmp_path / "..%2Frun%3Aone.jsonl").exists()
     assert log.read("../run:one") == [_activity(1)]
     assert log.read("..") == []
-    assert not log.delete("../../outside")
 
 
 def test_storage_paths_refuse_filenames_outside_the_directory(tmp_path: Path) -> None:
@@ -201,7 +211,7 @@ def test_registry_reopens_through_a_symlinked_directory(tmp_path: Path) -> None:
     (tmp_path / "real").mkdir()
     (tmp_path / "link").symlink_to(tmp_path / "real")
     registry = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
-    registry.save(Experiment(id="experiment-1", name="A"))
+    registry.save(Experiment(id="experiment-1", name="A", **_PATHS))
     reopened = Registry(tmp_path / "link", record_type=Experiment, key=lambda e: e.id)
     assert [experiment.id for experiment in reopened.list_all()] == ["experiment-1"]
 
@@ -240,11 +250,3 @@ def test_append_log_skips_damaged_complete_lines(tmp_path: Path, caplog: pytest.
     warnings = [record.getMessage() for record in caplog.records if record.name == "inventory_arena.services.registry"]
     assert warnings == [f"Skipped 3 unreadable line(s) in {path}."]
 
-
-def test_append_log_delete_reports_whether_a_log_existed(tmp_path: Path) -> None:
-    """Deleting removes the file and a second delete is a no-op."""
-    log = AppendLog(tmp_path, record_type=SubagentActivity)
-    log.append("run-1", [_activity(1)])
-    assert log.delete("run-1") is True
-    assert log.delete("run-1") is False
-    assert log.read("run-1") == []

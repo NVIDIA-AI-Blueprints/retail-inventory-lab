@@ -33,11 +33,6 @@ class AssistantEvent:
     topic: ClassVar[str] = ""
     payload: dict[str, object] = field(default_factory=dict)
 
-    def text_value(self, key: str, default: str | None = None) -> str | None:
-        """Return a non-empty string payload value or the supplied default."""
-        value = self.payload.get(key)
-        return value if isinstance(value, str) and value else default
-
     def publish(self, event_bus: EventBus) -> None:
         """Publish this event to a bus."""
         event_bus.publish(self)

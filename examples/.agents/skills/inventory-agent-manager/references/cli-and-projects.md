@@ -70,5 +70,12 @@ and cuOpt workflow skills. To use another evaluation tool, edit the installed
 The installed evaluation script is project-owned.
 Init and update preserve an existing script; update adds it if missing.
 
+Init and update add current Arena tool names to harness permission settings
+without removing entries, so older projects may keep approvals for the removed
+`dispatch_experiment`, `finish_experiment`, `cancel_experiment`,
+`pause_experiment`, `restart_experiment`, `continue_experiment_job`,
+`list_blocked_judge_items`, and `resume_judge_item` tools. They match no tool
+and can be deleted.
+
 Start Arena, then launch the selected external manager from the initialized
 repository. Never place secret values in editor or MCP configuration.

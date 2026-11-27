@@ -1,12 +1,19 @@
 ---
 name: run-slurm-cluster
-description: Set up site-specific Slurm access, memory, and project evaluation launchers, and run developer-owned validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. Do not use from an Inventory Agent manager session.
+description: Set up site-specific Slurm access, memory, and project evaluation launchers, and run validation, training, or evaluation on an SSH-accessible cluster. Use for cluster onboarding, local-to-cluster rsync, scheduler probes, GPU allocations, Enroot/Pyxis containers, job submission, and bounded monitoring. An Inventory Agent manager uses it directly for cluster setup; developers use it for an experiment's cluster work.
 ---
 
 # Run Slurm Cluster
 
 Use local edits, safe staging, an allocation probe, and validation proportional
 to the change before scaling up. Treat every cluster as site-specific.
+
+In an Inventory Agent project, the manager performs cluster setup itself with
+this skill: onboarding, site memory, the setup allocation probe, and the
+evaluation launcher. Setup is never an Arena experiment, because every
+completed Develop run goes to official evaluation. Developers use this skill
+for an experiment's own validation, training, and development evaluation on
+the cluster.
 
 For Arena experiments, developer-owned evaluation means development checks on
 separate seeds and output paths. Official reserved evaluation runs through the

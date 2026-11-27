@@ -189,7 +189,8 @@ separate checks when setting up the project's Slurm execution workflow.
 ## 4. Continue With the Arena Quickstart
 
 From the Devlab, follow [Get started with Arena](../../docs/arena/getting-started.md#install)
-to install the CLI, configure models and secrets, and initialize a project.
+to install the CLI, configure the developer and judge agents and their secrets,
+and initialize a project.
 For the browser editor, set this before running the configuration commands:
 
 ```bash
@@ -204,5 +205,5 @@ through code-server's private port preview. See [Dashboard access](../../docs/ar
 
 Continue with [Run experiments](../../docs/arena/experiments.md). For Slurm execution,
 follow [Configure Slurm connections](../../docs/arena/slurm.md) and give your manager
-the setup prompt using `soperator-login` as the SSH alias. The developer verifies
-the cluster and records its settings before scaling up experiments.
+the setup prompt using `soperator-login` as the SSH alias. The manager verifies
+the cluster and records its settings itself, before experiments use it.

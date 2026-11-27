@@ -6,6 +6,10 @@ the user's execution rules and verified site facts, plus an updated project
 evaluation launcher when present. Keep reusable execution procedures in
 `run-slurm-cluster`; do not put a user's site settings in the bundled skill.
 
+In an Inventory Agent project, the manager runs this workflow itself. Do not
+create an Arena experiment or dispatch a developer for setup: every completed
+Develop run goes to official evaluation, which setup cannot satisfy.
+
 ## Required User Inputs
 
 Reuse answers already provided and ask for the missing information together:
@@ -122,7 +126,7 @@ evaluation will use this Slurm site, edit that launcher to apply the verified
 connection, storage, scheduler, and runtime settings. Preserve an explicit
 choice to keep official evaluation local or on another site, and record that
 choice in site memory. Do not leave evaluation running locally merely because
-the developer's cluster connection is already configured.
+the project's cluster connection is already configured.
 
 Inspect the existing launcher and its adapter before editing. Preserve unrelated
 customizations and the shared scenario, horizon, protocol, reserved seeds,

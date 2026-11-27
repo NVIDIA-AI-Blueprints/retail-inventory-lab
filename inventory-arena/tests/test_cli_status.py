@@ -56,17 +56,19 @@ def _configure_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config, "SUBAGENT_STORE", project_root / "subagents")
 
 
-def test_status_uses_localhost_for_wildcard_bind(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("host", "dashboard_url"),
+    [("0.0.0.0", "http://127.0.0.1:9123/"), ('"::"', "http://[::1]:9123/")],
+)
+def test_status_uses_loopback_for_wildcard_bind(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, host: str, dashboard_url: str,
+) -> None:
     """Browser and status URLs never use a wildcard bind address."""
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
-        """
-judge:
-  model:
-    url: https://example.test/v1
-    name: model
+        f"""
 api:
-  host: 0.0.0.0
+  host: {host}
   port: 9123
 subagents:
   developer:
@@ -82,7 +84,7 @@ subagents:
     monkeypatch.setattr(status, "urlopen", fake_urlopen)
     report = status._build_status_report()
 
-    assert report.dashboard_url == "http://127.0.0.1:9123/"
+    assert report.dashboard_url == dashboard_url
     assert report.healthy is True
     assert report.ready is True
 
@@ -95,10 +97,6 @@ def test_status_distinguishes_unready_from_unreachable(
     _configure_paths(monkeypatch, tmp_path)
     config.CONFIG_FILE.write_text(
         """
-judge:
-  model:
-    url: https://example.test/v1
-    name: model
 api:
   port: 9123
 subagents:

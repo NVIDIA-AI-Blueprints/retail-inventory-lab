@@ -1,4 +1,4 @@
 interface:
   display_name: "Run Slurm Cluster"
-  short_description: "Safely run developer-owned Slurm jobs"
-  default_prompt: "Use $run-slurm-cluster to prepare and run a minimally scoped developer job on Slurm."
+  short_description: "Set up Slurm access and run scoped cluster jobs"
+  default_prompt: "Use $run-slurm-cluster to set up this project's Slurm access, or to prepare and run a minimally scoped job on Slurm."

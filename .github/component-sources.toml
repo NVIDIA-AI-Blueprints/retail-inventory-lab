@@ -12,16 +12,6 @@ evidence = "https://github.com/NVIDIA/cuopt/blob/main/LICENSE"
 usage = "project init installs cuopt-install, cuopt-multi-objective-exploration, cuopt-numerical-optimization-api, cuopt-numerical-optimization-formulation, cuopt-routing-api-python, and cuopt-server-api-python from NVIDIA/cuopt via the skills CLI; skill contents are not bundled here."
 
 [[component]]
-owner = "NVIDIA"
-category = "Models & NIMs"
-name = "nvidia/nemotron-3-super-120b-a12b:free"
-version = "Provider alias; user-configurable"
-url = "https://openrouter.ai/nvidia/nemotron-3-super-120b-a12b:free"
-license = "NVIDIA Nemotron Open Model License"
-evidence = "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-nemotron-open-model-license/"
-usage = "Suggested judge API configuration; no model weights distributed. Users choose the deployed model/provider."
-
-[[component]]
 owner = "Third-Party"
 category = "GitHub"
 name = "uv"

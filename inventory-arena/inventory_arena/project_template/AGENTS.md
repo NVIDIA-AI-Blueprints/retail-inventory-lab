@@ -43,9 +43,10 @@ evaluation, follow the manager skill's delegation boundary for that work.
 - Developers must run native development evaluation before handoff: smoke checks
   and a matched parent or heuristic-baseline comparison at an appropriate budget.
   Use development seeds separate from the reserved official protocol and label
-  bounded checks. Hand off a frozen bundle and report; the judge then dispatches
-  official evaluation as managed code outside the developer job. Only the
-  official receipt supplies final Arena metrics.
+  bounded checks. Hand off a frozen bundle and report; Arena then runs
+  official evaluation as managed code outside the developer job, and a read-only
+  judge reviews the result. Only the official receipt supplies final Arena
+  metrics.
 - For Arena experiments, publish the final candidate at
   `<experiment.run_dir_path>/policy-bundle`, normally `runs/<slug>/policy-bundle`.
   Include `policy.py` defining `load_policy(bundle_dir)` and all inference assets;
@@ -58,12 +59,11 @@ evaluation, follow the manager skill's delegation boundary for that work.
 - The project's root `evaluation/` directory owns shared settings and protocol.
   Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL`
   as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
-  Read the actual script and protocol for project settings. The judge uses
-  `dispatch_experiment(experiment_id=..., subagent="evaluator")` after development
-  finishes. An optional `message` adds to the shared experiment conversation.
-  Workers and the judge receive that history; evaluation ignores its prose.
-  Do not select input paths or pass `thread_id`, scenario, protocol, or runtime
-  settings for evaluation.
+  Read the actual script and protocol for project settings. Arena runs
+  evaluation when development finishes, or when the experiment is moved to
+  `EVALUATE`. Workers and the judge receive the shared experiment conversation;
+  evaluation ignores its prose. Do not select input paths or pass scenario,
+  protocol, or runtime settings for evaluation.
 - The runner receives absolute run and source directories as its two arguments,
   also exposed as `ARENA_RUN_DIR` and `ARENA_SRC_DIR`. The supplied
   `ARENA_EVALUATION_REQUEST_ID` identifies the attempt. The script owns candidate
@@ -104,7 +104,8 @@ independently of Git boundaries. `project init` creates a tracked marker for
 empty projects. Run project commands within that directory or its descendants.
 `project update` adds missing evaluation files and preserves existing scripts
 and settings, including older files outside `evaluation/`. Migrate custom
-commands and any `evaluation.runner` override explicitly when adopting this layout.
+commands and any `subagents.evaluator.runner` override explicitly when adopting
+this layout.
 Existing project-owned scripts are preserved by init and update. Adapt an older
 launcher to the run/source directory arguments and documented environment
 explicitly; refreshing guidance does not migrate custom scripts.
@@ -124,5 +125,5 @@ Maintained upstream resources:
 - Example experiments: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/examples
 - Example configurations: https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/tree/main/examples/configs
 
-Never inspect or disclose secret values, and never edit experiment or subagent
-SQLite state directly. Use the owning Arena tools.
+Never inspect or disclose secret values, and never edit the experiment or
+subagent registry files under `.arena/` directly. Use the owning Arena tools.

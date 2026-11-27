@@ -1,0 +1,68 @@
+[
+  {
+    "status": "DRAFT",
+    "label": "Draft",
+    "description": "Plan the experiment goal, approach, evaluation criteria, and expected artifacts.",
+    "subagent": null,
+    "requires_evaluation": false,
+    "clears_results": true,
+    "resets_counters": true,
+    "terminal": false,
+    "tone": "neutral"
+  },
+  {
+    "status": "DEVELOP",
+    "label": "Develop",
+    "description": "Implement or train the approach described by the experiment plan.",
+    "subagent": "developer",
+    "requires_evaluation": false,
+    "clears_results": true,
+    "resets_counters": false,
+    "terminal": false,
+    "tone": "warning"
+  },
+  {
+    "status": "EVALUATE",
+    "label": "Evaluate",
+    "description": "Evaluate the frozen candidate with the configured runner and persist its results.",
+    "subagent": "evaluator",
+    "requires_evaluation": false,
+    "clears_results": true,
+    "resets_counters": false,
+    "terminal": false,
+    "tone": "info"
+  },
+  {
+    "status": "JUDGE",
+    "label": "Judge",
+    "description": "Review the evaluated candidate's integrity and evidence, then move it on or send it back.",
+    "subagent": "judge",
+    "requires_evaluation": true,
+    "clears_results": false,
+    "resets_counters": false,
+    "terminal": false,
+    "tone": "info"
+  },
+  {
+    "status": "SUCCESS",
+    "label": "Success",
+    "description": "Terminal state: the experiment goal was met and the final report is written.",
+    "subagent": null,
+    "requires_evaluation": true,
+    "clears_results": false,
+    "resets_counters": false,
+    "terminal": true,
+    "tone": "success"
+  },
+  {
+    "status": "FAIL",
+    "label": "Fail",
+    "description": "Terminal state: the experiment goal was not met and the final report is written.",
+    "subagent": null,
+    "requires_evaluation": false,
+    "clears_results": false,
+    "resets_counters": false,
+    "terminal": true,
+    "tone": "danger"
+  }
+]

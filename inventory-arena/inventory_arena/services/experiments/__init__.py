@@ -12,13 +12,13 @@ if TYPE_CHECKING:
         ExperimentActionRejectedError,
         ExperimentNotFoundError,
         ExperimentParentRequiredError,
-        InvalidExperimentTransitionError,
+        ExperimentServiceUnavailableError,
     )
     from .models import (
+        STAGES,
         Experiment,
         ExperimentStatus,
         ExperimentStatusDetail,
-        ExperimentSubagent,
     )
     from .service import ExperimentService
 
@@ -29,23 +29,23 @@ _EXPORT_MODULES = {
     "ExperimentNotFoundError": ".errors",
     "ExperimentParentRequiredError": ".errors",
     "ExperimentService": ".service",
+    "ExperimentServiceUnavailableError": ".errors",
     "ExperimentStatus": ".models",
     "ExperimentStatusDetail": ".models",
-    "ExperimentSubagent": ".models",
-    "InvalidExperimentTransitionError": ".errors",
+    "STAGES": ".models",
 }
 
 __all__ = [
+    "STAGES",
     "ConversationMessage",
     "Experiment",
     "ExperimentActionRejectedError",
     "ExperimentNotFoundError",
     "ExperimentParentRequiredError",
     "ExperimentService",
+    "ExperimentServiceUnavailableError",
     "ExperimentStatus",
     "ExperimentStatusDetail",
-    "ExperimentSubagent",
-    "InvalidExperimentTransitionError",
 ]
 
 

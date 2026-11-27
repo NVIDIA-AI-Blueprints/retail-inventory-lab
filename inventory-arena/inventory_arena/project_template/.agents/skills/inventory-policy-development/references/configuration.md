@@ -154,13 +154,12 @@ files into a real directory, with no symlinks in the handoff path or contents,
 including nested assets. Use the project's Git LFS rules when tracking binary
 files. Reload that folder as part of development validation.
 
-After the developer finishes, the judge calls
-`dispatch_experiment(experiment_id=..., subagent="evaluator")`. No input paths
+After the developer finishes, Arena runs official evaluation. No input paths
 or per-experiment official settings are accepted. Manager-issued development
-work uses the same tool with `subagent="developer"` and optional `message` and
-`thread_id`. Messages join the shared history received by workers and the judge;
-the evaluation backend ignores it. The developer does not dispatch official
-evaluation or finalize the experiment.
+work uses `move_experiment` to `DEVELOP` with an optional `message`. Messages
+join the shared history received by workers and the judge; the evaluation
+backend ignores it. The developer does not start official evaluation or finish
+the experiment.
 
 The project adapter hashes the evaluation directory and policy folder,
 excluding prior `eval/` outputs and caches. Arena invokes the project runner

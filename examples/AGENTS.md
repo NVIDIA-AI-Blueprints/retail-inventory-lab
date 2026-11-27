@@ -19,9 +19,10 @@ compare inventory policies. Run example commands from `examples/`.
 - Each developer must run native development evaluation before handoff: smoke
   checks and a matched parent or heuristic-baseline comparison at an appropriate
   budget. Use development seeds separate from the reserved official protocol
-  and label bounded checks. Hand off a frozen bundle and report; the judge then
-  dispatches official evaluation as managed code outside the developer job.
-  Only the official receipt supplies final Arena metrics.
+  and label bounded checks. Hand off a frozen bundle and report; Arena then
+  runs official evaluation as managed code outside the developer job, and a
+  read-only judge reviews the result. Only the official receipt supplies final
+  Arena metrics.
 - Arena's shared final evaluation lives in `evaluation/`: `run.sh`,
   `evaluate_inventory_lab.py`, `evaluation_contract.py`, and `protocol.yaml`.
   Keep its settings as constants in `run.sh`: scenario
@@ -36,10 +37,10 @@ compare inventory policies. Run example commands from `examples/`.
   the handoff and regular files inside it; symlinks are rejected even when
   their targets are inside this project. Export or copy all final assets into
   this folder and use the project's Git LFS rules for tracked binary files.
-  The judge uses `dispatch_experiment(experiment_id=..., subagent="evaluator")`
-  without choosing paths or passing `thread_id` or per-experiment settings.
-  An optional `message` adds to the shared conversation received by workers
-  and the judge; evaluation ignores its prose.
+  Arena runs evaluation when development finishes, or when the experiment is
+  moved to `EVALUATE`, without choosing paths or per-experiment settings. Move
+  messages add to the shared conversation received by workers and the judge;
+  evaluation ignores their prose.
   Each attempt keeps `evaluation.json`, `native/`, and `settings.json`
   in `policy-bundle/eval/<request-id>/`. Receipt `metadata.settings` records
   effective values and the protocol hash; input hashes identify the policy and

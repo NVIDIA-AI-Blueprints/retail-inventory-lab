@@ -7,8 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from inventory_arena.services.experiments.models import EvaluationResult
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
+from inventory_arena.services.subagents.backends.evaluation.contract import (
+    EvaluationRequest,
+    EvaluationResult,
+    parse_evaluation_metrics,
+)
 
 
 @pytest.mark.parametrize("runner", [[], [""], ["   "], ["bash", ""], ["bash", "bad\x00argument"]])
@@ -45,3 +48,28 @@ def test_experiment_result_leaves_other_fields_to_runner() -> None:
     )
 
     assert result.model_dump() == {"status": "complete", "request_id": "attempt", "metrics": {"score": 2}}
+
+
+def test_parse_evaluation_metrics_returns_the_metrics_of_a_matching_result() -> None:
+    """A complete result for the request yields its metrics as floats."""
+    metrics = parse_evaluation_metrics(
+        '{"status": "complete", "request_id": "attempt", "metrics": {"score": 2, "cost": 1.5}}', "attempt",
+    )
+
+    assert metrics == {"score": 2.0, "cost": 1.5}
+
+
+@pytest.mark.parametrize(
+    ("output", "reason"),
+    [
+        ("Evaluation finished.", "stdout is not a complete JSON evaluation result"),
+        ('{"status": "failed", "request_id": "attempt", "metrics": {}}', "status"),
+        ('{"status": "complete", "request_id": "attempt"}', "metrics: Field required"),
+        ('{"status": "complete", "request_id": "attempt", "metrics": {"score": true}}', "metrics.score"),
+        ('{"status": "complete", "request_id": "older", "metrics": {}}', "for request 'older', not 'attempt'"),
+    ],
+)
+def test_parse_evaluation_metrics_explains_invalid_results(output: str, reason: str) -> None:
+    """Anything but a complete, matching result with finite metrics is rejected with a short reason."""
+    with pytest.raises(ValueError, match=reason):
+        parse_evaluation_metrics(output, "attempt")

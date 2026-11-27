@@ -5,14 +5,8 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 from ...helpers import tool_response_json
-from .models import EXPERIMENT_JOB_ROLE_METADATA_KEY
 from .service import SubagentService
-
-if TYPE_CHECKING:
-    from ..inbox import JudgeInboxService
 
 _STATUS_ACTIVITY_LIMIT = 20
 
@@ -20,9 +14,8 @@ _STATUS_ACTIVITY_LIMIT = 20
 class SubagentOperations:
     """Expose subagent service behavior without binding it to one transport."""
 
-    def __init__(self, service: SubagentService, judge_inbox: JudgeInboxService) -> None:
+    def __init__(self, service: SubagentService) -> None:
         self._service: SubagentService = service
-        self._judge_inbox = judge_inbox
 
     async def list_subagents(self) -> str:
         """List configured subagents by name and backend type."""
@@ -71,10 +64,7 @@ class SubagentOperations:
         jobs: list[dict[str, object]] = []
         for job in self._service.list_jobs(alive_only=alive_only):
             payload = dict[str, object](job.model_dump(mode="json", exclude={"messages", "response"}))
-            payload["resumable"] = (
-                resumable.get(job.subagent, False)
-                and job.launch_metadata.get(EXPERIMENT_JOB_ROLE_METADATA_KEY) != "evaluator"
-            )
+            payload["resumable"] = resumable.get(job.subagent, False)
             jobs.append(payload)
         return tool_response_json(jobs)
 
@@ -88,12 +78,7 @@ class SubagentOperations:
         await self._service.resolve_permission(run_id, permission_id, option_id)
         return "success"
 
-    async def stop_subagent(
-        self,
-        subagent_name: str,
-        thread_id: str,
-    ) -> str:
-        """Stop a running subagent thread."""
-        await self._service.stop_thread(subagent_name, thread_id)
-        self._judge_inbox.clear_blocked_for_thread(thread_id)
+    async def stop_subagent(self, run_id: str) -> str:
+        """Stop a running subagent run."""
+        await self._service.stop_run(run_id)
         return "success"

@@ -7,12 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_arena.helpers import nested_get
 from inventory_arena.services.eventbus import ApplicationService, AssistantEvent, EventBus
 
 
@@ -102,44 +100,6 @@ def test_event_bus_logs_every_published_topic(caplog: pytest.LogCaptureFixture) 
 
     assert "Published event experiments.new" in caplog.text
     assert "do not log this" not in caplog.text
-
-
-def test_assistant_event_returns_text_payload_values() -> None:
-    """AssistantEvent normalizes optional text payload access."""
-    event = _ExperimentNew({"name": "baseline", "empty": "", "count": 1})
-
-    assert event.text_value("name") == "baseline"
-    assert event.text_value("empty", "fallback") == "fallback"
-    assert event.text_value("count") is None
-
-
-def test_nested_get_returns_nested_values() -> None:
-    """nested_get returns a value from a nested dictionary path."""
-    value = nested_get(
-        {"launch_metadata": {"experiment_id": "experiment-1"}},
-        ("launch_metadata", "experiment_id"),
-    )
-
-    assert value == "experiment-1"
-
-
-def test_nested_get_returns_none_for_missing_or_none_path() -> None:
-    """nested_get returns None when a path is absent."""
-    assert nested_get(None, ("launch_metadata", "experiment_id")) is None
-    assert nested_get({}, ("launch_metadata", "experiment_id")) is None
-    assert nested_get({"launch_metadata": {}}, ("launch_metadata", "experiment_id")) is None
-
-
-def test_nested_get_raises_for_non_dict_intermediate_value() -> None:
-    """nested_get raises a clear error when a nested value is not a dictionary."""
-    with pytest.raises(
-        ValueError,
-        match=re.escape(
-            "nested value at launch_metadata is not a dict as expected while looking for "
-            "launch_metadata.experiment_id"
-        ),
-    ):
-        nested_get({"launch_metadata": "bad"}, ("launch_metadata", "experiment_id"))
 
 
 def test_event_bus_fires_glob_listeners() -> None:

@@ -42,7 +42,7 @@ class ExperimentResultsChanged(AssistantEvent):
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.results-changed"
 
 
-class Stop(AssistantEvent):
-    """The experiment service has stopped."""
+class ExperimentBlocked(AssistantEvent):
+    """Automatic progression stopped in an experiment's stage until someone moves it."""
 
-    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.stop"
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.blocked"
