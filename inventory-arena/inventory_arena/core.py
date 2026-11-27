@@ -12,10 +12,12 @@ from dataclasses import dataclass, field
 from typing import Self
 
 from . import config
+from .services.api.agent_listener import AgentListenerAddress
 from .services.api.service import APIService
 from .services.eventbus import EventBus, Shutdown
 from .services.experiments import ExperimentService
 from .services.subagents import SubagentService
+from .services.subagents.sandbox.startup import prepare_sandboxes
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
 _LOGGER = logging.getLogger(__name__)
@@ -36,24 +38,37 @@ class Application:
     async def bootstrap(cls) -> Self:
         """Construct the Inventory Agent service runtime."""
         _LOGGER.info("Bootstrapping application.")
-        config.require_project_root()
+        project_root = config.require_project_root()
         runtime_config = config.get_config()
         event_bus = EventBus()
+        # The project's sandbox state lives under the agent root, keyed by the repository.
+        sandboxes = await prepare_sandboxes(
+            runtime_config,
+            repo_root=project_root,
+            project_state_dir=config.AGENT_ROOT / "projects" / config.REPO_KEY,
+        )
         subagent_service = SubagentService.from_config(
             runtime_config.subagents,
             event_bus=event_bus,
             arena_mcp_urls={"judge": runtime_config.api.local_url("/mcp-judge/")},
+            openshell=runtime_config.openshell,
+            sandbox=sandboxes.settings,
+            execution_status=sandboxes.status,
         )
         experiment_service = ExperimentService.from_config(
             experiment_config=runtime_config.experiments,
             subagents=subagent_service,
             event_bus=event_bus,
         )
+        listener = sandboxes.listener
         api_service = APIService.from_config(
             runtime_config.api,
             experiments=experiment_service,
             subagents=subagent_service,
             event_bus=event_bus,
+            agent_listener=(
+                AgentListenerAddress(host=listener.host, port=listener.port) if listener is not None else None
+            ),
         )
         _LOGGER.info("Application bootstrapped.")
         return cls(

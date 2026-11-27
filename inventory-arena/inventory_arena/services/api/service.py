@@ -122,13 +122,15 @@ class APIService(ApplicationService):
         experiments: ExperimentService,
         subagents: SubagentService,
         event_bus: EventBus,
+        agent_listener: AgentListenerAddress | None = None,
     ) -> APIService:
-        """Build the API service from validated configuration."""
+        """Build the API service from validated configuration; ``agent_listener`` adds the judge listener."""
         return cls(
             config=config,
             experiments=experiments,
             subagents=subagents,
             event_bus=event_bus,
+            agent_listener=agent_listener,
         )
 
     @override
@@ -323,6 +325,11 @@ class APIService(ApplicationService):
                 "experiment_id": experiment.id,
                 "artifacts_preserved": True,
             }
+
+        @app.get("/api/subagent-execution")
+        async def get_subagent_execution() -> dict[str, object]:
+            """Return where developer and judge runs execute; the Dashboard reads it on each refresh."""
+            return self._subagents.execution_summary()
 
         @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
         async def get_subagent_job(run_id: str) -> SubagentJobDetail:

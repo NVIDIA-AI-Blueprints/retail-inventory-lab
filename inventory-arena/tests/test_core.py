@@ -69,16 +69,33 @@ def test_bootstrap_wires_services_and_the_judge_endpoint(monkeypatch: pytest.Mon
     captured: dict[str, object] = {}
     services = {name: _FakeService(name, calls) for name in ("subagents", "experiments", "api")}
 
-    def fake_subagents(config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str]) -> _FakeService:
+    def fake_subagents(
+        config: object,
+        *,
+        event_bus: EventBus,
+        arena_mcp_urls: dict[str, str],
+        openshell: object,
+        sandbox: object,
+        execution_status: object,
+    ) -> _FakeService:
         captured["arena_mcp_urls"] = arena_mcp_urls
+        captured["sandbox_wiring"] = (openshell, sandbox, execution_status)
         return services["subagents"]
 
     def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 
-    def fake_api(config: object, *, experiments: object, subagents: object, event_bus: EventBus) -> _FakeService:
+    def fake_api(
+        config: object,
+        *,
+        experiments: object,
+        subagents: object,
+        event_bus: EventBus,
+        agent_listener: object,
+    ) -> _FakeService:
         captured["api"] = (experiments, subagents)
+        captured["agent_listener"] = agent_listener
         return services["api"]
 
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
@@ -91,6 +108,12 @@ def test_bootstrap_wires_services_and_the_judge_endpoint(monkeypatch: pytest.Mon
     assert captured["arena_mcp_urls"] == {"judge": f"http://{api.host}:{api.port}/mcp-judge/"}
     assert captured["experiment_subagents"] is application.subagent_service
     assert captured["api"] == (application.experiment_service, application.subagent_service)
+    # With no sandbox configured, the default switch is passed on and no listener is started.
+    openshell, sandbox, execution_status = captured["sandbox_wiring"]  # type: ignore[misc]
+    assert openshell is None
+    assert sandbox is None
+    assert execution_status is not None
+    assert captured["agent_listener"] is None
     assert calls == []
 
 

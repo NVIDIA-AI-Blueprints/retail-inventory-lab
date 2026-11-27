@@ -49,11 +49,17 @@ from .sandbox.errors import SandboxCleanupError, SandboxEnvironmentError, Sandbo
 from .sandbox.openshell import EXECUTABLE, OpenShellCli
 from .sandbox.run import SandboxRun
 from .sandbox.settings import SandboxLaunch, SandboxSettings
+from .sandbox.status import ExecutionStatus
 
 ARENA_TOKEN_HEADER = "X-Arena-Token"
 """HTTP header that carries an isolated run's Arena MCP credential."""
 
 _REDACTED = "[redacted]"
+
+
+def _status_reason(reason: str) -> str:
+    """Return the sentence the Dashboard shows for an environment reason code."""
+    return f"The OpenShell sandbox could not be used ({reason})."
 _REFUSAL_HINT = "Set openshell to auto or false to run this agent on the host."
 _RESUME_FALLBACK_NOTICE = "The previous session could not be resumed; replaying the bounded history."
 _CLEANUP_FAILURE = (
@@ -156,6 +162,7 @@ class SubagentJobRunner:
         sandbox: SandboxSettings | None = None,
         sandboxable: frozenset[str] = frozenset(),
         build_sandboxed_backend: BuildSandboxedBackend | None = None,
+        status: ExecutionStatus | None = None,
     ) -> None:
         self._get_job: GetSubagentJob = get_job
         self._experiment_jobs: ListExperimentJobs = experiment_jobs
@@ -167,6 +174,8 @@ class SubagentJobRunner:
         self._sandbox: SandboxSettings | None = sandbox
         self._sandboxable: frozenset[str] = sandboxable
         self._build_sandboxed_backend: BuildSandboxedBackend | None = build_sandboxed_backend
+        # What the Dashboard shows about where runs execute; each fallback, refusal, and sandboxed start updates it.
+        self._status: ExecutionStatus = status or ExecutionStatus(openshell=openshell, ready=False)
         # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
         self._credentials: dict[str, str] = {}
         # The task of each run that has not finished yet.
@@ -255,6 +264,7 @@ class SubagentJobRunner:
     def _refuse(self, job: SubagentJob, reason: str) -> BackendObserved:
         """Fail a run that the sandbox setting refuses; the stage blocks with this first line."""
         _LOGGER.warning("Subagent job %s refused: OpenShell sandbox unavailable (%s).", job.run_id, reason)
+        self._status.note_refused(_status_reason(reason))
         message = (
             f"The {job.subagent} session could not start: OpenShell sandbox unavailable ({reason}): {_REFUSAL_HINT}"
         )
@@ -266,6 +276,7 @@ class SubagentJobRunner:
         Only a run that created a sandbox has an execution record to correct; a run
         that never reached a sandbox keeps its host job record unchanged.
         """
+        self._status.note_fallback(_status_reason(reason))
         current = self._get_job(job.run_id).launch_metadata.get("execution")
         if isinstance(current, dict) and current.get("mode") == "sandbox":
             execution: dict[str, object] = {**current, "mode": "host", "fallback": reason}
@@ -274,6 +285,7 @@ class SubagentJobRunner:
     def _fall_back(self, job: SubagentJob, reason: str) -> None:
         """Log and record that a run executes on the host because its sandbox was unavailable."""
         _LOGGER.warning("Subagent job %s runs on the host: OpenShell sandbox unavailable (%s).", job.run_id, reason)
+        self._status.note_fallback(_status_reason(reason))
         _ = self._update_lifecycle(
             job.run_id, RunNotice(f"Ran on the host: OpenShell sandbox unavailable ({reason})."),
         )
@@ -318,6 +330,7 @@ class SubagentJobRunner:
             job.run_id, ExecutionRecorded({"mode": "sandbox", "sandbox": sandbox.name, "cleanup": "pending"}),
         )
         await sandbox.create()
+        self._status.note_sandboxed()
         if self._build_sandboxed_backend is None:
             raise RuntimeError("a sandboxed run needs a backend factory")
         backend = self._build_sandboxed_backend(sandbox.launch())

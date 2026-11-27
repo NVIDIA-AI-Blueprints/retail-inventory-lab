@@ -25,7 +25,7 @@ from .activity import ACTIVITY_PAGE_SIZE, RunActivity
 from .backends import SubagentBackend, SubagentStatus, build_sandboxed_subagent_backend, build_subagent_backends
 from .backends.protocol import SubagentTurnState
 from .errors import SubagentDispatchRefusedError, SubagentNotConnectedError, SubagentPermissionError
-from .events import JobCancelled, JobEnd, JobScheduled, JobStart
+from .events import ExecutionChanged, JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     SessionOptions,
@@ -53,6 +53,7 @@ from .sandbox.errors import SandboxCleanupError
 from .sandbox.lifecycle import delete_and_verify, sweep_project_sandboxes
 from .sandbox.openshell import EXECUTABLE, CliError, CliNotFound, OpenShellCli
 from .sandbox.settings import SandboxLaunch, SandboxSettings
+from .sandbox.status import ExecutionStatus
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVITY_LOG_DIR = "activity"
@@ -83,6 +84,7 @@ class SubagentService(ApplicationService):
         arena_mcp_urls: Mapping[str, str] | None = None,
         openshell: OpenShellSetting = False,
         sandbox: SandboxSettings | None = None,
+        execution_status: ExecutionStatus | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
 
@@ -92,6 +94,9 @@ class SubagentService(ApplicationService):
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
         self._sandbox: SandboxSettings | None = sandbox
+        # Where runs execute, as the Dashboard shows it; every change is published as an event.
+        self._execution: ExecutionStatus = execution_status or ExecutionStatus(openshell=openshell, ready=False)
+        self._execution.on_change = self._publish_execution
         # Each sandboxed run's own agent backend, by run ID. Only the service and the run's task know it.
         self._run_backends: dict[str, SubagentBackend] = {}
 
@@ -107,6 +112,7 @@ class SubagentService(ApplicationService):
             sandbox=sandbox,
             sandboxable=frozenset(name for name, backend in self._backends.items() if backend.type == "acp"),
             build_sandboxed_backend=self._build_sandboxed_backend,
+            status=self._execution,
         )
         self._reconciler: SubagentServiceReconciler = SubagentServiceReconciler(
             backends=self._backends,
@@ -140,6 +146,7 @@ class SubagentService(ApplicationService):
         arena_mcp_urls: Mapping[str, str] | None = None,
         openshell: OpenShellSetting = False,
         sandbox: SandboxSettings | None = None,
+        execution_status: ExecutionStatus | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path.
 
@@ -160,7 +167,17 @@ class SubagentService(ApplicationService):
             arena_mcp_urls=arena_mcp_urls,
             openshell=openshell,
             sandbox=sandbox,
+            execution_status=execution_status,
         )
+
+    def execution_summary(self) -> dict[str, object]:
+        """Return where developer and judge runs execute, in the shape the Dashboard reads."""
+        return self._execution.summary()
+
+    def _publish_execution(self) -> None:
+        """Publish the execution summary after it changed, so open Dashboards refresh the indicator."""
+        if self._event_bus is not None:
+            ExecutionChanged(self.execution_summary()).publish(self._event_bus)
 
     @override
     async def reconcile(self) -> None:

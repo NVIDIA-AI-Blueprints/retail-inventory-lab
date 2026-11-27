@@ -57,6 +57,10 @@ class _ApiSubagents(FakeSubagents):
         self.activity: dict[str, list[SubagentActivity]] = {}
         self.permission_resolution: tuple[str, str, str] | None = None
 
+    def execution_summary(self) -> dict[str, object]:
+        """Report that every agent runs on the host, as an Arena without sandboxes does."""
+        return {"state": "host", "openshell_version": None, "checked_at": None, "agents": []}
+
     def list_job_activity(self, run_id: str, *, before: int | None = None, limit: int = 100) -> list[SubagentActivity]:
         """Return one page of captured activity for one job."""
         if limit < 1:
@@ -201,6 +205,17 @@ def test_api_rejects_permission_choices_for_an_evaluation_run(tmp_path: Path) ->
 
     assert response.status_code == 409
     assert "no permission request" in response.json()["detail"]
+
+
+def test_api_serves_where_agents_execute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The execution route returns the summary the Dashboard reads, unchanged."""
+    service, _ = _api_service(tmp_path, monkeypatch)
+
+    with TestClient(service.app) as client:
+        response = client.get("/api/subagent-execution")
+
+    assert response.status_code == 200
+    assert response.json() == {"state": "host", "openshell_version": None, "checked_at": None, "agents": []}
 
 
 def test_api_moves_experiments_between_columns(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -34,6 +34,12 @@ class JobStart(AssistantEvent):
     topic: ClassVar[str] = f"{_EVENT_DOMAIN}.job-start"
 
 
+class ExecutionChanged(AssistantEvent):
+    """Where developer and judge runs execute changed; the payload is the execution summary."""
+
+    topic: ClassVar[str] = f"{_EVENT_DOMAIN}.execution-changed"
+
+
 class JobActivity(AssistantEvent):
     """A subagent emitted live activity for an active job."""
 
