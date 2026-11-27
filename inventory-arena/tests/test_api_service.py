@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -137,6 +138,9 @@ def test_api_serves_the_dashboard_and_both_mcp_endpoints(tmp_path: Path, monkeyp
         assert dashboard.status_code == 200 and "Arena Experiments" in dashboard.text
         assert all(page.status_code == 200 for page in pages)
         assert script.status_code == 200 and client.get("/metrics.js").status_code == 200
+        # A module that the Dashboard imports and Arena does not serve stops the whole script from loading.
+        modules = re.findall(r'from "\./([\w-]+\.js)"', script.text)
+        assert "sandbox.js" in modules and all(client.get(f"/{name}").status_code == 200 for name in modules)
         assert 'new EventSource(appUrl("events"))' in script.text
         assert 'fetchJson("/api/' not in script.text
         assert {"/mcp", "/mcp-judge"} <= mounts

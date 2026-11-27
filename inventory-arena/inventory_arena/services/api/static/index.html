@@ -127,6 +127,100 @@ SPDX-License-Identifier: Apache-2.0
       @media (prefers-reduced-motion: reduce) {
         .blocked-toast { animation: none; }
       }
+      /* Agent sandbox indicator: a Live-style dot and label, in a pill when something needs attention, and a panel. */
+      .sandbox-indicator {
+        --sandbox-dot: #76b900;
+        --sandbox-text: #64748b;
+        --sandbox-surface: transparent;
+        --sandbox-edge: transparent;
+        position: relative;
+        flex: 0 0 auto;
+      }
+      .dark .sandbox-indicator { --sandbox-text: #94a3b8; }
+      .sandbox-indicator[data-tone="warning"] { --sandbox-dot: #d97706; --sandbox-text: #b45309; --sandbox-surface: #fffbeb; --sandbox-edge: rgb(217 119 6 / 0.35); }
+      .sandbox-indicator[data-tone="danger"] { --sandbox-dot: #dc2626; --sandbox-text: #b91c1c; --sandbox-surface: #fef2f2; --sandbox-edge: rgb(239 68 68 / 0.35); }
+      .dark .sandbox-indicator[data-tone="warning"] { --sandbox-dot: #f59e0b; --sandbox-text: #fcd34d; --sandbox-surface: rgb(245 158 11 / 0.15); --sandbox-edge: rgb(245 158 11 / 0.4); }
+      .dark .sandbox-indicator[data-tone="danger"] { --sandbox-dot: #ef4444; --sandbox-text: #fca5a5; --sandbox-surface: rgb(239 68 68 / 0.15); --sandbox-edge: rgb(239 68 68 / 0.4); }
+      .sandbox-indicator__button {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.125rem 0.5rem;
+        border: 1px solid var(--sandbox-edge);
+        border-radius: 999px;
+        background: var(--sandbox-surface);
+        color: var(--sandbox-text);
+        cursor: pointer;
+        font-size: 0.75rem;
+        line-height: 1rem;
+        white-space: nowrap;
+      }
+      .sandbox-indicator__button:hover { border-color: var(--sandbox-dot); }
+      .sandbox-indicator__dot {
+        width: 0.5rem;
+        height: 0.5rem;
+        flex: 0 0 auto;
+        border-radius: 999px;
+        background: var(--sandbox-dot);
+      }
+      /* A triangle, not color alone, marks a warning or a refusal. */
+      .sandbox-indicator:is([data-tone="warning"], [data-tone="danger"]) .sandbox-indicator__dot {
+        width: 0.625rem;
+        height: 0.625rem;
+        border-radius: 0;
+        clip-path: polygon(50% 0, 100% 100%, 0 100%);
+      }
+      .sandbox-indicator__panel {
+        position: absolute;
+        z-index: 40;
+        top: calc(100% + 0.5rem);
+        right: 0;
+        width: min(23rem, calc(100vw - 2rem));
+        padding: 0.875rem 1rem;
+        border: 1px solid #e2e8f0;
+        border-radius: 0.75rem;
+        background: #fff;
+        box-shadow: 0 12px 30px rgb(15 23 42 / 0.18);
+        color: #1e1e1e;
+        font-size: 0.75rem;
+        line-height: 1.125rem;
+        text-align: left;
+      }
+      .dark .sandbox-indicator__panel {
+        border-color: rgb(255 255 255 / 0.12);
+        background: #1e1e1e;
+        box-shadow: 0 12px 30px rgb(0 0 0 / 0.45);
+        color: #f8fafc;
+      }
+      .sandbox-indicator__headline { margin: 0; font-weight: 600; }
+      .sandbox-indicator__agents { display: grid; gap: 0.625rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+      .sandbox-agent { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); column-gap: 0.75rem; row-gap: 0.125rem; }
+      .sandbox-agent__name { font-weight: 600; }
+      .sandbox-agent__mode { display: flex; align-items: center; gap: 0.375rem; }
+      .sandbox-agent__mode::before { content: ""; width: 0.5rem; height: 0.5rem; flex: 0 0 auto; border-radius: 999px; background: #94a3b8; }
+      .sandbox-agent[data-state="sandboxed"] .sandbox-agent__mode::before { background: #76b900; }
+      .sandbox-agent[data-state="fallback"] .sandbox-agent__mode::before { background: #d97706; }
+      .sandbox-agent[data-state="unavailable"] .sandbox-agent__mode::before { background: #dc2626; }
+      .sandbox-agent__detail { grid-column: 2; overflow-wrap: anywhere; color: #64748b; }
+      .sandbox-indicator__checked { margin: 0.75rem 0 0; color: #64748b; }
+      .sandbox-indicator__checked:empty { display: none; }
+      .dark .sandbox-agent__detail,
+      .dark .sandbox-indicator__checked { color: #94a3b8; }
+      /* Beside Live, Theme, and Refresh the header has no room for the label in a narrow window, least of all while Live
+         reads Reconnecting. The indicator keeps its dot or triangle; its words stay for the panel and screen readers. */
+      @media (max-width: 959px) {
+        .sandbox-indicator [data-sandbox-label] {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          margin: -1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+          white-space: nowrap;
+        }
+        .sandbox-indicator__button { gap: 0; padding: 0.25rem 0.375rem; }
+        .sandbox-indicator[data-tone="success"] .sandbox-indicator__button { border-color: rgb(148 163 184 / 0.45); }
+      }
       body.kanban-active,
       body.lineage-active {
         display: flex;
@@ -633,9 +727,16 @@ SPDX-License-Identifier: Apache-2.0
         .metric-evolution-view-layout { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(10rem, 35%); }
         #leaderboard-view > div:first-child { grid-template-columns: 1fr; }
         body > header > div { gap: 1rem; overflow: hidden; }
-        body > header > div > a > span:last-child,
-        body > header > div > div:last-child { display: none; }
+        body > header > div > a > span:last-child { display: none; }
+        /* Live, the theme switch, and Refresh have no room here. The sandbox indicator stays, so that a warning is not
+           lost, and so does its announcer, which display: none would take away from screen readers. The cluster is
+           positioned so that the announcer, which is out of the flow, is clipped with it and cannot widen the page. */
+        body > header > div > div:last-child { position: relative; }
+        body > header > div > div:last-child > :not(.sandbox-indicator):not(#sandbox-announcer) { display: none; }
         body > header nav { gap: 1.25rem; }
+        /* The header clips what overflows it, so the panel is fixed below the header and does not hang from the
+           indicator. */
+        .sandbox-indicator__panel { position: fixed; top: 3.75rem; right: 1rem; }
       }
     </style>
     <script
@@ -665,6 +766,25 @@ SPDX-License-Identifier: Apache-2.0
           <a class="nav-tab" href="./metric-evolution" data-route="metric-evolution" data-view="evolution">Metrics</a>
         </nav>
         <div class="ml-auto flex items-center gap-3">
+          <div id="sandbox-indicator" class="sandbox-indicator" data-tone="success" hidden>
+            <button
+              class="sandbox-indicator__button"
+              type="button"
+              title="Agent sandbox details"
+              aria-expanded="false"
+              aria-controls="sandbox-panel"
+              data-sandbox-toggle
+            >
+              <span class="sandbox-indicator__dot" aria-hidden="true"></span>
+              <span data-sandbox-label>Sandboxed</span>
+            </button>
+            <div id="sandbox-panel" class="sandbox-indicator__panel" role="group" aria-labelledby="sandbox-headline" hidden data-sandbox-panel>
+              <p id="sandbox-headline" class="sandbox-indicator__headline" data-sandbox-headline></p>
+              <ul class="sandbox-indicator__agents" role="list" aria-label="Agent execution" data-sandbox-agents></ul>
+              <p class="sandbox-indicator__checked" data-sandbox-checked></p>
+            </div>
+          </div>
+          <span id="sandbox-announcer" class="sr-only" role="status" aria-live="polite"></span>
           <span class="hidden items-center gap-2 text-xs text-slate-500 sm:flex dark:text-slate-400">
             <span id="connection-dot" class="h-2 w-2 rounded-full bg-slate-400"></span>
             <span id="connection-label" role="status" aria-live="polite">Connecting</span>

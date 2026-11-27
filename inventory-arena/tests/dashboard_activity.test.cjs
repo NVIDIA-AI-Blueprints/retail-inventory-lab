@@ -365,6 +365,25 @@ test("an older page merged underneath keeps newer tool and permission states", a
   assert.doesNotMatch(view.html(), /data-load-earlier-activity|not retained/);
 });
 
+test("an Arena notice about where the run executes is labelled and stands out from the agent's updates", async () => {
+  const notice = "OpenShell is installed but unusable (<gateway> unreachable); this run executes on the host without a sandbox.";
+  const view = harness({
+    [RUN_ID]: { status: "RUNNING", activity: [entry(1, { kind: "notice", message: notice }), entry(2)] },
+  });
+  await view.context.showJobDetail(RUN_ID);
+
+  const [first, second] = view.html().split(/<li\b/).slice(1);
+  assert.match(first, /data-activity-sequence="1"/);
+  assert.match(first, />Notice</);
+  assert.match(first, /bg-amber-500/);
+  assert.match(first, /text-amber-700 dark:text-amber-300/);
+  assert.ok(first.includes(notice.replace("<gateway>", "&lt;gateway&gt;")), "the message is shown, escaped");
+  assert.match(second, /data-activity-sequence="2"/);
+  assert.match(second, />Assistant</);
+  assert.match(second, /bg-nvidia/);
+  assert.doesNotMatch(second, /amber/);
+});
+
 test("permission requests without tool calls are resolved by their permission ID", () => {
   const view = harness({});
   const request = entry(4, {

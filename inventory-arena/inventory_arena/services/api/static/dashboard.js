@@ -4,6 +4,7 @@
 import { confirmAction } from "./confirmation.js";
 import { attachExperimentBoard, canMoveExperiment } from "./board.js";
 import { requestMove } from "./move.js";
+import { attachSandboxIndicator } from "./sandbox.js";
 
 const metrics = window.DashboardMetrics;
 
@@ -56,6 +57,7 @@ const REFRESH_EVENTS = [
   "subagents.job-start",
   "subagents.job-end",
   "subagents.job-cancelled",
+  "subagents.execution-changed",
 ];
 
 const state = {
@@ -79,6 +81,9 @@ const state = {
   conversationDrafts: {},
   expandedConversationMessages: new Set(),
   submittingMessageFor: null,
+  // The sandbox indicator is read apart from the board: the newest request made, and the newest one shown.
+  executionRequested: 0,
+  executionShown: 0,
 };
 
 let boardControls;
@@ -109,6 +114,14 @@ const viewTitle = document.querySelector("#view-title");
 
 const escapeHtml = metrics.escapeHtml;
 
+// Shown only while agents are sandboxed or a sandbox they need is unusable; installs without OpenShell see nothing.
+const sandboxIndicator = attachSandboxIndicator({
+  root: document.querySelector("#sandbox-indicator"),
+  announcer: document.querySelector("#sandbox-announcer"),
+  escapeHtml,
+  relativeTime: checkedAge,
+});
+
 function formatDate(value) {
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
 }
@@ -132,6 +145,18 @@ function relativeTime(value) {
     return formatDate(value);
   }
   return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(duration, unit);
+}
+
+// How long ago Arena last checked the sandbox, for the indicator's footer: relative for under a week, the date after
+// that. A check can be that old, since a healthy sandbox is checked again only when a run starts. This is not
+// relativeTime, which divides a count of days by the week limit once more and so reads ten days as "yesterday"; that
+// output is on the experiment cards, so it changes only as a change of its own.
+function checkedAge(value) {
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
+  if (Math.abs(seconds) >= 7 * 86400) return formatDate(value);
+  const [unit, length] = [["day", 86400], ["hour", 3600], ["minute", 60]]
+    .find(([, size]) => Math.abs(seconds) >= size) ?? ["second", 1];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(Math.trunc(seconds / length), unit);
 }
 
 function toneClass(tone) {
@@ -181,6 +206,7 @@ function activityKindLabel(kind) {
     progress: "Progress",
     tool: "Tool",
     permission: "Permission",
+    notice: "Notice",
   }[kind] ?? "Activity";
 }
 
@@ -297,11 +323,13 @@ function renderActivityItem(item, live) {
   const permissionActions = item.kind === "permission" && item.tool_status === "pending" && live
     ? renderPermissionChoices(item)
     : "";
+  // Arena's own notes, such as a run that fell back to the host, stand out from what the agent reported.
+  const notice = item.kind === "notice";
   return `
     <li data-activity-sequence="${escapeHtml(item.sequence)}" class="relative border-l border-slate-200 pb-4 pl-4 last:pb-0 dark:border-white/10">
-      <span class="absolute -left-1 top-1 h-2 w-2 rounded-full bg-nvidia"></span>
+      <span class="absolute -left-1 top-1 h-2 w-2 rounded-full ${notice ? "bg-amber-500" : "bg-nvidia"}"></span>
       <div class="flex flex-wrap items-center gap-2">
-        <span class="text-[10px] font-semibold uppercase tracking-wide text-slate-400">${escapeHtml(activityKindLabel(item.kind))}</span>
+        <span class="text-[10px] font-semibold uppercase tracking-wide ${notice ? "text-amber-700 dark:text-amber-300" : "text-slate-400"}">${escapeHtml(activityKindLabel(item.kind))}</span>
         ${status}
         <time class="text-[10px] text-slate-400">${escapeHtml(new Date(item.created_at).toLocaleTimeString())}</time>
       </div>
@@ -1425,7 +1453,8 @@ async function fetchJson(url, options = undefined) {
     const detail = body.detail;
     const message = typeof detail === "string" ? detail
       : detail?.error ?? (Array.isArray(detail) ? detail.map((item) => item.msg).join("; ") : null);
-    throw new Error(message ?? `Request failed: ${response.status}`);
+    // A caller that takes one status as an answer, such as an older Arena's 404, reads it from the error.
+    throw Object.assign(new Error(message ?? `Request failed: ${response.status}`), { status: response.status });
   }
   return response.json();
 }
@@ -1599,6 +1628,9 @@ async function loadEarlierJobActivity() {
 async function refresh() {
   refreshButton.setAttribute("loading", "");
   error.classList.add("hidden");
+  // Not awaited: the indicator is auxiliary, so the board never waits for it and its faults never fail a refresh. A
+  // fault is logged rather than left as an unhandled rejection.
+  refreshSandboxIndicator().catch((failure) => console.error("The sandbox indicator failed to update.", failure));
   try {
     const [definitions, statuses, experiments] = await Promise.all([
       fetchJson(appUrl("api/experiment-metrics")),
@@ -1623,6 +1655,32 @@ async function refresh() {
   } finally {
     refreshButton.removeAttribute("loading");
   }
+}
+
+// An Arena without the execution route, as before OpenShell support, runs every agent on the host.
+const NO_EXECUTION_ROUTE = { state: "host" };
+const EXECUTION_TIMEOUT_MS = 10000;
+
+/**
+ * Read where agents execute and show it. This is separate from the board's requests, so that a slow, failing, or
+ * missing route never delays or fails a refresh, and a summary that arrives after a newer one never replaces it.
+ */
+async function refreshSandboxIndicator() {
+  const request = ++state.executionRequested;
+  let summary;
+  try {
+    // A browser without AbortSignal.timeout waits without a limit, which is still no worse than the board's requests.
+    const signal = AbortSignal.timeout?.(EXECUTION_TIMEOUT_MS);
+    summary = await fetchJson(appUrl("api/subagent-execution"), { signal });
+  } catch (failure) {
+    // A 404 is an answer: this Arena reports nothing, so a state shown earlier no longer holds. Any other failure,
+    // a busy or restarting Arena for one, says nothing about where agents run, so the indicator keeps what it shows.
+    if (failure?.status !== 404) return;
+    summary = NO_EXECUTION_ROUTE;
+  }
+  if (request < state.executionShown) return;
+  state.executionShown = request;
+  sandboxIndicator.update(summary);
 }
 
 function scheduleRefresh() {

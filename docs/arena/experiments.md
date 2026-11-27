@@ -91,6 +91,31 @@ conditional value at risk (CVaR). Only experiments that finish in **Success**
 with recorded metrics are ranked and plotted. A blocked card shows its stage
 and reason, and Arena raises a notification when an experiment is blocked.
 
+An indicator to the left of **Live** in the header shows where the developer and
+judge run when
+[OpenShell sandboxes](https://docs.nvidia.com/openshell/latest/how-it-works/sandboxes/overview)
+are involved. Select it to see each agent's mode, the image and gateway of its
+sandbox, the reason behind a warning, the OpenShell version, and when Arena last
+checked. Evaluation always runs on the host, and the panel says so.
+
+| Indicator | What it means |
+| --- | --- |
+| None | OpenShell is not involved: `openshell` is `false`, or it is `auto`, the default, and OpenShell is not installed. Agents run on the host. Nothing is shown either until Arena has reported, or when an older Arena cannot report. |
+| **Sandboxed**, green dot | The developer and judge run in OpenShell sandboxes. |
+| **Partly sandboxed**, amber pill | Some agents run in sandboxes and the rest run on the host **without a sandbox**. The developer and judge follow the one `openshell` setting, so Arena reports this only when something unexpected makes them differ. The panel shows which agent runs where. |
+| **Sandbox unavailable**, amber pill | `openshell` is `auto`, the default, and OpenShell is installed but unusable, for example because its gateway is down. Agents run on the host **without a sandbox**. |
+| **Sandbox required**, red pill | `openshell` is `true`, and a sandbox cannot be provided, for example because OpenShell is not installed or its gateway is down. Arena refuses agent runs, and their stage blocks with the reason. |
+
+Fix the reason in the panel to restore sandboxing, or set the top-level
+`openshell` option in Arena's configuration to `false` to run on the host on
+purpose. After a refusal, retry the stage as described in
+[permissions and recovery](operations.md#permissions-and-recovery).
+In windows narrower than 960 pixels the indicator shows only its dot or
+triangle, and its words stay in the panel and for screen readers. Below 768
+pixels the header hides **Live**, the theme switch, and **Refresh**, but keeps
+the indicator, until the window is about 400 pixels wide and the navigation
+leaves no room for it.
+
 Drag a card to another column, or onto its own column to retry a blocked stage.
 Moves to Develop, Evaluate, and Judge start that column's subagent and accept an
 optional message; moves to Draft, Success, and Fail ask for confirmation. Every

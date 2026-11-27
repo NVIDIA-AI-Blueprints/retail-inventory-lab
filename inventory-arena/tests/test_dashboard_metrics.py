@@ -13,16 +13,29 @@ import pytest
 
 from inventory_arena.services.experiments.service import experiment_statuses
 
+# Every Node behavior test file, in a fixed order, so that a new one runs without being added to a list.
+DASHBOARD_TESTS = sorted(path.name for path in Path(__file__).parent.glob("dashboard_*.test.cjs"))
+# The files that exist today. Discovery cannot notice a file that is renamed or dropped, which would stop its tests
+# without a failure, so each one is named here. A new file needs no entry, and a removed one is removed here too.
+KNOWN_DASHBOARD_TESTS = {
+    "dashboard_activity.test.cjs",
+    "dashboard_board.test.cjs",
+    "dashboard_confirmation.test.cjs",
+    "dashboard_evaluation.test.cjs",
+    "dashboard_metrics.test.cjs",
+    "dashboard_move.test.cjs",
+    "dashboard_sandbox.test.cjs",
+}
 
-@pytest.mark.parametrize(
-    "filename",
-    [
-        "dashboard_metrics.test.cjs", "dashboard_confirmation.test.cjs", "dashboard_evaluation.test.cjs",
-        "dashboard_move.test.cjs", "dashboard_board.test.cjs", "dashboard_activity.test.cjs",
-    ],
-)
+
+def test_dashboard_javascript_tests_are_found() -> None:
+    """Discovery finds every known test file; an empty list would skip the parametrized test below, not fail it."""
+    assert set(DASHBOARD_TESTS) >= KNOWN_DASHBOARD_TESTS
+
+
+@pytest.mark.parametrize("filename", DASHBOARD_TESTS)
 def test_dashboard_javascript(filename: str) -> None:
-    """Dashboard rendering and action confirmations pass their Node behavior tests."""
+    """Dashboard rendering, actions, and the sandbox indicator pass their Node behavior tests."""
     test_path = Path(__file__).with_name(filename)
 
     completed = subprocess.run(
