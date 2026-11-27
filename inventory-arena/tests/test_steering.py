@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -173,3 +174,44 @@ def test_failed_delivery_is_explained_by_an_arena_notice(tmp_path: Path, status:
     notices = [m for m in service.get_messages(experiment_id) if m.author == "arena"]
     assert notices[-1].id == f"steering:{message.id}" and "Because." in notices[-1].content
     assert len(subagents.steered) == 1
+
+
+def _live_backend(*args: str) -> ACPSubagentBackend:
+    agent = Path(__file__).with_name("steering_agent.py")
+    return ACPSubagentBackend(
+        name="developer",
+        config=ACPSubagentConfig(type="acp", command=sys.executable, args=[str(agent), *args]),
+        description="Developer",
+    )
+
+
+def test_steering_a_real_acp_process_ends_its_running_turn() -> None:
+    """Over a real stdio connection, a steer reaches the running prompt, and a late one is refused."""
+
+    async def run_test() -> None:
+        backend = _live_backend()
+        try:
+            thread = await backend.new()
+            assert backend.supports_steering()
+            turn = asyncio.create_task(backend.prompt(thread, "work"))
+            await asyncio.sleep(0.5)  # Let the agent's prompt start.
+            assert (await backend.steer(thread, "Change course.")).status is SteeringStatus.INJECTED
+            assert (await asyncio.wait_for(turn, 10)).state == "completed"
+            assert (await backend.steer(thread, "Too late.")).status is SteeringStatus.NOT_DELIVERED
+        finally:
+            await backend.close()
+
+    asyncio.run(run_test())
+
+
+def test_a_real_acp_process_without_the_flag_is_not_steered() -> None:
+    async def run_test() -> None:
+        backend = _live_backend("--no-steering")
+        try:
+            thread = await backend.new()
+            assert not backend.supports_steering()
+            assert (await backend.steer(thread, "Hi")).status is SteeringStatus.UNSUPPORTED
+        finally:
+            await backend.close()
+
+    asyncio.run(run_test())
