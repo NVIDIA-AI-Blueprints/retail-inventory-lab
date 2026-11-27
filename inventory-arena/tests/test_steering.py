@@ -352,7 +352,9 @@ def test_message_sent_while_a_move_or_block_holds_the_lock_is_only_logged(tmp_pa
 
     async def scenario() -> None:
         async with service._lock(experiment_id):
-            await service.send_message(experiment_id, "Hello.")
+            # A send that waited for this lock would never return, because the test holds it.
+            async with asyncio.timeout(5):
+                await service.send_message(experiment_id, "Hello.")
 
     asyncio.run(scenario())
 
