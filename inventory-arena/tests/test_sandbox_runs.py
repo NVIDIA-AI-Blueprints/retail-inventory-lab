@@ -18,7 +18,7 @@ import os
 import socket
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -457,10 +457,11 @@ def test_auto_without_the_cli_runs_quietly_on_the_host(base: Path, caplog: pytes
 def test_auto_with_an_incomplete_sandbox_falls_back_with_a_warning_and_a_notice(
     base: Path, fake_openshell: FakeOpenShell, caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Auto runs the job on the host, logs one warning, and records the fallback as a notice in the run's activity."""
+    """Auto runs an image-configured but incomplete sandbox on the host, with one warning and a notice."""
 
     async def scenario() -> None:
-        service, host_developer, _ = _service(base, openshell="auto", sandbox=None)
+        incomplete = replace(_sandbox(base), providers=())
+        service, host_developer, _ = _service(base, openshell="auto", sandbox=incomplete)
         job = _dispatch(service, "developer")
         ended = await _ended(service, job.run_id)
 
@@ -478,6 +479,31 @@ def test_auto_with_an_incomplete_sandbox_falls_back_with_a_warning_and_a_notice(
     with caplog.at_level(logging.WARNING):
         asyncio.run(scenario())
     assert caplog.text.count("runs on the host") == 1
+
+
+@pytest.mark.parametrize("unconfigured", ["no-sandbox", "no-image"])
+def test_auto_without_a_sandbox_image_runs_quietly_on_the_host_with_the_cli(
+    base: Path, fake_openshell: FakeOpenShell, caplog: pytest.LogCaptureFixture, unconfigured: str,
+) -> None:
+    """With the CLI present and no image set, auto runs on the host with no warning, no notice, and no create call."""
+    sandbox = None if unconfigured == "no-sandbox" else replace(_sandbox(base), image=None)
+
+    async def scenario() -> None:
+        service, host_developer, _ = _service(base, openshell="auto", sandbox=sandbox)
+        job = _dispatch(service, "developer")
+        ended = await _ended(service, job.run_id)
+
+        assert ended.status is SubagentJobStatus.DONE
+        assert host_developer.invoked == [job.run_id]
+        assert "execution" not in ended.launch_metadata
+        assert _notices(service, job.run_id) == []
+        assert fake_openshell.calls("create") == []
+        await service.stop_all()
+
+    with caplog.at_level(logging.DEBUG):
+        asyncio.run(scenario())
+    above_debug = [record for record in caplog.records if record.levelno > logging.DEBUG]
+    assert [record.getMessage() for record in above_debug if "host" in record.getMessage()] == []
 
 
 def test_true_without_the_cli_refuses_the_run_with_the_fixed_first_line(base: Path) -> None:
@@ -571,6 +597,40 @@ def test_a_sandboxed_developer_run_creates_runs_and_verifies_deletion(
     asyncio.run(scenario())
 
 
+def test_a_very_long_repository_name_still_labels_and_creates_the_sandbox(
+    base: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
+) -> None:
+    """The label carries the 16-hex project digest, so a repository name over 63 characters cannot fail labelling."""
+    long_root = base / ("very-long-repository-name-" + "x" * 50)
+    (long_root / "runs" / "a").mkdir(parents=True)
+    (long_root / "src" / "a").mkdir(parents=True)
+    project = inventory_config.project_digest(long_root)
+    assert len(long_root.name) > 63
+
+    async def scenario() -> None:
+        host_developer = _HostBackend("developer")
+        service = SubagentService(
+            backends={"developer": host_developer, "judge": _HostBackend("judge")},
+            registry=Registry(base / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
+            workspace_root=long_root,
+            arena_mcp_urls={"judge": HOST_JUDGE_URL},
+            openshell=True,
+            sandbox=replace(_sandbox(base), project=project),
+        )
+        job = _dispatch(service, "developer")
+        ended = await _ended(service, job.run_id)
+
+        assert ended.status is SubagentJobStatus.DONE, ended.response
+        (create,) = fake_openshell.calls("create")
+        labels = {create[i + 1] for i, token in enumerate(create) if token == "--label"}
+        assert f"{PROJECT_LABEL}={project}" in labels
+        assert all(len(label.split("=", 1)[1]) <= 63 for label in labels)
+        assert not any(long_root.name in label for label in labels)
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
 def test_the_developer_mount_plan_policy_and_exec_argv_are_exact(
     base: Path, repo: Path, agent_root: Path, fake_openshell: FakeOpenShell, launches: _Launches,
 ) -> None:
@@ -598,7 +658,7 @@ def test_the_developer_mount_plan_policy_and_exec_argv_are_exact(
             },
         ]
         policy = fake_openshell.policy(name)
-        assert policy["network_policies"] == {}
+        assert set(policy["network_policies"]) == {"package_registries"}
         assert policy["landlock"] == {"compatibility": "hard_requirement"}
         assert str(repo / "runs" / "a") in policy["filesystem_policy"]["read_write"]
         assert str(repo) in policy["filesystem_policy"]["read_only"]

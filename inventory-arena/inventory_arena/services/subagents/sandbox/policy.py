@@ -10,9 +10,17 @@ The judge alone gets one Arena endpoint, the bridge listener at its exact
 ``/mcp-judge/`` path, with the methods the streamable-HTTP transport uses.
 The developer gets no Arena endpoint.
 
+Both roles also get the package registries on port 443 (the npm registry and
+PyPI, with its file host), with GET and HEAD on any path. The agent adapters
+are launched with ``npx -y``, and coding work needs packages, so these hosts are
+allowed for the developer and the judge alike. The consequence is that a sandboxed
+agent can download any package from these registries, and that is accepted.
+
 Unverified: that OpenShell matches ``protocol: rest`` rules on the exact path
-as written here, and that the endpoint host and port are reachable from the
-sandbox. Nothing was validated against a running sandbox.
+as written here, that the glob path ``/**`` matches every path on a registry,
+that the endpoint hosts and port are reachable from the sandbox, and that the
+registries serve the packages these adapters need over these rules. Nothing was
+validated against a running sandbox or the real registries.
 """
 
 from __future__ import annotations
@@ -30,6 +38,11 @@ from .mounts import Mount, Role
 JUDGE_ENDPOINT_PATH = "/mcp-judge/"
 ARENA_NETWORK_POLICY = "arena_mcp"
 ENDPOINT_METHODS = ("DELETE", "GET", "POST")
+PACKAGE_REGISTRY_NETWORK_POLICY = "package_registries"
+PACKAGE_REGISTRY_HOSTS = ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org")
+PACKAGE_REGISTRY_PORT = 443
+PACKAGE_REGISTRY_METHODS = ("GET", "HEAD")
+PACKAGE_REGISTRY_PATH = "/**"
 SYSTEM_READ_ONLY_PATHS = (
     "/bin",
     "/dev/random",
@@ -79,12 +92,14 @@ def build_policy(
     gid: int,
     binaries: Sequence[str] = ("/**",),
     device_paths: Sequence[str] = (),
+    package_registries: Sequence[str] = PACKAGE_REGISTRY_HOSTS,
 ) -> GeneratedPolicy:
     """Return the policy for one run as YAML text and its hash.
 
     The judge requires a listener and the developer forbids one. Filesystem lists
     are the system defaults, the mount targets (writable or read-only), and the
     ``device_paths`` the run needs writable, such as GPU device nodes.
+    ``package_registries`` are the hosts, on port 443, that both roles may reach.
     """
     if role == "judge" and listener is None:
         raise ValueError("the judge policy needs the Arena listener")
@@ -102,7 +117,26 @@ def build_policy(
         raise ValueError("device paths must be absolute paths without NUL characters")
     read_only = sorted({*SYSTEM_READ_ONLY_PATHS, *(str(m.target) for m in mounts if m.read_only)})
     read_write = sorted({*SYSTEM_READ_WRITE_PATHS, *device_paths, *(str(m.target) for m in mounts if not m.read_only)})
-    network: dict[str, object] = {}
+    if not package_registries or any(not host or "/" in host or ":" in host for host in package_registries):
+        raise ValueError("package registries must be bare host names")
+    network: dict[str, object] = {
+        PACKAGE_REGISTRY_NETWORK_POLICY: {
+            "endpoints": [
+                {
+                    "host": host,
+                    "port": PACKAGE_REGISTRY_PORT,
+                    "protocol": "rest",
+                    "enforcement": "enforce",
+                    "rules": [
+                        {"allow": {"method": method, "path": PACKAGE_REGISTRY_PATH}}
+                        for method in PACKAGE_REGISTRY_METHODS
+                    ],
+                }
+                for host in package_registries
+            ],
+            "binaries": [{"path": binary} for binary in binaries],
+        }
+    }
     if listener is not None:
         _check_listener(listener)
         network[ARENA_NETWORK_POLICY] = {

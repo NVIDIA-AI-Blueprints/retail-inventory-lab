@@ -23,7 +23,9 @@ class SandboxSettings:
     that holds each run's scratch directory, the judge's fresh state, and the
     developer's retained state. ``listener`` is the judge listener's address on
     the Docker bridge, required for judge runs. ``device_dir`` is where GPU
-    device nodes are looked up; it is ``/dev`` except in tests.
+    device nodes are looked up; it is ``/dev`` except in tests. ``project`` is the
+    16-hex project digest from ``config.project_digest``, which labels sandboxes;
+    the readable repository name is never a label value.
     """
 
     image: str | None

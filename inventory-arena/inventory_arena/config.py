@@ -654,12 +654,17 @@ def require_project_root() -> Path:
     return REPO_ROOT
 
 
+def project_digest(repo_root: Path) -> str:
+    """Return the 16-hex digest that identifies a repository path, independent of its name."""
+    resolved = repo_root.expanduser().resolve()
+    return sha256(os.fsencode(resolved)).hexdigest()[:16]
+
+
 def _repo_key(repo_root: Path) -> str:
     """Return a readable, deterministic key for a repository path."""
     resolved = repo_root.expanduser().resolve()
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", resolved.name).strip("-") or "repository"
-    digest = sha256(os.fsencode(resolved)).hexdigest()[:16]
-    return f"{name}-{digest}"
+    return f"{name}-{project_digest(resolved)}"
 
 
 REPO_KEY = _repo_key(REPO_ROOT)

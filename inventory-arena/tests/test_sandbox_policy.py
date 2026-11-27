@@ -57,10 +57,20 @@ def _developer(**overrides: Any) -> Any:
     return build_policy(**values)
 
 
+REGISTRY_RULES = [
+    {"allow": {"method": "GET", "path": "/**"}},
+    {"allow": {"method": "HEAD", "path": "/**"}},
+]
+REGISTRY_ENDPOINTS = [
+    {"host": host, "port": 443, "protocol": "rest", "enforcement": "enforce", "rules": REGISTRY_RULES}
+    for host in ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org")
+]
+
+
 def test_judge_policy_allows_only_the_mcp_judge_path_on_the_listener() -> None:
     policy = _judge()
     document = yaml.safe_load(policy.text)
-    assert list(document["network_policies"]) == ["arena_mcp"]
+    assert set(document["network_policies"]) == {"arena_mcp", "package_registries"}
     entry = document["network_policies"]["arena_mcp"]
     assert entry["endpoints"] == [
         {
@@ -83,9 +93,24 @@ def test_judge_policy_allows_only_the_mcp_judge_path_on_the_listener() -> None:
 def test_developer_policy_has_no_arena_endpoint() -> None:
     policy = _developer()
     document = yaml.safe_load(policy.text)
-    assert document["network_policies"] == {}
+    assert set(document["network_policies"]) == {"package_registries"}
     assert "mcp" not in policy.text
     assert "172.17" not in policy.text
+
+
+@pytest.mark.parametrize("build", [_developer, _judge])
+def test_both_roles_reach_only_the_package_registries_on_443(build: Any) -> None:
+    """Both roles may download packages from npm and PyPI on port 443 with GET and HEAD, and nothing else."""
+    document = yaml.safe_load(build().text)
+    registries = document["network_policies"]["package_registries"]
+    assert registries["endpoints"] == REGISTRY_ENDPOINTS
+    assert registries["binaries"] == [{"path": "/**"}]
+
+
+def test_registry_rules_never_allow_writes() -> None:
+    """A registry endpoint allows reads only, so a sandboxed agent cannot publish to a registry."""
+    methods = {rule["allow"]["method"] for endpoint in REGISTRY_ENDPOINTS for rule in endpoint["rules"]}
+    assert methods == {"GET", "HEAD"}
 
 
 def test_policy_is_deny_by_default_with_fixed_landlock_and_process_sections() -> None:
@@ -135,10 +160,17 @@ def test_hash_is_the_sha256_of_the_exact_text_and_is_stable() -> None:
         {"gid": 1001},
         {"binaries": ("/usr/bin/codex-acp",)},
         {"mounts": JUDGE_MOUNTS[:2]},
+        {"package_registries": ("registry.npmjs.org", "pypi.org")},
+        {"package_registries": ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org", "example.com")},
     ],
 )
 def test_hash_changes_with_every_input(change: dict[str, Any]) -> None:
     assert _judge(**change).sha256 != _judge().sha256
+
+
+@pytest.mark.parametrize("change", [{"package_registries": ("pypi.org",)}])
+def test_developer_hash_changes_with_the_registry_set(change: dict[str, Any]) -> None:
+    assert _developer(**change).sha256 != _developer().sha256
 
 
 def test_developer_and_judge_hashes_differ() -> None:
@@ -160,6 +192,11 @@ def test_developer_and_judge_hashes_differ() -> None:
         ({"providers": ("bad name",)}, "provider"),
         ({"binaries": ("codex-acp",)}, "absolute"),
         ({"binaries": ()}, "absolute"),
+        ({"package_registries": ()}, "bare host names"),
+        ({"package_registries": ("https://pypi.org",)}, "bare host names"),
+        ({"package_registries": ("pypi.org/simple",)}, "bare host names"),
+        ({"package_registries": ("pypi.org:443",)}, "bare host names"),
+        ({"package_registries": ("",)}, "bare host names"),
     ],
 )
 def test_judge_inputs_are_validated(overrides: dict[str, Any], message: str) -> None:

@@ -37,6 +37,7 @@ from .backends import SubagentBackend, SubagentMcpServer, SubagentSessionContext
 from .errors import SubagentNotConnectedError
 from .models import SubagentJob, SubagentJobStatus
 from .sandbox.decision import (
+    REASON_NOT_CONFIGURED,
     REASON_RUN_PATHS_INVALID,
     ExecutionDecision,
     ExecutionMode,
@@ -229,6 +230,8 @@ class SubagentJobRunner:
                 _LOGGER.exception("Subagent job %s failed in its sandbox.", job.run_id)
                 failure = f"The {job.subagent} session could not start: {exc}"
                 return BackendObserved(SubagentJobStatus.FAIL, response=failure)
+        if decision.reason == REASON_NOT_CONFIGURED:
+            _LOGGER.debug("Subagent job %s runs on the host: no sandbox image is configured.", job.run_id)
         if decision.fallback:
             self._fall_back(job, decision.reason)
         try:
@@ -239,10 +242,12 @@ class SubagentJobRunner:
 
     def _decide(self, job: SubagentJob) -> ExecutionDecision:
         """Return where a job runs, from the setting, the CLI on PATH, and the subagent's sandbox settings."""
+        configured = self._sandbox is not None and self._sandbox.image is not None
         complete = self._sandbox is not None and self._sandbox.complete_for(job.subagent)
         return decide_execution(
             self._openshell,
             cli_available=shutil.which(EXECUTABLE) is not None,
+            sandbox_configured=configured,
             sandbox_complete=complete,
             sandboxable=job.subagent in self._sandboxable,
         )
