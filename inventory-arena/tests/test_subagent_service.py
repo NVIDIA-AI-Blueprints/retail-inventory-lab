@@ -2062,6 +2062,18 @@ def test_steer_run_sends_nothing_to_a_run_that_has_not_started_its_turn(tmp_path
     asyncio.run(scenario())
 
 
+def test_steer_run_sends_nothing_before_the_turn_is_submitted(tmp_path: Path) -> None:
+    """A run whose session is open but whose turn is not submitted yet has nothing to steer."""
+    backend = _FakeBackend()
+    registry = _registry(tmp_path / "jobs")
+    job = _save_job(registry, thread_id="thread-1", status=SubagentJobStatus.RUNNING, submission_started=False)
+    service = SubagentService(backends={"developer": backend}, registry=registry)
+
+    result = asyncio.run(service.steer_run(job.run_id, "Too early."))
+
+    assert result.status is SteeringStatus.UNSUPPORTED and backend.steered == []
+
+
 def test_steer_run_reports_a_backend_failure_as_unconfirmed_without_its_text(tmp_path: Path) -> None:
     """The error is logged, and the explanation stays a fixed sentence because it reaches the conversation."""
 

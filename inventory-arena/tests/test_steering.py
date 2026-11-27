@@ -164,7 +164,8 @@ def test_a_request_that_gets_no_answer_is_unconfirmed_after_the_timeout(monkeypa
     monkeypatch.setattr(acp_backend, "_STEERING_TIMEOUT_SECONDS", 0.05)
     backend, connection = _backend(_HANG, meta=_SUPPORTED)
 
-    result = asyncio.run(backend.steer(_THREAD, "Hi"))
+    # Without the timeout the request would wait forever, so the test bounds it and fails instead of hanging.
+    result = asyncio.run(asyncio.wait_for(backend.steer(_THREAD, "Hi"), 5))
 
     assert result.status is SteeringStatus.UNCONFIRMED and len(connection.calls) == 1
 
@@ -180,8 +181,8 @@ def test_a_cancelled_steering_request_propagates_the_cancellation() -> None:
 @pytest.mark.parametrize(
     "response",
     [
-        RequestError.invalid_params({"path": "/home/secret/project", "reason": "secret"}),
-        RequestError.internal_error({"stack": "secret traceback"}),
+        RequestError(-32602, "secret message", {"path": "/home/secret/project", "reason": "secret"}),
+        RequestError(-32603, "secret traceback"),
         {"outcome": "failed", "reason": "secret reason"},
         {"outcome": "secret outcome"},
     ],
