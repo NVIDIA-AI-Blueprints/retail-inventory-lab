@@ -1018,8 +1018,10 @@ function renderConversation(activity) {
   const messages = [...(activity.messages ?? [])]
     .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
   const rendered = messages.map((message) => renderConversationMessage(message));
-  // Arena lists jobs oldest first; live ones follow the final messages as placeholders.
-  for (const job of activity.jobs.filter((item) => LIVE_JOB_STATUSES.includes(item.status))) {
+  // Older Arena servers grouped jobs by role. Merge those lists into the same oldest-first order.
+  const jobs = activity.jobs ?? [...(activity.developer_jobs ?? []), ...(activity.evaluator_jobs ?? [])]
+    .sort((left, right) => new Date(left.created_at) - new Date(right.created_at));
+  for (const job of jobs.filter((item) => LIVE_JOB_STATUSES.includes(item.status))) {
     rendered.push(renderConversationMessage({
       author: job.subagent,
       content: job.status === "WAITING" ? "Waiting for approval…" : job.status === "PENDING" ? "Queued…" : "Working…",

@@ -260,6 +260,26 @@ test("conversation shows active evaluation and preserves run details", async () 
   assert.equal(requests[1], "/proxy/8081/api/subagent-jobs/evaluation%2Frun%201");
 });
 
+test("opening a policy from a server with separate job lists shows messages and live runs in order", async () => {
+  const { context } = detailHarness({
+    experiment,
+    messages: [{ id: "result", author: "judge", content: "Reviewed the policy." }],
+    developer_jobs: [
+      { run_id: "finished", subagent: "developer", status: "DONE", created_at: "2026-11-18T00:00:00Z" },
+      { run_id: "queued", subagent: "developer", status: "PENDING", created_at: "2026-11-18T00:02:00Z" },
+    ],
+    evaluator_jobs: [
+      { run_id: "evaluating", subagent: "evaluator", status: "RUNNING", created_at: "2026-11-18T00:01:00Z" },
+    ],
+  });
+
+  await context.showExperimentDetail(experiment.id);
+
+  const html = context.detailContent.innerHTML;
+  assert.match(html, /Reviewed the policy\.[\s\S]*data-job-run-id="evaluating"[\s\S]*data-job-run-id="queued"/);
+  assert.doesNotMatch(html, /data-job-run-id="finished"/);
+});
+
 test("conversation orders final messages, labels authors, and escapes their contents", async () => {
   const { context } = detailHarness({
     experiment,
