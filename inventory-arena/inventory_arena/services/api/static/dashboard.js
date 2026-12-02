@@ -4,6 +4,7 @@
 import { confirmAction } from "./confirmation.js";
 import { attachExperimentBoard, canMoveExperiment } from "./board.js";
 import { requestMove } from "./move.js";
+import { describeColumn } from "./sandbox.js";
 
 const metrics = window.DashboardMetrics;
 
@@ -14,6 +15,19 @@ const TONE_CLASSES = {
   success: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
   danger: "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300",
 };
+
+const ICON_TONE_CLASSES = {
+  neutral: "text-slate-400 dark:text-slate-500",
+  warning: "text-amber-600 dark:text-amber-400",
+  success: "text-emerald-600 dark:text-emerald-400",
+  danger: "text-red-600 dark:text-red-400",
+};
+
+// A shield, with a check when the column's agent is sandboxed and struck through when it is not.
+const SHIELD_ICON = (sandboxed) => `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
+  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M12 3 5 6v5c0 4.4 3 8.3 7 9.6 4-1.3 7-5.2 7-9.6V6z"/>${sandboxed ? '<path d="m9 12 2 2 4-4"/>' : '<path d="M4 4l16 16"/>'}
+</svg>`;
 
 const ACTIVITY_TONE_CLASSES = {
   running: "bg-nvidia/15 text-nvidia-dark dark:bg-nvidia/15 dark:text-nvidia",
@@ -63,6 +77,8 @@ const state = {
   definitions: [],
   statuses: [],
   experiments: [],
+  // Where each agent runs, from GET /api/subagent-execution; null until it is read.
+  sandbox: null,
   selectedExperimentId: null,
   selectedActivity: null,
   selectedJobId: null,
@@ -518,7 +534,10 @@ function renderKanban() {
       <section class="kanban-column ${collapsed ? "kanban-column--collapsed" : ""} min-h-[24rem] rounded-xl bg-slate-100/80 p-3 dark:bg-white/[0.035]" data-drop-status="${escapeHtml(status.status)}" data-drop-label="${escapeHtml(status.label)}" aria-labelledby="${escapeHtml(status.status)}-heading">
         <header class="mb-3 px-1 pb-1">
           <div class="flex items-center justify-between gap-2">
-            <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
+            <div class="flex min-w-0 items-center gap-1.5">
+              <span class="inline-flex" data-column-sandbox="${escapeHtml(status.subagent ?? "")}" role="img" hidden></span>
+              <h2 id="${escapeHtml(status.status)}-heading" class="text-sm font-semibold">${escapeHtml(status.label)}</h2>
+            </div>
             <span class="grid min-w-6 place-items-center rounded-full bg-white px-1.5 py-0.5 text-[11px] font-semibold text-slate-500 shadow-sm dark:bg-white/10 dark:text-slate-300">${experiments.length}</span>
             <button type="button" class="kanban-toggle" data-kanban-toggle="${escapeHtml(status.status)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? "Expand" : "Collapse"} ${escapeHtml(status.label)} column" title="${collapsed ? "Expand" : "Collapse"} column">${collapsed ? "›" : "‹"}</button>
           </div>
@@ -527,6 +546,7 @@ function renderKanban() {
         <div class="flex flex-col gap-3">${cards}</div>
       </section>`;
   }).join("");
+  paintColumnSandbox();
 }
 
 function toggleKanbanColumn(status) {
@@ -1602,9 +1622,32 @@ async function loadEarlierJobActivity() {
   updateJobActivityContent({ prepended });
 }
 
+// Where agents run is decided when Arena starts; reading it on each refresh follows a restart. A failed read keeps
+// what is shown, and the board never waits for it.
+function refreshSandboxSummary() {
+  fetchJson(appUrl("api/subagent-execution")).then((summary) => {
+    state.sandbox = summary;
+    paintColumnSandbox();
+  }, () => {});
+}
+
+// Each column's icon follows the summary; the board and the summary load independently, so both repaint it.
+function paintColumnSandbox() {
+  for (const icon of board.querySelectorAll("[data-column-sandbox]")) {
+    const view = describeColumn(state.sandbox, icon.dataset.columnSandbox);
+    icon.hidden = view === null;
+    if (view === null) continue;
+    icon.className = `inline-flex ${ICON_TONE_CLASSES[view.tone] ?? ICON_TONE_CLASSES.neutral}`;
+    icon.innerHTML = SHIELD_ICON(view.sandboxed);
+    icon.title = view.title;
+    icon.setAttribute("aria-label", `${view.label}: ${view.title}`);
+  }
+}
+
 async function refresh() {
   refreshButton.setAttribute("loading", "");
   error.classList.add("hidden");
+  refreshSandboxSummary();
   try {
     const [definitions, statuses, experiments] = await Promise.all([
       fetchJson(appUrl("api/experiment-metrics")),

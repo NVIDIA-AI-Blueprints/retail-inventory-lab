@@ -102,13 +102,8 @@ boundaries.
 The nearest ancestor containing `.arena/` determines the Arena project root,
 independently of Git boundaries. `project init` creates a tracked marker for
 empty projects. Run project commands within that directory or its descendants.
-`project update` adds missing evaluation files and preserves existing scripts
-and settings, including older files outside `evaluation/`. Migrate custom
-commands and any `subagents.evaluator.runner` override explicitly when adopting
-this layout.
-Existing project-owned scripts are preserved by init and update. Adapt an older
-launcher to the run/source directory arguments and documented environment
-explicitly; refreshing guidance does not migrate custom scripts.
+`project update` adds missing evaluation files; init and update preserve
+existing project-owned scripts and settings.
 
 For an Arena experiment with slug `<slug>`:
 

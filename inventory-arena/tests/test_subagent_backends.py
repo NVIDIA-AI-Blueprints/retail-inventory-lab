@@ -10,6 +10,7 @@ import os
 import signal
 import sys
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal
@@ -51,13 +52,43 @@ from inventory_arena.services.subagents import (
     SubagentJob,
     SubagentJobStatus,
     SubagentMcpServer,
-    SubagentNotConnectedError,
     SubagentReconciliationAction,
     SubagentService,
     SubagentSessionContext,
+    SubagentTurnResult,
     build_subagent_backend,
     build_subagent_backends,
 )
+from inventory_arena.services.subagents.backends.acp.backend import _Adapter
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+
+
+class _NoProcess:
+    """The process of a fake connection: there is nothing to stop."""
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+
+@dataclass(slots=True)
+class _AttachedBackend(ACPSubagentBackend):
+    """An ACP backend whose every adapter talks to one fake connection instead of an agent process."""
+
+    connection: Any = None
+    init_response: InitializeResponse | None = None
+
+    async def _start(self) -> _Adapter:
+        return _Adapter(process_context=_NoProcess(), conn=self.connection, init_response=self.init_response)
+
+
+async def _open_and_prompt(backend: ACPSubagentBackend, message: str) -> SubagentTurnResult:
+    """Open a session, as the runner does before a turn, and prompt it."""
+    return await backend.prompt(await backend.new(), message)
+
+
+def _adapter(connection: object = None) -> _Adapter:
+    """Return an adapter around a fake connection."""
+    return _Adapter(process_context=_NoProcess(), conn=connection)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -81,7 +112,7 @@ def test_build_subagent_backend_selects_the_backend_from_the_config_type(config:
         assert (backend.type, backend.resumable) == ("process", False)
     else:
         assert isinstance(backend, ACPSubagentBackend)
-        assert backend.type == "acp"
+        assert backend.type == "acp" and backend.executor is None
         assert backend.resumable is config.resumable
     assert set(build_subagent_backends({"stage-worker": config}, {"stage-worker": "Do stage work"})) == {
         "stage-worker"
@@ -376,7 +407,7 @@ def test_acp_process_starts_in_isolated_session(monkeypatch: pytest.MonkeyPatch)
         stopped.append((stopped_process, connection.closed))
 
     monkeypatch.setattr(acp_process_module.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
-    monkeypatch.setattr(acp_process_module, "connect_to_agent", lambda *_args: connection)
+    monkeypatch.setattr(acp_process_module, "connect_to_agent", lambda *_args, **_kwargs: connection)
     monkeypatch.setattr(acp_process_module, "_stop_process", record_stop)
 
     async def run_process() -> None:
@@ -485,8 +516,7 @@ def test_acp_backend_launches_through_mocked_process(monkeypatch: pytest.MonkeyP
     asyncio.run(run_backend())
 
     assert process_context.exited
-    assert backend._process_context is None
-    assert backend._conn is None
+    assert backend._adapters == {}
 
 
 def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -528,13 +558,12 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
     )
 
     with pytest.raises(SubagentNotConnectedError) as exc_info:
-        asyncio.run(backend._ensure_connected())
+        asyncio.run(backend.new())
 
     assert "ACP initialization failed for subagent developer: initialization failed" in str(exc_info.value)
     assert "ACP subprocess stderr:\nnpm error package not found" in str(exc_info.value)
     assert process_context.exited
-    assert backend._process_context is None
-    assert backend._conn is None
+    assert backend._adapters == {}
 
 
 def test_acp_backend_request_error_includes_protocol_data_and_stderr() -> None:
@@ -544,9 +573,10 @@ def test_acp_backend_request_error_includes_protocol_data_and_stderr() -> None:
         config=ACPSubagentConfig(type="acp", command="codex-acp"),
         description="Developer agent",
     )
-    backend._stderr_chunks.append("codex adapter failed to start a turn\n")
+    adapter = _adapter()
+    adapter.stderr_chunks.append("codex adapter failed to start a turn\n")
 
-    message = backend._error_message("prompt", RequestError.internal_error({"cause": "model unavailable"}))
+    message = backend._error_message(adapter, "prompt", RequestError.internal_error({"cause": "model unavailable"}))
 
     assert "ACP prompt failed for subagent developer: Internal error (code -32603)" in message
     assert "ACP error data: {'cause': 'model unavailable'}" in message
@@ -579,7 +609,7 @@ def test_acp_backend_applies_configured_model() -> None:
     )
     connection = FakeConnection()
 
-    asyncio.run(backend._configure_session(connection, "session-1", read_only=False))  # type: ignore[arg-type]
+    asyncio.run(backend._configure_session(_adapter(connection), "session-1", read_only=False))
 
     assert connection.requests == [{"config_id": "codex_model", "session_id": "session-1", "value": "gpt-5.4"}]
 
@@ -592,7 +622,7 @@ def test_read_only_sessions_use_the_agents_read_only_mode_when_it_has_one(
     backend = _session_backend(session_mode="auto")
     backend.config.read_only_mode = read_only_mode
     connection = _SessionConnection()
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
     async def open_sessions() -> None:
         await backend.new(SubagentSessionContext(read_only=True))
@@ -602,6 +632,40 @@ def test_read_only_sessions_use_the_agents_read_only_mode_when_it_has_one(
 
     modes = [params["mode_id"] for method, params in connection.requests if method == "session/set_mode"]
     assert modes == [expected, expected]
+
+
+def test_a_sandboxed_agent_runs_every_session_in_its_sandbox_mode() -> None:
+    """Through an executor, read-only and other sessions use the sandbox mode; on the host they keep their modes."""
+
+    async def executor(*_args: object, **_kwargs: object) -> Any:
+        raise AssertionError("the attached backend starts no process")
+
+    def modes(*, sandboxed: bool) -> tuple[list[str], dict[str, str]]:
+        backend = _session_backend(session_mode="agent")
+        backend.config.read_only_mode = "read-only"
+        backend.config.sandbox_mode = "agent-full-access"
+        backend.executor = executor if sandboxed else None
+        connection = _SessionConnection()
+        backend.connection = connection
+
+        async def open_sessions() -> None:
+            await backend.new(SubagentSessionContext(read_only=True))
+            await backend.resume("saved-session")
+
+        asyncio.run(open_sessions())
+        chosen = [params["mode_id"] for method, params in connection.requests if method == "session/set_mode"]
+        return chosen, backend._process_env()
+
+    sandboxed, sandboxed_env = modes(sandboxed=True)
+    assert sandboxed == ["agent-full-access", "agent-full-access"]
+    assert sandboxed_env["INITIAL_AGENT_MODE"] == "agent-full-access"
+    host, host_env = modes(sandboxed=False)
+    assert host == ["read-only", "agent"] and host_env["INITIAL_AGENT_MODE"] == "agent"
+    # The presets fix their unrestricted modes for a sandbox.
+    assert CodexSubagentConfig().sandbox_mode == "agent-full-access"
+    assert ClaudeCodeSubagentConfig().sandbox_mode == "bypassPermissions"
+    with pytest.raises(ValueError):
+        CodexSubagentConfig(sandbox_mode="read-only")
 
 
 def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
@@ -628,7 +692,8 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
             self.requests.append((kwargs["session_id"], kwargs["mode_id"]))
             return object()
 
-    backend = ACPSubagentBackend(
+    connection = FakeConnection()
+    backend = _AttachedBackend(
         name="developer",
         config=ACPSubagentConfig(
             type="acp",
@@ -636,11 +701,8 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
             session_mode="auto",
         ),
         description="Developer agent",
-    )
-    connection = FakeConnection()
-    backend._conn = connection  # type: ignore[assignment]
-    backend._init_response = InitializeResponse(
-        protocol_version=1, agent_capabilities=AgentCapabilities(load_session=True),
+        connection=connection,
+        init_response=InitializeResponse(protocol_version=1, agent_capabilities=AgentCapabilities(load_session=True)),
     )
 
     async def configure_sessions() -> None:
@@ -674,8 +736,8 @@ def _session_backend(
     http_mcp: bool = True,
     load_session: bool = True,
 ) -> ACPSubagentBackend:
-    """Create a connected backend whose agent advertises the given capabilities."""
-    backend = ACPSubagentBackend(
+    """Create a backend whose agents advertise the given capabilities; tests set its fake connection."""
+    return _AttachedBackend(
         name="judge",
         config=ACPSubagentConfig(
             type="acp",
@@ -684,16 +746,15 @@ def _session_backend(
             permission_policy=permission_policy,
         ),
         description="Judge",
-    )
-    backend._init_response = InitializeResponse(
-        protocol_version=1,
-        agent_capabilities=AgentCapabilities(
-            load_session=load_session,
-            mcp_capabilities=McpCapabilities(http=http_mcp),
-            session_capabilities=session_capabilities or SessionCapabilities(delete=SessionDeleteCapabilities()),
+        init_response=InitializeResponse(
+            protocol_version=1,
+            agent_capabilities=AgentCapabilities(
+                load_session=load_session,
+                mcp_capabilities=McpCapabilities(http=http_mcp),
+                session_capabilities=session_capabilities or SessionCapabilities(delete=SessionDeleteCapabilities()),
+            ),
         ),
     )
-    return backend
 
 
 class _SessionConnection:
@@ -759,7 +820,7 @@ def test_new_session_uses_its_context_for_directory_mcp_servers_and_title(tmp_pa
     """A session context sets the session's directory, adds Arena's server, and names it."""
     backend = _session_backend()
     connection = _SessionConnection()
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
     created: list[tuple[str, int]] = []
     context = SubagentSessionContext(
         cwd=tmp_path,
@@ -796,7 +857,7 @@ def test_new_session_without_http_mcp_support_fails_before_creating_a_session(tm
     """An agent that cannot reach HTTP MCP servers never starts a session without Arena's tools."""
     backend = _session_backend(http_mcp=False)
     connection = _SessionConnection()
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
     context = SubagentSessionContext(cwd=tmp_path, mcp_servers=(SubagentMcpServer(name="arena_judge_1a2b3c4d", url="http://x"),))
 
     with pytest.raises(RuntimeError, match="does not advertise HTTP MCP servers"):
@@ -809,13 +870,13 @@ def test_new_session_is_released_when_its_configuration_fails(tmp_path: Path) ->
     """A session that cannot be configured does not linger in the agent."""
     backend = _session_backend()
     connection = _SessionConnection(fail_mode=True)
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
     with pytest.raises(RuntimeError, match="session mode configuration failed"):
         asyncio.run(backend.new(SubagentSessionContext(cwd=tmp_path)))
 
     assert connection.requests[-1] == ("session/delete", {"session_id": "session-1"})
-    assert "session-1" not in backend._known_threads
+    assert "session-1" not in backend._adapters
 
 
 @pytest.mark.parametrize(
@@ -832,7 +893,7 @@ def test_release_deletes_or_closes_known_sessions(
     """Released sessions are deleted where advertised, otherwise closed, and forgotten."""
     backend = _session_backend(session_capabilities=capabilities)
     connection = _SessionConnection()
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
     async def scenario() -> None:
         session_id = await backend.new(SubagentSessionContext(cwd=tmp_path))
@@ -845,7 +906,7 @@ def test_release_deletes_or_closes_known_sessions(
     asyncio.run(scenario())
 
     assert connection.requests == ([] if expected is None else [(expected, {"session_id": "session-1"})])
-    assert "session-1" not in backend._known_threads
+    assert "session-1" not in backend._adapters
 
 
 def test_release_and_stop_never_start_an_agent_process(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1029,14 +1090,14 @@ def test_turns_ended_by_a_decline_are_resumed_at_most_twice(declined_turns: int,
     connection = _SessionConnection()
     connection.stop_reasons = ["cancelled"] * declined_turns
     connection.on_prompt = _decline_during_prompt(backend)
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
     progress: list[str] = []
     backend.set_activity_sink(
         lambda _session_id, update: progress.append(update.message)
         if update.kind is SubagentActivityKind.PROGRESS else None
     )
 
-    result = asyncio.run(backend.prompt("session-1", "Review the experiment."))
+    result = asyncio.run(_open_and_prompt(backend, "Review the experiment."))
 
     assert result.state == state
     assert connection.prompts[0] == "Review the experiment."
@@ -1059,9 +1120,9 @@ def test_a_stopped_turn_stays_cancelled_after_a_decline() -> None:
         await backend.stop(session_id)
 
     connection.on_prompt = decline_then_stop
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
-    result = asyncio.run(backend.prompt("session-1", "Review the experiment."))
+    result = asyncio.run(_open_and_prompt(backend, "Review the experiment."))
 
     assert result.state == "cancelled"
     assert len(connection.prompts) == 1
@@ -1089,9 +1150,9 @@ def test_only_an_ended_turn_completes(stop_reason: str, state: str) -> None:
         await backend._client.session_update(session_id, chunk)
 
     connection.on_prompt = reply
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
-    result = asyncio.run(backend.prompt("session-1", "Implement the plan."))
+    result = asyncio.run(_open_and_prompt(backend, "Implement the plan."))
 
     assert result.state == state
     if state == "failed":
@@ -1132,7 +1193,7 @@ def test_agent_start_times_out_with_its_diagnostics(monkeypatch: pytest.MonkeyPa
 
     assert "ACP initialization failed for subagent judge: no response within 0.05 seconds" in str(caught.value)
     assert "ACP subprocess stderr:\ndownloading adapter" in str(caught.value)
-    assert process_context.exited and not backend._connect_lock.locked()
+    assert process_context.exited and backend._adapters == {}
 
 
 @pytest.mark.parametrize(
@@ -1147,7 +1208,7 @@ def test_session_setup_times_out(monkeypatch: pytest.MonkeyPatch, hang: str, ope
     """A session the agent never finishes setting up fails the dispatch instead of holding it."""
     monkeypatch.setattr(acp_backend_module, "_SESSION_SETUP_TIMEOUT_SECONDS", 0.05)
     backend = _session_backend()
-    backend._conn = _SessionConnection(hang=hang)  # type: ignore[assignment]
+    backend.connection = _SessionConnection(hang=hang)
     start = backend.resume("saved-session") if hang == "session/load" else backend.new()
 
     with pytest.raises(RuntimeError, match=f"ACP {operation} failed for subagent judge: no response within 0.05"):
@@ -1159,13 +1220,13 @@ def test_resume_starts_a_new_session_when_the_saved_one_cannot_load(loadable: bo
     """A session the agent rejects, or an agent that cannot load sessions, gets a new session instead."""
     backend = _session_backend(load_session=loadable, session_mode=None)
     connection = _SessionConnection(load_error=RequestError.resource_not_found("saved-session"))
-    backend._conn = connection  # type: ignore[assignment]
+    backend.connection = connection
 
     assert asyncio.run(backend.resume("saved-session")) == "session-1"
 
     methods = [method for method, _ in connection.requests]
     assert methods == (["session/load", "session/new"] if loadable else ["session/new"])
-    assert backend._known_threads == {"session-1"}
+    assert set(backend._adapters) == {"session-1"}
 
 
 _AGENT_SCRIPT = r"""
@@ -1262,7 +1323,7 @@ def test_closing_stops_the_agents_whole_process_group(tmp_path: Path, monkeypatc
     backend = _agent_backend(tmp_path, "grandchild")
 
     async def scenario() -> int:
-        await backend._ensure_connected()
+        await backend.new()
         grandchild = int((tmp_path / "state").read_text())
         try:
             await asyncio.wait_for(backend.close(), 5)
@@ -1283,9 +1344,9 @@ def test_closing_stops_reading_stderr_that_another_process_keeps_open(
     backend = _agent_backend(tmp_path, "escaped-grandchild")
 
     async def scenario() -> None:
-        await backend._ensure_connected()
+        session = await backend.new()
         escaped = int((tmp_path / "state").read_text())
-        process = backend._process
+        process = backend._adapters[session].process
         assert process is not None and process.stderr is not None
         try:
             await asyncio.wait_for(backend.close(), 5)
@@ -1312,7 +1373,7 @@ def test_an_agent_that_exits_during_a_turn_is_started_again(tmp_path: Path) -> N
                 await backend.prompt(session, "Implement the plan.")
             assert "ACP prompt failed for subagent developer: Connection closed" in str(caught.value)
             assert "ACP subprocess stderr:\nagent crashed: out of memory" in str(caught.value)
-            assert backend.status().detail == "ACP process is not connected"
+            assert backend._adapters == {}, "the lost process is dropped"
 
             session = await backend.new()
             assert (await backend.prompt(session, "Implement the plan.")).state == "completed"
@@ -1322,27 +1383,24 @@ def test_an_agent_that_exits_during_a_turn_is_started_again(tmp_path: Path) -> N
     asyncio.run(scenario())
 
 
-def test_an_agent_that_exited_while_idle_is_unavailable_until_it_restarts(tmp_path: Path) -> None:
-    """Status reports a dead agent process, and the next request starts a new one."""
+def test_each_session_runs_in_its_own_agent_process(tmp_path: Path) -> None:
+    """A new session starts a new process; one whose agent repeats an open session's ID is refused and stopped."""
     backend = _agent_backend(tmp_path, "healthy")
 
     async def scenario() -> None:
         try:
-            await backend._ensure_connected()
-            process = backend._process
+            first = await backend.new()
+            process = backend._adapters[first].process
             assert process is not None
-            process.kill()
-            await process.wait()
-            assert (backend.status().state, backend.status().detail) == (
-                "unavailable", f"ACP process exited with code {process.returncode}",
-            )
-
-            session = await backend.new()
-            assert backend._process is not process
-            assert backend.status().state == "idle"
-            assert (await backend.prompt(session, "Implement the plan.")).state == "completed"
+            # This agent names every session session-1, so a second process's session collides with the first.
+            with pytest.raises(RuntimeError, match="named a new session session-1, as an open session is named"):
+                await backend.new()
+            assert backend._adapters == {first: backend._adapters[first]}
+            assert backend._adapters[first].process is process
+            assert (await backend.prompt(first, "Implement the plan.")).state == "completed"
         finally:
             await backend.close()
+        assert backend._adapters == {} and process.returncode is not None
 
     asyncio.run(scenario())
 
@@ -1366,51 +1424,20 @@ def test_the_run_after_an_agent_crash_resumes_its_thread_in_a_new_process(tmp_pa
     asyncio.run(scenario())
 
 
-def test_the_run_after_an_agent_exited_while_idle_resumes_its_thread_in_a_new_process(tmp_path: Path) -> None:
-    """An agent that exits between runs fails no run; the next run reloads its thread in a new agent process."""
+def test_each_run_of_a_thread_starts_and_stops_its_own_agent_process(tmp_path: Path) -> None:
+    """A resumable run's process stops after its turn; the next run reloads the thread in a new process."""
     backend = _agent_backend(tmp_path, "healthy")
 
     async def scenario() -> None:
         service = _developer_service(tmp_path, backend)
         try:
             first = await _run_to_end(service)
-            process = backend._process
-            assert first.status is SubagentJobStatus.DONE and process is not None
-            process.kill()
-            await process.wait()
-
+            assert first.status is SubagentJobStatus.DONE and backend._adapters == {}
             second = await _run_to_end(service)
             assert second.status is SubagentJobStatus.DONE, second.response
             assert second.thread_id == first.thread_id == "session-1"
-            assert backend._process is not process
+            assert backend._adapters == {}
         finally:
             await service.stop_all()
-
-    asyncio.run(scenario())
-
-
-def test_a_connection_started_while_the_lost_one_closes_keeps_its_sessions() -> None:
-    """Closing a lost agent process never forgets the sessions of the process that replaced it."""
-    backend = _session_backend(session_mode=None)
-    backend._conn = _SessionConnection()  # type: ignore[assignment]
-    backend._known_threads.add("old-session")
-
-    async def scenario() -> None:
-        exited = asyncio.Event()
-
-        class OldProcess:
-            async def __aexit__(self, *args: object) -> None:
-                await exited.wait()
-
-        backend._process_context = OldProcess()  # type: ignore[assignment]
-        closing = asyncio.create_task(backend.close())
-        await asyncio.sleep(0)
-        assert backend._known_threads == set()
-        # A concurrent dispatch connects a new agent process while the old one is still exiting.
-        backend._conn = _SessionConnection()  # type: ignore[assignment]
-        session = await backend.new()
-        exited.set()
-        await closing
-        assert backend._known_threads == {session}
 
     asyncio.run(scenario())

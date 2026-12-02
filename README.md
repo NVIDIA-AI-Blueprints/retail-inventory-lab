@@ -72,7 +72,7 @@ See [Arena getting started](docs/arena/getting-started.md) for configuration det
 | 🧪 Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
 | 📈 Run reference, imitation, PPO, and solver examples | [Explore policy examples](examples/README.md) |
 | 📚 Explore Documentation | [Documentation](docs/README.md) |
-| 🚀 Deploy a preconfigured environment | [Nebius](deploy/nebius/README.md) · [Docker](deploy/docker/README.md) · [OpenShell](deploy/openshell/README.md) |
+| 🚀 Deploy a preconfigured environment | [Nebius](deploy/nebius/README.md) |
 | 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |
 
 ## Inventory Lab Software Stack

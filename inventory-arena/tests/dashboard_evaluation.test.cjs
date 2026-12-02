@@ -62,6 +62,7 @@ function boardHarness(experiments, collapsedStatuses = new Set()) {
     metricMarkup: () => "",
     formatDate: (value) => value,
     relativeTime: () => "just now",
+    paintColumnSandbox: () => {},
   });
   vm.runInContext(statusLabelSource, context);
   vm.runInContext(boardSource, context);

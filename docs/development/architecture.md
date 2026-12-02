@@ -27,12 +27,15 @@ flowchart LR
         ExperimentService["Experiment Service<br>Stage Pipeline"] --> ExperimentRegistry[("Experiment Registry")]
         SubAgentService["Subagent Service"] --> SubAgentRegistry[("Subagent Registry")]
         SubAgentService --> ActivityLog[("Run Activity Log")]
+        SandboxService["Sandbox Service"]
         EventBus@{ shape: das, label: "Event Bus" }
     end
 
     subgraph ExternalSubAgents["External Subagents"]
-        Developers(("Developer<br>Agents"))
-        Judge(("Judge<br>Agent"))
+        subgraph Sandboxes["OpenShell Sandboxes (optional)"]
+            Developers(("Developer<br>Agents"))
+            Judge(("Judge<br>Agent"))
+        end
         Evaluation["Evaluation<br>Process"]
     end
 
@@ -41,7 +44,10 @@ flowchart LR
     ManagerAgent -->|MCP /mcp| APIService
 
     APIService --> ExperimentService & SubAgentService
+    APIService -->|where agents run| SandboxService
     ExperimentService -->|dispatch and stop_run| SubAgentService
+    SandboxService -->|process executors| SubAgentService
+    SandboxService -->|creates and deletes| Sandboxes
 
     ExperimentService & SubAgentService -. publish .-> EventBus
     EventBus -. JobEnd and JobCancelled .-> ExperimentService
@@ -56,13 +62,15 @@ flowchart LR
 Solid arrows are calls and connections; dotted arrows are events on the
 in-memory event bus. The diagram shows service and registry ownership, the
 stage pipeline that reacts to ended runs, and the MCP and ACP connections
-between agents and Arena.
+between agents and Arena. When OpenShell is used, the developer and judge run
+in sandboxes that the sandbox service owns; without it they run on the host.
+Evaluation always runs on the host.
 
 ### Code Organization
 
 | Package area | Responsibility |
 | --- | --- |
-| `inventory-arena/inventory_arena/services/` | Experiments and the stage pipeline, subagents and their backends, API, MCP, registries, and events |
+| `inventory-arena/inventory_arena/services/` | Experiments and the stage pipeline, subagents and their backends, OpenShell sandboxes, API, MCP, registries, and events |
 | `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
 | `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
 
@@ -78,13 +86,16 @@ workflows without duplicating those instructions.
 
 ### Runtime Ownership
 
-`Application` constructs and owns the event bus, experiment service, subagent
-service, and API service. `inventory-arena run` serves that application in the
+`Application` constructs and owns the event bus, sandbox service, experiment
+service, subagent service, and API service. `inventory-arena run` serves that application in the
 foreground; `inventory-arena start`, `restart`, `logs`, and `stop` manage the
 project-scoped detached process. `inventory-arena status` checks the running
 API's health and readiness.
 
-`Application` starts services in dependency order: the subagent service, which
+The sandbox service starts first, while `Application.bootstrap` builds the
+other services, because whether a subagent runs in a sandbox decides how its
+backend starts processes; it closes last, after the other services stopped.
+`Application` then starts services in dependency order: the subagent service, which
 reconciles runs left by an earlier process, the experiment service, and the API.
 Only once the API serves both MCP endpoints does it enable the stage pipeline,
 so every agent session the pipeline starts can reach its tools, and schedule a
@@ -243,13 +254,16 @@ the run with it. The runner starts one asyncio task per run, tracks it until it
 ends, and cancels it for `stop_run` or shutdown; each run holds one of the
 shared capacity slots for its whole length. The three task boxes below are
 concurrent runs on one `SubagentJobRunner` instance. Each ACP backend instance
-has its own client and one adapter subprocess that serves all of its sessions.
-The adapter leads its own process group. Arena bounds the adapter's start (300 seconds,
+has its own client, shared by its sessions, and starts one adapter subprocess
+for each session: a resumable session's adapter stops after its turn, and the
+next run loads the thread in a new one; an isolated session's adapter stops
+when the runner releases the session. Each adapter leads its own process group.
+Arena bounds an adapter's start (300 seconds,
 enough for a first `npx -y` download) and each request that creates, loads, or
 configures a session (60 seconds), and reports failures with the adapter's
-stderr; a prompt has no time limit. When the adapter exits or its connection is
-lost, any run it was serving fails, and the next request starts a new adapter,
-which loads a resumed thread again before its turn. Closing an adapter,
+stderr; a prompt has no time limit. When an adapter exits or its connection is
+lost, the run it was serving fails, and the next run starts a new adapter.
+A new session whose ID repeats an open session's is refused. Closing an adapter,
 including at shutdown, closes its input, waits up to two seconds for its process
 group to exit, then sends SIGTERM and finally SIGKILL to the whole group, so
 processes that stay in the adapter's group cannot outlive Arena. A process that
@@ -274,8 +288,8 @@ flowchart TB
 
     Client1["acp.client._ACPBackendClient<br/>developer"]
     Client2["acp.client._ACPBackendClient<br/>judge"]
-    Server1["ACP adapter subprocess<br/>developer"]
-    Server2["ACP adapter subprocess<br/>judge"]
+    Server1["ACP adapter subprocess<br/>developer run 1's session"]
+    Server2["ACP adapter subprocess<br/>judge run 2's session"]
     EvalProcess["External subprocess<br/>evaluation/run.sh"]
 
     Service -->|reads and saves jobs| Registry
@@ -301,10 +315,55 @@ flowchart TB
 
     ACP1 -->|owns| Client1
     ACP2 -->|owns| Client2
-    Client1 <-->|via ACP connection| Server1
-    Client2 <-->|via ACP connection| Server2
+    Client1 <-->|"ACP connection, on the host or through openshell sandbox exec"| Server1
+    Client2 <-->|"ACP connection, on the host or through openshell sandbox exec"| Server2
     Eval -->|launches and monitors| EvalProcess
 ```
+
+### OpenShell Sandboxes
+
+```mermaid
+flowchart LR
+    Core["core.Application"]
+    Sandbox["sandbox.service.SandboxService"]
+    Subagents["subagents.SubagentService"]
+    API["api.APIService"]
+    CLI(["openshell CLI"])
+    Gateway[("OpenShell gateway")]
+    DevBox["developer sandbox"]
+    JudgeBox["judge sandbox"]
+
+    Core -->|"starts first: creates sandboxes, waits until ready"| Sandbox
+    Core -->|"then builds it with each subagent's executor"| Subagents
+    API -->|"reads where each agent runs"| Sandbox
+    Sandbox -->|"create, get, delete; exec per session"| CLI
+    CLI --> Gateway
+    Gateway --> DevBox & JudgeBox
+    JudgeBox -->|"/mcp-judge/ via host.openshell.internal"| API
+```
+
+`services/sandbox/` runs ACP subagents in OpenShell sandboxes, one
+long-lived sandbox per subagent. `SandboxService` starts before the other
+services: it creates the sandboxes, waits until they are ready, and decides
+where each subagent runs for the life of the process. A subagent whose sandbox
+is ready gets an executor, a stand-in for `asyncio.create_subprocess_exec` that
+runs the command with `openshell sandbox exec`; under `sandbox.enable: true`, a
+subagent without a sandbox gets one that refuses. `SubagentService` passes the
+executors to the backend factory. Every ACP backend starts one adapter process
+per session, on the host or through its executor, so no process outlives its
+run and one `exec` never carries more than its 4 MiB input limit. The backends
+never know where their processes run. `host.py` finds the mounts;
+`openshell.py`, `policy.py`, `volume.py`, and `gpus.py` build CLI calls,
+policies, the home volume, and GPU flags; `models.py` and `errors.py` hold the
+package's data types and exceptions. A subagent's stage session options
+decide its sandbox's mounts: a writable stage gets `src/`, `configs/`, `runs/`,
+and the uv environment, and a stage with the judge endpoint may reach
+`/mcp-judge/` on the API through `host.openshell.internal`, OpenShell's name for
+the host's loopback address. The application closes the sandbox service
+after the other services stopped, which deletes the sandboxes; each agent's
+home volume, with its logins, stays. The API's `GET /api/subagent-execution`
+reports where each agent runs, which `inventory-arena status` and the Dashboard
+show.
 
 ### Manager and Worker Boundary
 
@@ -329,9 +388,10 @@ the log. Inventory Lab is the default adapter, using the `policy-bundle/`
 convention. See the [runner contract](../arena/reference.md#evaluation-runner).
 
 The implementation lives in `services/subagents/backends/evaluation/`:
-`backend.py` manages execution, while `contract.py` defines the saved invocation
-request and the result fields Arena reads: `status`, `request_id`, and finite
-numeric `metrics`. Other JSON fields remain project-owned. The experiment
+`backend.py` manages execution, and `contract.py` reads the final response. The
+saved invocation request and the result fields Arena reads (`status`,
+`request_id`, and finite numeric `metrics`) are `EvaluationRequest` and
+`EvaluationResult` in `services/subagents/models.py`. Other JSON fields remain project-owned. The experiment
 service checks metric keys and bounds against the configured catalog. Agent
 prompt builders, including each stage's instructions, live in
 `services/subagents/prompts.py`.
@@ -354,8 +414,10 @@ applies when it opens a run's session, whatever agent is configured:
 - read-only: the session runs in the agent's `read_only_mode` (`read-only` for
   Codex, `plan` for Claude Code), or its `session_mode` when it has none.
 - isolated: each run starts a fresh session in its own directory,
-  `$AGENT_ROOT/judge-sessions/<run-id>/`, outside the project and developer
-  sandboxes, so project guidance and agent configuration do not load. Arena
+  `$AGENT_ROOT/projects/<repo-key>/sessions/<subagent>/<run-id>/`, outside the
+  project and the developer's sandbox, so project guidance and agent
+  configuration do not load. Each project has its own session root, which
+  `Application.bootstrap` passes to the subagent and sandbox services. Arena
   releases the session and deletes the directory before it records the run's
   end, and never resumes it.
 - Arena's judge endpoint: Arena adds `/mcp-judge/` to the session under a name
@@ -389,16 +451,16 @@ Each kind of state has one storage target:
 | Run activity | `<repo-root>/.arena/subagents/activity/<run-id>.jsonl` |
 | Evaluation logs and captured stdout | `<run-dir>/evaluation-<request-id>.log` and `.response.txt` |
 | Configuration, secrets, and logs | `$AGENT_ROOT/config.yaml`, `$AGENT_ROOT/.env`, and `$AGENT_ROOT/logs/` |
-| Isolated session directories, while their runs last | `$AGENT_ROOT/<subagent>-sessions/<run-id>/` |
+| Isolated session directories, while their runs last | `$AGENT_ROOT/projects/<repo-key>/sessions/<subagent>/<run-id>/` |
 | Machine-local PID metadata, keyed by the checkout path | `$AGENT_ROOT/projects/<repo-key>/arena.pid` |
+| OpenShell sandbox homes (agent logins and session state) and generated policies | `$AGENT_ROOT/projects/<repo-key>/homes/<subagent>/` and `sandbox-policies/<subagent>.yaml` |
 | Credential hashes, pending permission requests, unsaved activity, and events | Process memory only |
 
 `$AGENT_ROOT` defaults to `~/.inventory-agent`; the `AGENT_*`
 [path variables](../arena/reference.md#paths-and-environment-variables) can
 move the global files and both registries. Each registry directory holds one
-JSON file per record. Arena loads and validates every record at startup and
-does not migrate records written by earlier versions; a record that fails
-validation stops startup. An evaluation process's exit code is saved on its job
+JSON file per record. Arena loads and validates every record at startup, and a
+record that fails validation stops startup. An evaluation process's exit code is saved on its job
 as the process exits, which lets a restart recover the recorded result instead
 of running the evaluation again. An
 evaluation process that outlived a crashed Arena is left to finish on its own;

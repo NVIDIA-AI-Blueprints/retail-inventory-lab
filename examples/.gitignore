@@ -54,6 +54,9 @@ htmlcov/
 /runs/*/*
 !/runs/*/policy-bundle/
 !/runs/*/policy-bundle/**
+# Keep each experiment's evidence records: seed manifests, trial logs, and selections.
+!/runs/*/assets/
+!/runs/*/assets/**
 
 # Selected small checkpoints are explicit example inputs.
 !/src/ppo-graph-cuopt-refinement/assets/*.pt

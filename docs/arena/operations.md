@@ -12,7 +12,9 @@ inventory-arena logs --tail 100
 inventory-arena logs -f
 ```
 
-`start` and `restart` wait up to 45 seconds for API health and readiness.
+`start` and `restart` wait up to 15 minutes for API health and readiness.
+Arena first waits for any [OpenShell sandboxes](reference.md#openshell-sandboxes)
+it creates, and a first sandbox can wait for an image download.
 Arena is ready once the API serves its manager and judge MCP endpoints and
 experiments advance automatically; readiness does not start or check agent
 processes. An initialization exit returns an error with the log path. On
@@ -33,9 +35,8 @@ starts the process again for the next run.
 On startup, Arena validates its records and reconciles runs left by the
 previous process. It then applies the stage rule of each experiment whose
 current run ended while Arena was stopped, and starts each agent stage left
-without a run, such as one whose start a shutdown interrupted. Arena does not
-migrate records from earlier versions; a record that fails validation stops
-startup.
+without a run, such as one whose start a shutdown interrupted. A record that
+fails validation stops startup.
 
 ```bash
 inventory-arena restart
@@ -167,9 +168,6 @@ folder's own `.gitignore` keeps them out of Git. Each worktree has its own copy.
 Stop Arena before switching tracked state; starting a copied checkout
 reconciles its runs and continues its experiments, while external worker
 sessions remain backend-specific. The Slurm sync script excludes `.arena/`.
-Earlier `.arena/judge_inbox/` state is no longer read and can be deleted.
-Earlier prerelease registries outside the project are not imported automatically;
-Arena leaves them untouched. Legacy DiskCache databases are not read or migrated.
 
 ## Update or Remove
 
@@ -180,8 +178,8 @@ installs `evaluation/run.sh` when missing, and verifies detected manager
 MCP configurations. Existing evaluation scripts and their customizations are
 preserved. Review local guidance before
 updating. Refresh upstream cuOpt skills separately with `npx skills update`.
-Remove configuration sections that the stage pipeline replaced, as listed in
-[removed interfaces](reference.md#removed-interfaces).
+When Arena runs agents in OpenShell sandboxes, run `inventory-arena sandbox pull`
+after updating OpenShell to fetch the newest sandbox image, then restart Arena.
 
 Remove the CLI with `uv tool uninstall inventory-arena`. Configuration, secrets,
 logs, and project state remain on disk.

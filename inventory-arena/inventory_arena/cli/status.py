@@ -39,6 +39,7 @@ class StatusReport:
     health: EndpointStatus
     readiness: EndpointStatus
     log_directory: str
+    execution: dict[str, object] | None = None
 
     @property
     def healthy(self) -> bool:
@@ -70,6 +71,9 @@ def status_command(json_output: bool) -> None:
         click.echo(f"dashboard: {report.dashboard_url}")
         click.echo(f"health: {'healthy' if report.healthy else 'unhealthy'}")
         click.echo(f"ready: {'yes' if report.ready else 'no'}")
+        agents = _agents_line(report.execution)
+        if agents is not None:
+            click.echo(agents)
         click.echo(f"logs: {report.log_directory}")
     if not report.healthy or not report.ready:
         raise click.exceptions.Exit(1)
@@ -84,7 +88,32 @@ def _build_status_report() -> StatusReport:
         health=_read_endpoint(f"{base_url}/health"),
         readiness=_read_endpoint(f"{base_url}/ready"),
         log_directory=str(config.LOG_DIR),
+        execution=_read_execution(f"{base_url}/api/subagent-execution"),
     )
+
+
+def _read_execution(url: str) -> dict[str, object] | None:
+    """Return where agents run, or None when the API is down or does not report it."""
+    try:
+        with cast(HTTPResponse, urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS)) as response:
+            decoded: object = json.loads(response.read().decode("utf-8"))  # pyright: ignore[reportAny]
+    except (HTTPError, TimeoutError, URLError, OSError, ValueError):
+        return None
+    return cast(dict[str, object], decoded) if isinstance(decoded, dict) else None
+
+
+def _agents_line(summary: dict[str, object] | None) -> str | None:
+    """Return one line naming where each agent runs, unless every agent runs on the host as configured."""
+    agents = summary.get("agents") if summary is not None else None
+    if not isinstance(agents, list):
+        return None
+    rows = [cast(dict[str, object], row) for row in cast(list[object], agents) if isinstance(row, dict)]
+    if all(row.get("state") == "host" and not row.get("reason") for row in rows):
+        return None
+    described = [
+        f"{row.get('name')} {row.get('state')}" + (f" ({row['reason']})" if row.get("reason") else "") for row in rows
+    ]
+    return f"agents: {', '.join(described)}"
 
 
 def _read_endpoint(url: str) -> EndpointStatus:

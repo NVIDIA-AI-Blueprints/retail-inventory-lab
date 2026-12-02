@@ -11,11 +11,10 @@ from unittest.mock import AsyncMock, call
 import pytest
 
 from inventory_arena.config import ACPSubagentConfig
-from inventory_arena.services.experiments.conversation import ConversationMessage
+from inventory_arena.services.subagents import ConversationMessage
 from inventory_arena.services.subagents.backends.acp import ACPSubagentBackend
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.protocol import SubagentTurnResult
-from inventory_arena.services.subagents.models import SubagentJob
+from inventory_arena.services.subagents.models import SubagentJob, SubagentTurnResult
 from inventory_arena.services.subagents.prompts import build_subagent_prompt
 
 

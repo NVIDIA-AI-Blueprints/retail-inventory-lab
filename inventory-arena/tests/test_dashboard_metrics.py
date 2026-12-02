@@ -19,6 +19,7 @@ from inventory_arena.services.experiments.service import experiment_statuses
     [
         "dashboard_metrics.test.cjs", "dashboard_confirmation.test.cjs", "dashboard_evaluation.test.cjs",
         "dashboard_move.test.cjs", "dashboard_board.test.cjs", "dashboard_activity.test.cjs",
+        "dashboard_sandbox.test.cjs",
     ],
 )
 def test_dashboard_javascript(filename: str) -> None:

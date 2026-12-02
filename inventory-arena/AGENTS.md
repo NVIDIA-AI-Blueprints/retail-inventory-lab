@@ -10,7 +10,7 @@ Dashboard includes experiment conversations.
 
 ## Architecture
 
-- `inventory_arena/services/`: experiment (with the stage pipeline), subagent (with its backends), API, MCP, registry, and event-bus boundaries.
+- `inventory_arena/services/`: experiment (with the stage pipeline), subagent (with its backends), OpenShell sandbox, API, MCP, registry, and event-bus boundaries.
 - `inventory_arena/cli/`: Click commands for Arena operation, project initialization, diagnostics, and configuration.
 - `inventory_arena/project_template/`: repository guidance, skills, and agent-specific MCP configuration installed into projects.
 - `tests/`: focused unit and service tests.
@@ -86,11 +86,24 @@ delivered, whose delivery is unconfirmed, or that made the agent start a turn
 Arena does not track adds an Arena notice. Evaluation accepts history and
 ignores it; the configured process request alone controls execution.
 
+When the `openshell` CLI is installed and `sandbox.enable` is not `false`, the
+sandbox service (`services/sandbox/`) creates one long-lived
+OpenShell sandbox per ACP subagent before the other services are built, and
+gives each sandboxed subagent an executor that replaces
+`asyncio.create_subprocess_exec` with `openshell sandbox exec`. Every ACP
+backend starts one adapter process per session, on the host or in a sandbox. The project
+is read-only in the sandbox; stage session options decide what else it may
+write (`src/`, `configs/`, `runs/`, and the uv environment for a writing stage) and whether it
+reaches `/mcp-judge/` on the API through `host.openshell.internal`. Where each subagent runs is
+decided once, at startup: `auto` runs a subagent whose sandbox cannot be created
+on the host with a warning, and `true` refuses its runs. Evaluation never runs
+in a sandbox.
+
 The judge is an ACP agent configured under `subagents.judge`, by default the
 `codex` preset with `permission_policy: deny`. The Judge stage's session options
 make each run read-only and isolated, with the judge endpoint. Each run gets a
 fresh session in a
-private directory, `<AGENT_ROOT>/judge-sessions/<run-id>`, released and deleted
+private directory, `<AGENT_ROOT>/projects/<repo-key>/sessions/judge/<run-id>`, released and deleted
 before the run's end is recorded and never resumed. It reaches `/mcp-judge/` through an
 injected MCP server with a per-run name, `arena_<endpoint>_<8 hex digits>`,
 which the job records as `arena_mcp_server` in its launch metadata and the

@@ -8,7 +8,6 @@
 ~/.inventory-agent/
 ├── config.yaml
 ├── .env
-├── judge-sessions/
 ├── logs/
 │   ├── arena.log
 │   ├── api.log
@@ -16,7 +15,8 @@
 │   └── api.access.log
 └── projects/
     └── <repo-name>-<path-hash>/
-        └── arena.pid
+        ├── arena.pid
+        └── sessions/judge/
 
 <project-root>/.arena/
 ├── experiments/
@@ -30,10 +30,11 @@ Each agent stage runs the `subagents` entry of the same name. The developer is
 required and supports `codex`, `claude-code`, or custom `acp` backends.
 `subagents.evaluator` runs the evaluation process described below.
 `subagents.judge` accepts the same backend types as the developer. By default it
-is the `codex` preset with `permission_policy: deny`. It receives
+is the `codex` preset with `permission_policy: deny`. On the host, it receives
 `OPENAI_API_KEY` when Arena's environment or `.env` sets it, and can otherwise
-use an existing Codex login in `~/.codex`. A `judge` entry replaces the whole
-default.
+use an existing Codex login in `~/.codex`; in an OpenShell sandbox (see
+`sandbox.enable` below) it receives `OPENAI_API_KEY` the same way but not host
+logins. A `judge` entry replaces the whole default.
 
 The Judge stage, not the configuration, decides how each review's session opens:
 
@@ -41,7 +42,8 @@ The Judge stage, not the configuration, decides how each review's session opens:
   Claude Code, or a custom agent's `read_only_mode`. An agent without one runs
   in its `session_mode`.
 - It is a fresh session whose working directory is
-  `$AGENT_ROOT/judge-sessions/<run-id>`, deleted when the run ends, and never
+  `$AGENT_ROOT/projects/<repo-name>-<path-hash>/sessions/judge/<run-id>`,
+  deleted when the run ends, and never
   resumed.
 - Arena adds its `/mcp-judge/` endpoint under a name unique to the run,
   `arena_judge_<8 hex digits>`, with a credential valid only while the run
@@ -53,12 +55,14 @@ The Judge stage, not the configuration, decides how each review's session opens:
   `allow_once` approves each request once.
 
 Agents receive only `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`, `AGENT_ROOT`, and
-the variables named in their `env` setting. Remove obsolete root `judge:` and
-`evaluation:` sections, `subagents.developer_description`, and
-`subagents.researcher` entries when upgrading an older config; strict
-validation rejects them. Move a custom evaluation runner to
-`subagents.evaluator.runner`. Refresh installed guidance with
-`inventory-arena project update`.
+the variables named in their `env` setting. The `sandbox.enable` option
+(`auto`, the default, `true`, or `false`) runs the developer and judge in
+OpenShell sandboxes when the `openshell` CLI is installed; there the project is
+read-only except `src/`, `configs/`, `runs/`, `pyproject.toml`, `uv.lock`, and
+`.venv` for the developer, and
+credentials come from OpenShell providers (`sandbox.providers`) or a login inside
+the sandbox, not from `env`. Evaluation always runs on the host. Refresh
+installed guidance with `inventory-arena project update`.
 
 ## Evaluation Runner
 
@@ -163,10 +167,8 @@ supported CLI commands.
 Artifact paths are stored project-relative. Every access rejects traversal and
 symlinks that escape the root. Resolve relative paths from the project root
 even when the current directory is nested. Arena validates every registry
-record at startup and does not migrate records from earlier versions; a record
-that fails validation stops startup. Old prerelease registries are not
-imported automatically. Arena leaves them untouched and uses `.arena/` by
-default. External worker sessions are not made portable by copying state.
+record at startup, and a record that fails validation stops startup. External
+worker sessions are not made portable by copying state.
 
 ## Path Overrides
 

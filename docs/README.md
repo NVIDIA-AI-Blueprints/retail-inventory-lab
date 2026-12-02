@@ -17,8 +17,6 @@ simulation support algorithmic discovery.
 ## Deployment
 
 - [Nebius](../deploy/nebius/README.md): Soperator compute, a Serverless AI Devlab, and cluster-user access.
-- [Docker](../deploy/docker/README.md): Run Arena and a manager in a local container.
-- [OpenShell](../deploy/openshell/README.md): Run the Docker image with an OpenShell policy and persistent volumes.
 
 ## Use Inventory Lab Directly
 

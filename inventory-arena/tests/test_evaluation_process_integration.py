@@ -13,11 +13,16 @@ from pathlib import Path
 import pytest
 
 from inventory_arena.config import EvaluationConfig
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus, SubagentService, SubagentTurnResult
+from inventory_arena.services.subagents import (
+    ConversationMessage,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentService,
+    SubagentTurnResult,
+)
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
+from inventory_arena.services.subagents.models import EvaluationRequest
 
 _RUNNER_SOURCE = '''\
 """Evaluate a numeric candidate using an independent project's scoring rule."""

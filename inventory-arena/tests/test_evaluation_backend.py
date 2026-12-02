@@ -17,14 +17,15 @@ import pytest
 
 import inventory_arena.services.subagents.backends.evaluation.backend as evaluation_module
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import (
+from inventory_arena.services.subagents.models import (
+    EvaluationRequest,
     SteeringStatus,
+    SubagentJob,
+    SubagentJobStatus,
     SubagentReconciliationAction,
     SubagentSessionContext,
     SubagentTurnResult,
 )
-from inventory_arena.services.subagents.models import SubagentJob, SubagentJobStatus
 
 _RUNNER_SOURCE = """
 import json

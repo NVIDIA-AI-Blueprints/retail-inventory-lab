@@ -26,19 +26,21 @@ from uuid import uuid4
 from .....config import EvaluationConfig
 from .....helpers import resolve_project_path
 from ...errors import SubagentOperationNotSupported, SubagentPermissionError
-from ...models import SubagentActivityKind, SubagentJob
-from ..protocol import (
+from ...models import (
+    EvaluationRequest,
     SteeringResult,
     SteeringStatus,
+    SubagentActivityKind,
     SubagentActivitySink,
     SubagentActivityUpdate,
+    SubagentJob,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
 )
-from .contract import EvaluationRequest, parse_evaluation_metrics
+from .contract import parse_evaluation_metrics
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _TaskResult = TypeVar("_TaskResult")

@@ -138,7 +138,7 @@ def test_start_waits_for_readiness(monkeypatch, arena_paths) -> None:
 def test_start_readiness_timeout_keeps_process_record(monkeypatch, arena_paths, command) -> None:
     """A slow daemon remains manageable when startup readiness times out."""
     pid_file, _ = arena_paths
-    ticks = iter([0, 0, 46])
+    ticks = iter([0, 0, arena._START_TIMEOUT_SECONDS + 1])
     monkeypatch.setattr(arena.time, "monotonic", lambda: next(ticks))
     monkeypatch.setattr(arena.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(arena.subprocess, "Popen", lambda *args, **kwargs: SimpleNamespace(pid=4321, poll=lambda: None))

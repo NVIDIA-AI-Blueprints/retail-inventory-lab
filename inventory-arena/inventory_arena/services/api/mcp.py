@@ -30,12 +30,13 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 from typing_extensions import override
 
-from ...helpers import tool_response_json
-from ..experiments import ExperimentServiceUnavailableError, ExperimentStatus
-from ..experiments.conversation import MAX_CONVERSATION_CHARS
+from ...helpers import MAX_CONVERSATION_CHARS, tool_response_json
+from ..experiments import ExperimentStatus
+from ..experiments.errors import ExperimentServiceUnavailableError
 from ..experiments.operations import ExperimentOperations
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY, ExperimentService
-from ..subagents import ARENA_TOKEN_HEADER, SubagentPermissionError, SubagentService
+from ..subagents import ARENA_TOKEN_HEADER, SubagentService
+from ..subagents.errors import SubagentPermissionError
 from ..subagents.operations import SubagentOperations
 
 ExperimentId = Annotated[str, Field(description="Experiment id.")]

@@ -10,13 +10,14 @@ import re
 from collections.abc import Mapping
 from hashlib import sha256
 from pathlib import Path
-from typing import Annotated, Any, ClassVar, Literal, Self, TypeAlias
+from typing import Annotated, Any, ClassVar, Final, Literal, Self, TypeAlias
 
 import yaml
 from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     ValidationError,
     field_validator,
     model_validator,
@@ -213,6 +214,15 @@ class ACPBaseSubagentConfig(BaseModel):
             "Without one, those stages run in session_mode."
         ),
     )
+    sandbox_mode: str | None = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "Agent-advertised ACP session mode for every session, read-only ones included, while the agent runs in "
+            "an OpenShell sandbox, which then contains it instead of the agent's own sandbox. Without one, sandboxed "
+            "sessions use session_mode and read_only_mode."
+        ),
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="allow_once",
         description="Response policy for ACP permission requests from the subagent.",
@@ -229,6 +239,7 @@ class OpinionatedSubagentConfigMixin:
         "model_config_id",
         "session_mode",
         "read_only_mode",
+        "sandbox_mode",
     )
 
     @model_validator(mode="after")
@@ -311,6 +322,14 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
         min_length=1,
         description="Fixed Codex ACP session mode for read-only stages.",
     )
+    sandbox_mode: str | None = Field(
+        default="agent-full-access",
+        min_length=1,
+        description=(
+            "Fixed Codex ACP session mode in an OpenShell sandbox: Codex's own command sandbox needs user "
+            "namespaces, which a sandbox does not allow."
+        ),
+    )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
         description="Route Codex ACP permission requests to the Dashboard.",
@@ -352,6 +371,11 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
         default="plan",
         min_length=1,
         description="Fixed Claude Agent ACP session mode for read-only stages.",
+    )
+    sandbox_mode: str | None = Field(
+        default="bypassPermissions",
+        min_length=1,
+        description="Fixed Claude Agent ACP session mode in an OpenShell sandbox, which contains the agent.",
     )
     permission_policy: Literal["ask", "allow_once", "deny"] = Field(
         default="ask",
@@ -427,6 +451,74 @@ class SubagentsConfig(BaseModel):
         return dict(SUBAGENT_DESCRIPTIONS)
 
 
+# OpenShell's community base image: Node with npx, uv, git, and the Codex and Claude Code CLIs.
+DEFAULT_SANDBOX_IMAGE: Final = "ghcr.io/nvidia/openshell-community/sandboxes/base:latest"
+# OpenShell names gateways and providers with these characters; anything else cannot be one.
+_OPENSHELL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+
+
+class SandboxConfig(BaseModel):
+    """Settings for the OpenShell sandboxes that developer and judge agents run in.
+
+    Every field has a default, so a configuration needs no ``sandbox`` section:
+    sandboxes are then used when OpenShell is installed, with OpenShell's community
+    base image, no providers, and every GPU.
+    """
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    enable: StrictBool | Literal["auto"] = Field(
+        default="auto",
+        description=(
+            "Run developer and judge agents in OpenShell sandboxes: auto uses them when the openshell CLI is "
+            "installed, true requires them, and false never uses them."
+        ),
+    )
+    image: str = Field(
+        default=DEFAULT_SANDBOX_IMAGE,
+        description="Image the sandboxes run, which needs Node with npx.",
+    )
+    providers: list[str] = Field(
+        default_factory=list,
+        description="OpenShell providers attached to each sandbox, which supply model credentials.",
+    )
+    gpus: Literal["all", "none"] | Annotated[int, Field(strict=True, ge=1, le=64)] = Field(
+        default="all",
+        description="GPUs exposed to each sandbox: all, none, or a count from 1 to 64.",
+    )
+    gateway: str | None = Field(
+        default=None,
+        description="OpenShell gateway name; omitted uses the gateway the CLI selects.",
+    )
+
+    @field_validator("image")
+    @classmethod
+    def _single_argument(cls, value: str) -> str:
+        """Require an image reference that is one command-line argument and not an option."""
+        if (not value or value.startswith("-") or any(char.isspace() for char in value)):
+            raise ValueError("image must be one image reference without whitespace")
+        return value
+
+    @field_validator("gateway")
+    @classmethod
+    def _gateway_name(cls, value: str | None) -> str | None:
+        """Require an OpenShell gateway name."""
+        if value is not None and _OPENSHELL_NAME.fullmatch(value) is None:
+            raise ValueError("gateway must be an OpenShell gateway name")
+        return value
+
+    @field_validator("providers")
+    @classmethod
+    def _provider_names(cls, names: list[str]) -> list[str]:
+        """Require OpenShell provider names, each listed once."""
+        for name in names:
+            if _OPENSHELL_NAME.fullmatch(name) is None:
+                raise ValueError(f"{name!r} is not an OpenShell provider name")
+        if len(set(names)) != len(names):
+            raise ValueError("providers must not repeat a name")
+        return names
+
+
 class APIConfig(BaseModel):
     """HTTP API service configuration."""
 
@@ -490,6 +582,10 @@ class InventoryAgentConfig(BaseModel):
     api: APIConfig = Field(default_factory=APIConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
     subagents: SubagentsConfig
+    sandbox: SandboxConfig = Field(
+        default_factory=SandboxConfig,
+        description="OpenShell sandbox settings; every field has a default.",
+    )
 
     @classmethod
     def from_yaml_file(cls, path: Path) -> InventoryAgentConfig:
@@ -544,12 +640,17 @@ def require_project_root() -> Path:
     return REPO_ROOT
 
 
+def project_digest(repo_root: Path) -> str:
+    """Return the 16-hex digest that identifies a repository path, independent of its name."""
+    resolved = repo_root.expanduser().resolve()
+    return sha256(os.fsencode(resolved)).hexdigest()[:16]
+
+
 def _repo_key(repo_root: Path) -> str:
     """Return a readable, deterministic key for a repository path."""
     resolved = repo_root.expanduser().resolve()
     name = re.sub(r"[^A-Za-z0-9._-]+", "-", resolved.name).strip("-") or "repository"
-    digest = sha256(os.fsencode(resolved)).hexdigest()[:16]
-    return f"{name}-{digest}"
+    return f"{name}-{project_digest(resolved)}"
 
 
 REPO_KEY = _repo_key(REPO_ROOT)

@@ -16,7 +16,8 @@ For a hosted development environment with Slurm compute, start with
 - Node.js/npm with `npx` for Inventory Lab initialization and the developer and judge agents.
 - A supported external manager and its credentials, plus credentials for the
   developer and judge agents. The default Codex agents use `OPENAI_API_KEY` or
-  an existing Codex login.
+  an existing Codex login, or, in [OpenShell sandboxes](reference.md#openshell-sandboxes),
+  an API key, OpenShell providers, or a login inside the sandbox.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -78,10 +79,12 @@ secret editor. Default paths are `~/.inventory-agent/config.yaml` and
 Each agent stage runs one `subagents` entry. Choose the developer backend in
 `subagents.developer`. `subagents.evaluator` runs the project's evaluation
 script, and `subagents.judge` defaults to a read-only Codex ACP agent; neither
-needs an entry. Besides basics such as `PATH` and `HOME`, agents receive only
-the environment variables named in their configuration, so add
+needs an entry. Besides basics such as `PATH` and `HOME`, agents on the host
+receive only the environment variables named in their configuration, so add
 `OPENAI_API_KEY` to the secrets file unless the agents can use an existing
-Codex login. See the [Arena reference](reference.md) for
+Codex login. Agents in OpenShell sandboxes receive the same variables but not
+host logins; sign them in with `inventory-arena sandbox login`. See the
+[Arena reference](reference.md) for
 [configuration fields](reference.md#configuration-fields) and the
 [judge subagent](reference.md#judge-subagent).
 
@@ -118,9 +121,7 @@ Inventory Lab dependency. Then run `inventory-arena project update` to install
 missing `evaluation/` files and refresh bundled project guidance, including
 `AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
-project. Existing scripts and evaluator settings are preserved during update;
-migrate custom commands and any `subagents.evaluator.runner` override
-explicitly when adopting the new directory layout.
+project. Existing scripts and evaluator settings are preserved during update.
 
 ## Start Arena and Your Manager
 
@@ -134,8 +135,9 @@ codex
 
 Launch your chosen manager normally if you selected another client. Arena
 serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
-`http://127.0.0.1:57341/mcp` by default. `start` waits up to 45 seconds for API
-health and readiness. If startup fails or times out, follow the
+`http://127.0.0.1:57341/mcp` by default. `start` waits up to 15 minutes for API
+health and readiness, including any OpenShell sandboxes. If startup fails or
+times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
 
 Continue with [run experiments](experiments.md) to draft and start your first

@@ -1,22 +1,27 @@
 {
-  "experiment_id": "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
-  "inventory_lab_revision": "dea63134141567c8faec6705204ed4759f4ceb75",
-  "scenario": "constrained_economic_sku_classes",
-  "scenario_source_digest": "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940",
-  "historical_source_sha256": {
-    "final_run.py": "8c55090cdcbcef46f8a6f3317434e72ab95fc69b5d920888a30f1110eebea8c6",
-    "search.py": "8002471047218ff7559be8ff049061586d001bb9eb2f14dca45323fc176de46d",
-    "check_boundaries.py": "e16bac714dd91535ac14e3dbd79bf3c2de037bb794839c33fa676012f4b163a3",
-    "analyze.py": "b688f74c26b8e1920f7cdaa717187f7a89b403dd92daa205c3eb8bae5d83a209",
-    "policy.py": "4a720c78b6abda7ae09b0a7c31b7df01a161e3e28704dd2f10aa9731a8932662",
-    "evaluate.py": "8499374b852a9d4a12579dd271458c42023b262bed4a69fefe2ec2e51041a297",
-    "worker.py": "9e4b0b7e0efb771973d25917528ce66954284fc27a3452c36ffb7cf15fa124ee",
-    "paired.py": "f25ede6604bda91e106a78f0a161db6257bf9962c489cac16fe8214036baf277",
-    "report.py": "1b19c133ca4f8c21fff9b8f4203fb86cba573d41f393c9dd3cafad0ed749eee3",
-    "verify_statistics.py": "69c29377a0fbfdf570c41d37fcadfc8b6536ea00bd044d228fb677389928fd00",
-    "prepare.py": "866e216fbe0f1d06301dba182a8e4b1cbb8c45fea6d0d4068280303305230607",
-    "verify_completion.py": "da92ea738387bb1cad22009c5fac822b82473a35c2ab47570fef922f91607cf9"
-  },
-  "original_plan_sha256": "3d50f072ab924dc965c1ab6177465ee2c2573ef4579d11014fb111954b80fff0",
-  "historical_resolved_cpu_digest": "93e1d3839273cafa2488c622139e371b915c1656a79fdf4a2addc9b225269a50"
+    "experiment_id": "experiment-841c1418-8d23-47ad-89de-0c7e51722979",
+    "inventory_lab_revision": "dea63134141567c8faec6705204ed4759f4ceb75",
+    "scenario": "constrained_economic_sku_classes",
+    "scenario_source_digest": "f8ff8bb80f8623c290edb328648b1b113cd476ecc978fe523e0f3d0f446ec940",
+    "historical_source_sha256": {
+        "final_run.py": "8c55090cdcbcef46f8a6f3317434e72ab95fc69b5d920888a30f1110eebea8c6",
+        "search.py": "8002471047218ff7559be8ff049061586d001bb9eb2f14dca45323fc176de46d",
+        "check_boundaries.py": "e16bac714dd91535ac14e3dbd79bf3c2de037bb794839c33fa676012f4b163a3",
+        "analyze.py": "b688f74c26b8e1920f7cdaa717187f7a89b403dd92daa205c3eb8bae5d83a209",
+        "policy.py": "4a720c78b6abda7ae09b0a7c31b7df01a161e3e28704dd2f10aa9731a8932662",
+        "evaluate.py": "8499374b852a9d4a12579dd271458c42023b262bed4a69fefe2ec2e51041a297",
+        "worker.py": "9e4b0b7e0efb771973d25917528ce66954284fc27a3452c36ffb7cf15fa124ee",
+        "paired.py": "f25ede6604bda91e106a78f0a161db6257bf9962c489cac16fe8214036baf277",
+        "report.py": "1b19c133ca4f8c21fff9b8f4203fb86cba573d41f393c9dd3cafad0ed749eee3",
+        "verify_statistics.py": "69c29377a0fbfdf570c41d37fcadfc8b6536ea00bd044d228fb677389928fd00",
+        "prepare.py": "866e216fbe0f1d06301dba182a8e4b1cbb8c45fea6d0d4068280303305230607",
+        "verify_completion.py": "da92ea738387bb1cad22009c5fac822b82473a35c2ab47570fef922f91607cf9"
+    },
+    "plan": {
+        "path": "plans/tuned-ss-thresholds.md",
+        "sha256": "26805c7d3b293ddebd1ecd25484f6ac0502c54d0efc06848d69dee8a4ee6d5b8",
+        "note": "New plan authorizing a full rerun of the search; it supersedes the historical plan, which was not retained."
+    },
+    "superseded_plan_sha256": "3d50f072ab924dc965c1ab6177465ee2c2573ef4579d11014fb111954b80fff0",
+    "historical_resolved_cpu_digest": "93e1d3839273cafa2488c622139e371b915c1656a79fdf4a2addc9b225269a50"
 }

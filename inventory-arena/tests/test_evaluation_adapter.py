@@ -21,7 +21,7 @@ import yaml
 
 from inventory_arena.cli.project_setup import create_project_files
 from inventory_arena.project_template.evaluation.evaluation_contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationResult
+from inventory_arena.services.subagents.models import EvaluationResult
 
 
 def _read_result(request: EvaluationRequest) -> dict[str, Any]:

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import secrets
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -18,33 +19,32 @@ from typing_extensions import override
 from ...config import REPO_ROOT, SUBAGENT_STORE, SubagentsConfig
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, EventBus
-from ..experiments.conversation import ConversationMessage
 from ..registry import Registry
 from .activity import ACTIVITY_PAGE_SIZE, RunActivity
-from .backends import SteeringResult, SteeringStatus, SubagentBackend, SubagentStatus, build_subagent_backends
-from .backends.protocol import SubagentTurnState
+from .backends import ProcessExecutor, SubagentBackend, build_subagent_backends
 from .errors import SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
+    SteeringResult,
+    SteeringStatus,
     TERMINAL_SUBAGENT_JOB_STATUSES,
-    SessionOptions,
-    SubagentActivity,
-    SubagentJob,
-    SubagentJobStatus,
-)
-from .reconciler import SubagentServiceReconciler
-from .runner import (
     BackendObserved,
+    ConversationMessage,
     JobFinished,
     PermissionStateChanged,
     ProcessExited,
     SessionOpened,
-    SubagentJobRunner,
+    SessionOptions,
+    SubagentActivity,
+    SubagentJob,
+    SubagentJobStatus,
     SubagentLifecycleUpdate,
+    SubagentStatus,
+    SubagentTurnState,
     SubmissionStarted,
-    job_event_payload,
-    remove_session_dir,
 )
+from .reconciler import SubagentServiceReconciler
+from .runner import SubagentJobRunner, job_event_payload, remove_session_dir
 
 _LOGGER = logging.getLogger(__name__)
 _ACTIVITY_LOG_DIR = "activity"
@@ -72,6 +72,7 @@ class SubagentService(ApplicationService):
         max_concurrent: int = 4,
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
+        session_root: Path | str | None = None,
         arena_mcp_urls: Mapping[str, str] | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
@@ -79,6 +80,8 @@ class SubagentService(ApplicationService):
         # Initialize core service components.
         root = Path(workspace_root).expanduser().resolve()
         self._workspace_root = root
+        # Isolated runs' working directories, by real path so that removal can check it contains them.
+        self._session_root = Path(os.path.realpath(session_root)) if session_root is not None else None
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
 
@@ -89,6 +92,7 @@ class SubagentService(ApplicationService):
             update_lifecycle=self._update_lifecycle,
             max_concurrent=max_concurrent,
             workspace_root=root,
+            session_root=self._session_root,
             arena_mcp_urls=arena_mcp_urls,
         )
         self._reconciler: SubagentServiceReconciler = SubagentServiceReconciler(
@@ -121,15 +125,21 @@ class SubagentService(ApplicationService):
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
         arena_mcp_urls: Mapping[str, str] | None = None,
+        executors: Mapping[str, ProcessExecutor] | None = None,
+        session_root: Path | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path.
 
         ``arena_mcp_urls`` maps each Arena MCP endpoint name that a subagent
         may name in ``arena_mcp`` to its URL; a run that needs a missing
-        endpoint fails clearly.
+        endpoint fails clearly. ``executors`` start the named subagents'
+        processes elsewhere, such as in their OpenShell sandboxes.
+        ``session_root`` holds isolated runs' working directories; it must lie
+        outside the project, /tmp, and $TMPDIR, which agents can write. Without
+        it, isolated runs fail.
         """
         return cls(
-            backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions()),
+            backends=build_subagent_backends(config.backend_configs(), config.backend_descriptions(), executors),
             registry=Registry(
                 SUBAGENT_STORE if registry_path is None else registry_path,
                 record_type=SubagentJob,
@@ -137,6 +147,7 @@ class SubagentService(ApplicationService):
             ),
             max_concurrent=config.max_concurrent if max_concurrent is None else max_concurrent,
             event_bus=event_bus,
+            session_root=session_root,
             arena_mcp_urls=arena_mcp_urls,
         )
 
@@ -150,7 +161,8 @@ class SubagentService(ApplicationService):
         alive = self.list_jobs(alive_only=True)
         stats = await self._reconciler.reconcile()
         for job in alive:
-            remove_session_dir(job.subagent, job.run_id)
+            if self._session_root is not None:
+                remove_session_dir(self._session_root, job.subagent, job.run_id)
         _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
     @override

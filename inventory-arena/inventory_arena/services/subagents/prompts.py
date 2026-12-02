@@ -10,8 +10,14 @@ job, recorded in its launch metadata, selects the instructions added to them.
 from collections.abc import Callable
 from pathlib import Path
 
-from ..experiments.conversation import CONVERSATION_READ_HINT, format_conversation
+from ...helpers import format_conversation
 from .models import SubagentJob
+
+_CONVERSATION_READ_HINT = (
+    "Read the full conversation with get_experiment_messages(experiment_id=..., offset=0, limit=40000). "
+    "Offsets and limits count characters; follow next_offset to read another page."
+)
+
 
 _CONTEXT_LABELS = (
     ("experiment_id", "Experiment ID"),
@@ -134,7 +140,7 @@ def build_subagent_prompt(job: SubagentJob) -> str:
     ]
     if context_lines:
         sections.append("\n".join(context_lines))
-    sections.append(CONVERSATION_READ_HINT)
+    sections.append(_CONVERSATION_READ_HINT)
     if job.messages:
         sections.append(f"Experiment conversation, oldest first:\n\n{format_conversation(job.messages)}")
     stage_instructions = _STAGE_INSTRUCTIONS.get(_metadata_text(job, "experiment_stage") or "")

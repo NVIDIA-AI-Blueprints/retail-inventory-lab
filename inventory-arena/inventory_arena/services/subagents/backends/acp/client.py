@@ -38,8 +38,7 @@ from acp.schema import (
 )
 
 from ...errors import SubagentPermissionError
-from ...models import SubagentActivityKind, SubagentPermissionOption
-from ..protocol import SubagentActivitySink, SubagentActivityUpdate
+from ...models import SubagentActivityKind, SubagentActivitySink, SubagentActivityUpdate, SubagentPermissionOption
 
 # Agents flatten a permission request's `_meta` into keyword arguments. Codex
 # marks approvals for MCP tool calls with this key.
@@ -423,7 +422,7 @@ class _ACPBackendClient:
     ) -> CreateElicitationResponse:
         """Decline agent-side elicitation requests."""
         _ = message, mode, kwargs
-        raise RuntimeError("client-side elicitation is not supported by ACP subagents")
+        raise RequestError.method_not_found("elicitation/create")
 
     async def complete_elicitation(self, elicitation_id: str, **kwargs: object) -> None:
         """Accept elicitation completion notifications."""

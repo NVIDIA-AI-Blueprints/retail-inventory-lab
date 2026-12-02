@@ -24,11 +24,17 @@ from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatal
 from ...helpers import resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
-from ..subagents.backends.evaluation.contract import EvaluationRequest
-from ..subagents.backends.protocol import SteeringResult, SteeringStatus
+from ..subagents import ConversationMessage
 from ..subagents.events import JobCancelled, JobEnd
-from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES, SubagentJob, SubagentJobStatus
-from .conversation import ConversationMessage, bound_message
+from ...helpers import bound_message
+from ..subagents.models import (
+    TERMINAL_SUBAGENT_JOB_STATUSES,
+    EvaluationRequest,
+    SteeringResult,
+    SteeringStatus,
+    SubagentJob,
+    SubagentJobStatus,
+)
 from .errors import (
     ExperimentActionRejectedError,
     ExperimentNotFoundError,

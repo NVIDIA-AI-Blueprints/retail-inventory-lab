@@ -13,12 +13,17 @@ from uuid import uuid4
 from inventory_arena.config import MetricCatalog, MetricDefinition
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import Experiment, ExperimentService, ExperimentStatus
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import SessionOptions, SubagentActivity, SubagentJob, SubagentJobStatus
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import SteeringResult, SteeringStatus
+from inventory_arena.services.subagents import (
+    ConversationMessage,
+    SessionOptions,
+    SubagentActivity,
+    SubagentJob,
+    SubagentJobStatus,
+)
+from inventory_arena.services.subagents.models import EvaluationRequest, SteeringResult, SteeringStatus
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
+from inventory_arena.services.subagents.models import EvaluationRequest
 
 ALIVE = {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
 SCORE_CATALOG = MetricCatalog(metrics=[

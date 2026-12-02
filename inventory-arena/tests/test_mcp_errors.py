@@ -13,8 +13,7 @@ import pytest
 from fastmcp import Client
 
 from inventory_arena.services.api.mcp import build_mcp_server
-from inventory_arena.services.experiments import ExperimentServiceUnavailableError
-from inventory_arena.services.experiments.errors import ExperimentNotFoundError
+from inventory_arena.services.experiments.errors import ExperimentNotFoundError, ExperimentServiceUnavailableError
 from inventory_arena.services.experiments.operations import ExperimentOperations
 
 _CASES = [

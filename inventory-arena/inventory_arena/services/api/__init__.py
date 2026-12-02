@@ -2,3 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """HTTP API service for Inventory Agent."""
+
+from .service import APIService
+
+__all__ = ["APIService"]

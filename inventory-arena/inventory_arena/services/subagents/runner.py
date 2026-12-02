@@ -5,9 +5,9 @@
 
 A run opens its session, invokes its backend, and releases its session, in
 that order, within the shared capacity, and only then records how it ended.
-An isolated run gets a fresh session in ``<AGENT_ROOT>/<subagent>-sessions/
-<run-id>`` and, when its backend names an Arena MCP endpoint, a credential that
-exists only in memory until the session is released.
+An isolated run gets a fresh session in ``<session root>/<subagent>/<run-id>``
+and, when its stage names an Arena MCP endpoint, a credential that exists only
+in memory until the session is released.
 """
 
 from __future__ import annotations
@@ -15,18 +15,26 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import os
 import secrets
 import shutil
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeAlias
 
-from ... import config as arena_config
-from ..experiments.conversation import ConversationMessage
-from .backends import SubagentBackend, SubagentMcpServer, SubagentSessionContext, SubagentTurnResult
-from .models import SubagentJob, SubagentJobStatus
+from .backends import SubagentBackend
+from .models import (
+    BackendObserved,
+    ConversationMessage,
+    JobFinished,
+    ProcessExited,
+    SessionOpened,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentLifecycleUpdate,
+    SubagentMcpServer,
+    SubagentSessionContext,
+    SubmissionStarted,
+)
 
 ARENA_TOKEN_HEADER = "X-Arena-Token"
 """HTTP header that carries an isolated run's Arena MCP credential."""
@@ -35,51 +43,18 @@ _REDACTED = "[redacted]"
 _LOGGER = logging.getLogger(__name__)
 
 
-@dataclass(frozen=True, slots=True)
-class SessionOpened:
-    """Record the thread a run works in and, after a resume, the history that thread still lacks."""
-
-    thread_id: str
-    messages: list[ConversationMessage] | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class ProcessExited:
-    """Record the exit code of the process an evaluation run launched."""
-
-    return_code: int
 
 
-@dataclass(frozen=True, slots=True)
-class SubmissionStarted:
-    """Record that backend submission may have created external work."""
 
 
-@dataclass(frozen=True, slots=True)
-class BackendObserved:
-    """Record a job ending outside a finished turn: a stop, a backend failure, or a restart."""
-
-    status: SubagentJobStatus
-    response: str | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class JobFinished:
-    """Record a completed backend turn."""
-
-    result: SubagentTurnResult
 
 
-@dataclass(frozen=True, slots=True)
-class PermissionStateChanged:
-    """Record whether a running job is waiting for a user permission choice."""
-
-    waiting: bool
 
 
-SubagentLifecycleUpdate: TypeAlias = (
-    SessionOpened | ProcessExited | SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
-)
 GetSubagentJob: TypeAlias = Callable[[str], SubagentJob]
 ListExperimentJobs: TypeAlias = Callable[[str], list[SubagentJob]]
 UpdateSubagentLifecycle: TypeAlias = Callable[[str, SubagentLifecycleUpdate], SubagentJob]
@@ -96,6 +71,7 @@ class SubagentJobRunner:
         update_lifecycle: UpdateSubagentLifecycle,
         max_concurrent: int,
         workspace_root: Path,
+        session_root: Path | None,
         arena_mcp_urls: Mapping[str, str] | None = None,
     ) -> None:
         self._get_job: GetSubagentJob = get_job
@@ -103,6 +79,7 @@ class SubagentJobRunner:
         self._update_lifecycle: UpdateSubagentLifecycle = update_lifecycle
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._workspace_root: Path = workspace_root.expanduser().resolve()
+        self._session_root: Path | None = session_root
         self._arena_mcp_urls: dict[str, str] = dict(arena_mcp_urls or {})
         # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
         self._credentials: dict[str, str] = {}
@@ -212,6 +189,8 @@ class SubagentJobRunner:
         connects to the injected server while Arena creates the session. A
         failure is reported without the credential.
         """
+        if self._session_root is None:
+            raise RuntimeError("Arena has no directory for isolated sessions.")
         token: str | None = None
         servers: tuple[SubagentMcpServer, ...] = ()
         endpoint = job.session.arena_mcp
@@ -229,7 +208,7 @@ class SubagentJobRunner:
             _ = self._update_lifecycle(job.run_id, SessionOpened(session_id))
 
         context = SubagentSessionContext(
-            cwd=_create_session_dir(job.subagent, job.run_id),
+            cwd=_create_session_dir(self._session_root, job.subagent, job.run_id),
             mcp_servers=servers,
             title=f"Arena {job.subagent} {job.run_id}",
             read_only=job.session.read_only,
@@ -252,7 +231,8 @@ class SubagentJobRunner:
         except Exception:
             _LOGGER.warning("Unable to release session %s of subagent %s.", job.thread_id, job.subagent, exc_info=True)
         finally:
-            remove_session_dir(job.subagent, job.run_id)
+            if self._session_root is not None:
+                remove_session_dir(self._session_root, job.subagent, job.run_id)
 
 
 def job_event_payload(job: SubagentJob) -> dict[str, object]:
@@ -268,9 +248,9 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
     }
 
 
-def remove_session_dir(subagent_name: str, run_id: str) -> None:
+def remove_session_dir(session_root: Path, subagent_name: str, run_id: str) -> None:
     """Delete a run's isolated session directory, if it has one."""
-    root = _session_root(subagent_name)
+    root = session_root / subagent_name
     path = root / run_id
     if path.parent != root:
         # Run IDs come from job records, which can be edited; never leave the session root.
@@ -284,19 +264,9 @@ def remove_session_dir(subagent_name: str, run_id: str) -> None:
         _LOGGER.warning("Unable to remove session directory %s.", path, exc_info=True)
 
 
-def _session_root(subagent_name: str) -> Path:
-    """Return the Arena-owned directory that holds a subagent's isolated session directories.
-
-    It is ``<AGENT_ROOT>/<subagent>-sessions``, private to this user, so
-    agents whose sandboxes can write the project, /tmp, or $TMPDIR cannot
-    place files in another run's working directory.
-    """
-    return Path(os.path.realpath(Path(arena_config.AGENT_ROOT) / f"{subagent_name}-sessions"))
-
-
-def _create_session_dir(subagent_name: str, run_id: str) -> Path:
+def _create_session_dir(session_root: Path, subagent_name: str, run_id: str) -> Path:
     """Create a private, empty working directory for one run's isolated session."""
-    root = _session_root(subagent_name)
+    root = session_root / subagent_name
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = root / run_id
     path.mkdir(mode=0o700)
