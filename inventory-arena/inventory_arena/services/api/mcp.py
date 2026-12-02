@@ -131,10 +131,16 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
         experiment_id: ExperimentId,
         content: Annotated[str, Field(description="User message to append to the experiment conversation.")],
         message_id: Annotated[
-            str | None, Field(description="Optional stable ID to prevent duplicate messages."),
+            str | None,
+            Field(description="Optional stable ID; a repeated ID returns the saved message and is not sent again."),
         ] = None,
     ) -> str:
-        """Add a user message without moving the experiment; future runs receive it."""
+        """Add a user message without moving the experiment or stopping its work.
+
+        The message joins the conversation, so later runs read it with the history. If the experiment's current
+        run is live on an agent that supports steering, Arena also sends the message into that run; a failed or
+        unconfirmed send adds an Arena notice to the conversation.
+        """
         return await experiment_operations.add_experiment_message(experiment_id, content, message_id)
 
     @server.tool(tags={"mutation"}, annotations=_MUTATION_ANNOTATIONS)

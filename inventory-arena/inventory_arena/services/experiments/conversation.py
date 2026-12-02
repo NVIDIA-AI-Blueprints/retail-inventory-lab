@@ -13,6 +13,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 MAX_CONVERSATION_CHARS = 40_000
+TRUNCATION_MARKER = "\n[Message truncated; read the full conversation for the remainder.]"
 CONVERSATION_READ_HINT = (
     "Read the full conversation with get_experiment_messages(experiment_id=..., offset=0, limit=40000). "
     "Offsets and limits count characters; follow next_offset to read another page."
@@ -31,6 +32,17 @@ class ConversationMessage(BaseModel):
     run_id: str | None = Field(default=None, min_length=1)
 
 
+def bound_message(content: str, max_chars: int = MAX_CONVERSATION_CHARS) -> str:
+    """Return a message within a character budget, ending an oversized one with the truncation marker.
+
+    The stored message is never modified; this bounds only what an agent is
+    sent, as the prompt history does.
+    """
+    if len(content) <= max_chars:
+        return content
+    return content[:max_chars - len(TRUNCATION_MARKER)] + TRUNCATION_MARKER
+
+
 def format_conversation(
     messages: Sequence[ConversationMessage], *, max_chars: int | None = MAX_CONVERSATION_CHARS,
 ) -> str:
@@ -47,7 +59,7 @@ def format_conversation(
         return transcript
 
     notice = "[Some conversation history was omitted. Use get_experiment_messages to read it.]\n\n"
-    truncated = "\n[Message truncated; read the full conversation for the remainder.]"
+    truncated = TRUNCATION_MARKER
     remaining = max_chars - len(notice)
     # Reserve space for the latest user instruction before adding recent replies.
     anchor = next(

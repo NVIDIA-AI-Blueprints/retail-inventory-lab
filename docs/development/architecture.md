@@ -117,6 +117,13 @@ Services act through direct calls and report changes through events:
   holds that experiment's lock. Dispatch only saves the job and schedules its
   run, without awaiting anything, so the experiment saves the run as its
   current run before the run starts; if that save fails, Arena stops the run.
+- **Live messages.** `ExperimentService.send_message` saves a user message and,
+  in the same synchronous step, picks the experiment's current run. It asks
+  `SubagentService.steer_run` to deliver the message, which re-checks the run
+  and calls `SubagentBackend.steer` with the run's thread. Only an ACP backend
+  whose connection advertised steering takes it; the evaluation backend
+  declines. No lock is held while waiting for the agent, and a message saved
+  while a move or block holds the experiment's lock is left to the next run.
 - **Reporting changes.** Everything that reports a change travels on the
   in-memory event bus. The subagent service publishes job events, such as
   `subagents.job-end`, `subagents.job-cancelled`, and live

@@ -248,9 +248,9 @@ class APIService(ApplicationService):
             experiment_id: str,
             arguments: ExperimentMessageCreate,
         ) -> ConversationMessage:
-            """Persist a user message for the next worker without dispatching it."""
+            """Persist a user message, steering the running agent with it when the agent supports that."""
             try:
-                return self._experiments.add_message(
+                return await self._experiments.send_message(
                     experiment_id,
                     arguments.content,
                     message_id=arguments.message_id,

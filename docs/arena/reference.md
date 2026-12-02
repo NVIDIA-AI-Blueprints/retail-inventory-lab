@@ -126,8 +126,8 @@ text. A turn the agent ends as `cancelled` cancels the run. A lost agent
 connection or another backend error fails the run; when the agent's process
 has exited or lost its connection, Arena starts it again on the next request.
 Arena allows 300 seconds for an agent process to start, enough for a first
-`npx -y` download, and 60 seconds to create, load, or configure a session; a
-turn has no time limit.
+`npx -y` download, 60 seconds to create, load, or configure a session, and 10
+seconds for the answer to a steering request; a turn has no time limit.
 
 ### ACP options
 
@@ -395,6 +395,27 @@ stop one run, use `stop_subagent` with its run ID; stopping an experiment's curr
 its column. Arena notices, such as automatic returns, reruns, and blocks,
 appear in the conversation with the author `arena`.
 
+`add_experiment_message(experiment_id, content, message_id=None)`, like
+`POST /api/experiments/{experiment_id}/messages`, adds a user message without
+moving the experiment or stopping its work. The message always joins the
+conversation. When the experiment's current run is live on an ACP agent whose
+connection advertised `_meta.steering.supported`, Arena also sends the first
+40,000 characters of the message into that run through the pre-standard
+`_session/steering` extension with `idleBehavior: promptRequired`, and waits up
+to 10 seconds for the answer. An accepted message means the adapter took it,
+not that the agent has read it, so the agent also reads it with its history on
+its next run. Arena never repeats a live message: a repeated `message_id`
+returns the saved message without sending it again, and an unconfirmed delivery
+is not retried. Steering never cancels the turn, starts a run, or moves the
+experiment. A message saved while a move or block replaces or ends the run, or
+before the run's turn starts, is not sent, and neither is one for an agent that
+cannot be steered, such as the evaluation process. Judge runs are steered like
+any ACP run. A message that was not delivered, whose delivery is unconfirmed,
+or that made the agent start a turn Arena does not track adds an Arena notice;
+an accepted or unsent message adds none. Arena checks the advertised
+capability, not the adapter build, so an agent that answers by starting a turn
+is not steered again until it reconnects.
+
 The saved conversation contains user messages, worker final responses, judge
 replies, and Arena notices. Each experiment keeps the same thread for the
 developer, including after cancellation, interruption, or failure, and moving
@@ -403,7 +424,8 @@ because it does not support loading sessions or rejects the load, Arena starts
 a new session that receives recent history, and that session becomes the
 experiment's developer thread. A resumed developer receives only messages
 not already supplied to that thread, excluding its own previous final response.
-Messages saved while the developer was running are included in its next turn.
+Messages saved while the developer was running are included in its next turn,
+including one that was also steered into that run.
 After cancellation, interruption, or failure, Arena also replays that turn's
 input because delivery may not have completed. Fresh threads, including every
 judge run, receive recent history. Arena supplies at most 40,000 conversation

@@ -99,8 +99,8 @@ class ExperimentOperations:
         content: str,
         message_id: str | None = None,
     ) -> str:
-        """Append user instructions to the experiment's shared conversation."""
-        message = self._experiments.add_message(experiment_id, content, message_id=message_id)
+        """Append user instructions to the shared conversation, steering the running agent when it supports that."""
+        message = await self._experiments.send_message(experiment_id, content, message_id=message_id)
         return tool_response_json(message.model_dump(mode="json"))
 
     async def get_experiment_messages(

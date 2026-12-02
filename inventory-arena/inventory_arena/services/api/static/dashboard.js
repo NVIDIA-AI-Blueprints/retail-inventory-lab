@@ -79,6 +79,7 @@ const state = {
   conversationDrafts: {},
   expandedConversationMessages: new Set(),
   submittingMessageFor: null,
+  submittingMessageLabel: null,
 };
 
 let boardControls;
@@ -1048,8 +1049,8 @@ function renderConversationComposer(experiment) {
         <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
         <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canSend ? " disabled" : ""}>Send to developer</button>
       </div>
-      ${canSend ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run.</p>'}
-      <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite"></p>
+      ${canSend ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run. A running agent that supports live steering also receives them now.</p>'}
+      <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite">${submitting ? escapeHtml(state.submittingMessageLabel ?? "Saving…") : ""}</p>
     </form>`;
 }
 
@@ -1316,9 +1317,11 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
     payload.message_id = draft.messageId;
   }
   state.submittingMessageFor = experimentId;
+  // A live message waits for the agent's answer, so a refresh can render the form while the request is pending.
+  state.submittingMessageLabel = sendToDeveloper ? "Sending…" : "Saving…";
   form.setAttribute("aria-busy", "true");
   for (const control of form.elements) control.disabled = true;
-  feedback.textContent = sendToDeveloper ? "Sending…" : "Saving…";
+  feedback.textContent = state.submittingMessageLabel;
   let failureMessage = "";
   try {
     const action = sendToDeveloper ? "move" : "messages";
@@ -1333,12 +1336,15 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
     failureMessage = requestError.message;
   } finally {
     state.submittingMessageFor = null;
+    state.submittingMessageLabel = null;
     const currentForm = state.selectedExperimentId === experimentId
       ? detailContent.querySelector("[data-experiment-conversation]") : null;
     if (currentForm) {
       currentForm.removeAttribute("aria-busy");
       for (const control of currentForm.elements) control.disabled = false;
       currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
+      // A refresh during the request can have rendered the sent text again; a rejected send keeps its draft.
+      if (!failureMessage) currentForm.querySelector("[data-experiment-message]").value = "";
       const experiment = state.selectedActivity?.experiment;
       const sendButton = currentForm.querySelector("[data-send-developer]");
       if (sendButton) sendButton.disabled = Boolean(experiment?.is_running);

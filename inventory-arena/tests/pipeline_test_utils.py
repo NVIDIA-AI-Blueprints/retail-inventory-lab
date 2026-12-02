@@ -17,6 +17,7 @@ from inventory_arena.services.experiments.conversation import ConversationMessag
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import SessionOptions, SubagentActivity, SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
+from inventory_arena.services.subagents.backends.protocol import SteeringResult, SteeringStatus
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 
 ALIVE = {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
@@ -38,6 +39,8 @@ class FakeSubagents:
         self.start_errors: dict[str, Exception] = {}
         self.tokens: dict[str, str] = {}
         self.pending_permissions: list[SubagentActivity] = []
+        self.steered: list[tuple[str, str]] = []
+        self.steering = SteeringResult(SteeringStatus.UNSUPPORTED)
 
     def dispatch(
         self,
@@ -102,6 +105,11 @@ class FakeSubagents:
         if job.status in ALIVE:
             job.status = SubagentJobStatus.CANCELLED
             job.finished_at = datetime.now(UTC)
+
+    async def steer_run(self, run_id: str, text: str) -> SteeringResult:
+        """Record a steering attempt and return the configured outcome."""
+        self.steered.append((run_id, text))
+        return self.steering
 
     def list_pending_permissions(self, run_id: str | None = None) -> list[SubagentActivity]:
         """Return unanswered permission requests."""

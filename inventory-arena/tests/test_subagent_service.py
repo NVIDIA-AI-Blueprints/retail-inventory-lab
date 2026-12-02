@@ -41,7 +41,12 @@ from inventory_arena.services.subagents import (
     SubagentStatus,
     SubagentTurnResult,
 )
-from inventory_arena.services.subagents.backends import SubagentReconciliation, SubagentReconciliationAction
+from inventory_arena.services.subagents.backends import (
+    SteeringResult,
+    SteeringStatus,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
+)
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
 from inventory_arena.services.subagents.backends.protocol import SubagentTurnState
@@ -69,6 +74,9 @@ class _FakeBackend:
         self.workspace_roots: list[Path] = []
         self.activity_sink: SubagentActivitySink | None = None
         self.permission_resolution: tuple[str, str, str] | None = None
+        self.steered: list[tuple[str, str]] = []
+        self.steering = SteeringResult(SteeringStatus.INJECTED)
+        self.steer_error: Exception | None = None
 
     def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         """Save no prompt, like an agent backend."""
@@ -112,6 +120,13 @@ class _FakeBackend:
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
         """Record a fake permission resolution."""
         self.permission_resolution = (thread_id, permission_id, option_id)
+
+    async def steer(self, thread_id: str, text: str) -> SteeringResult:
+        """Record a steering request, then fail or answer as the test configured."""
+        self.steered.append((thread_id, text))
+        if self.steer_error is not None:
+            raise self.steer_error
+        return self.steering
 
     async def close(self) -> None:
         """Count closes of the fake backend."""
@@ -2006,4 +2021,83 @@ def test_reconciled_completion_keeps_recovered_metrics(tmp_path: Path) -> None:
         ]
 
     asyncio.run(scenario())
+
+
+def test_steer_run_delivers_to_the_thread_of_a_running_run_only(tmp_path: Path) -> None:
+    """Live text goes through the backend to the run's own thread, and never once the run has ended."""
+
+    async def scenario() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await _dispatch(service)
+        await asyncio.wait_for(backend.prompt_started.wait(), timeout=2)
+
+        live = await service.steer_run(job.run_id, "Use fewer layers.")
+
+        backend.finish_prompt.set()
+        await _wait_for_job(service, job.run_id)
+        ended = await service.steer_run(job.run_id, "Too late.")
+        assert live.status is SteeringStatus.INJECTED
+        assert (ended.status, ended.detail) == (SteeringStatus.NOT_DELIVERED, "The run has ended.")
+        assert backend.steered == [("thread-1", "Use fewer layers.")]
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_steer_run_sends_nothing_to_a_run_that_has_not_started_its_turn(tmp_path: Path) -> None:
+    """A run with no session yet has nothing to steer; nothing is sent and nothing is claimed."""
+
+    async def scenario() -> None:
+        backend = _RunningStatusBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = service.dispatch("developer", **_EXPERIMENT_INPUTS)
+        assert job.thread_id is None
+
+        result = await service.steer_run(job.run_id, "Too early.")
+
+        assert result.status is SteeringStatus.UNSUPPORTED and backend.steered == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_steer_run_sends_nothing_before_the_turn_is_submitted(tmp_path: Path) -> None:
+    """A run whose session is open but whose turn is not submitted yet has nothing to steer."""
+    backend = _FakeBackend()
+    registry = _registry(tmp_path / "jobs")
+    job = _save_job(registry, thread_id="thread-1", status=SubagentJobStatus.RUNNING, submission_started=False)
+    service = SubagentService(backends={"developer": backend}, registry=registry)
+
+    result = asyncio.run(service.steer_run(job.run_id, "Too early."))
+
+    assert result.status is SteeringStatus.UNSUPPORTED and backend.steered == []
+
+
+def test_steer_run_reports_a_backend_failure_as_unconfirmed_without_its_text(tmp_path: Path) -> None:
+    """The error is logged, and the explanation stays a fixed sentence because it reaches the conversation."""
+
+    async def scenario() -> None:
+        backend = _RunningStatusBackend()
+        backend.steer_error = RuntimeError("secret /home/user/path")
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        job = await _dispatch(service)
+        await asyncio.wait_for(backend.prompt_started.wait(), timeout=2)
+
+        result = await service.steer_run(job.run_id, "Hello.")
+
+        assert result.status is SteeringStatus.UNCONFIRMED and "secret" not in result.detail
+        assert len(backend.steered) == 1
+        backend.finish_prompt.set()
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_steer_run_rejects_an_unknown_run(tmp_path: Path) -> None:
+    """A run that does not exist is an error for the caller, not a delivery outcome."""
+    service = SubagentService(backends={"developer": _FakeBackend()}, registry=_registry(tmp_path / "jobs"))
+
+    with pytest.raises(KeyError):
+        asyncio.run(service.steer_run("missing", "Hello."))
 

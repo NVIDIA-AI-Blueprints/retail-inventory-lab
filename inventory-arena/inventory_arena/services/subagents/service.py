@@ -21,7 +21,7 @@ from ..eventbus import ApplicationService, EventBus
 from ..experiments.conversation import ConversationMessage
 from ..registry import Registry
 from .activity import ACTIVITY_PAGE_SIZE, RunActivity
-from .backends import SubagentBackend, SubagentStatus, build_subagent_backends
+from .backends import SteeringResult, SteeringStatus, SubagentBackend, SubagentStatus, build_subagent_backends
 from .backends.protocol import SubagentTurnState
 from .errors import SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
@@ -248,6 +248,27 @@ class SubagentService(ApplicationService):
             raise SubagentPermissionError("Subagent job is not awaiting a permission decision.")
         backend = self._get_backend(job.subagent)
         await backend.resolve_permission(job.thread_id, permission_id, option_id)
+
+    async def steer_run(self, run_id: str, text: str) -> SteeringResult:
+        """Deliver text to one live run's agent through its backend, never to any other run.
+
+        The run is checked again here, so a message for a run that ended
+        meanwhile is reported as not delivered rather than reaching a later
+        run on the same agent. A run that has not submitted its turn has
+        nothing to steer, and nothing is sent. No lock is held, so steering
+        never waits on the run's own turn. A failure after sending is reported
+        as unconfirmed, with a fixed explanation; the error is logged.
+        """
+        job = self.get_job(run_id)
+        if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
+            return SteeringResult(SteeringStatus.NOT_DELIVERED, "The run has ended.")
+        if job.thread_id is None or not job.submission_started:
+            return SteeringResult(SteeringStatus.UNSUPPORTED, "The run has not started its turn yet.")
+        try:
+            return await self._get_backend(job.subagent).steer(job.thread_id, text)
+        except Exception as exc:
+            _LOGGER.warning("Steering run %s failed: %s", run_id, exc)
+            return SteeringResult(SteeringStatus.UNCONFIRMED, "The steering request failed.")
 
     def resolve_session_token(self, token: str | None) -> str | None:
         """Return the live run that an Arena MCP credential belongs to, if any.

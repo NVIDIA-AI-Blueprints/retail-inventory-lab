@@ -9,6 +9,8 @@ from ....config import EvaluationConfig, SubagentConfig
 from .acp import ACPSubagentBackend
 from .evaluation import EvaluationProcessBackend
 from .protocol import (
+    SteeringResult,
+    SteeringStatus,
     SubagentActivitySink,
     SubagentActivityUpdate,
     SubagentBackend,
@@ -39,6 +41,8 @@ def build_subagent_backends(
 __all__ = [
     "ACPSubagentBackend",
     "EvaluationProcessBackend",
+    "SteeringResult",
+    "SteeringStatus",
     "SubagentActivitySink",
     "SubagentActivityUpdate",
     "SubagentBackend",
