@@ -40,12 +40,6 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends.acp.backend import _Adapter
-from inventory_arena.services.subagents.models import (
-    SteeringResult,
-    SteeringStatus,
-    SubagentReconciliation,
-    SubagentReconciliationAction,
-)
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
@@ -53,6 +47,8 @@ from inventory_arena.services.subagents.models import (
     BackendObserved,
     EvaluationRequest,
     JobFinished,
+    SteeringResult,
+    SteeringStatus,
     SubagentReconciliation,
     SubagentReconciliationAction,
     SubagentTurnState,

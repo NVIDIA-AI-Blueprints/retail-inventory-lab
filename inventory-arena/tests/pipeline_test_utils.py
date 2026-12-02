@@ -21,9 +21,8 @@ from inventory_arena.services.subagents import (
     SubagentJob,
     SubagentJobStatus,
 )
-from inventory_arena.services.subagents.models import EvaluationRequest, SteeringResult, SteeringStatus
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
-from inventory_arena.services.subagents.models import EvaluationRequest
+from inventory_arena.services.subagents.models import EvaluationRequest, SteeringResult, SteeringStatus
 
 ALIVE = {SubagentJobStatus.PENDING, SubagentJobStatus.RUNNING, SubagentJobStatus.WAITING}
 SCORE_CATALOG = MetricCatalog(metrics=[

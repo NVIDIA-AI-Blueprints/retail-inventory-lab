@@ -25,8 +25,6 @@ from .backends import ProcessExecutor, SubagentBackend, build_subagent_backends
 from .errors import SubagentNotConnectedError, SubagentPermissionError
 from .events import JobCancelled, JobEnd, JobScheduled, JobStart
 from .models import (
-    SteeringResult,
-    SteeringStatus,
     TERMINAL_SUBAGENT_JOB_STATUSES,
     BackendObserved,
     ConversationMessage,
@@ -35,6 +33,8 @@ from .models import (
     ProcessExited,
     SessionOpened,
     SessionOptions,
+    SteeringResult,
+    SteeringStatus,
     SubagentActivity,
     SubagentJob,
     SubagentJobStatus,

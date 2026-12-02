@@ -21,12 +21,11 @@ from typing import TYPE_CHECKING, ClassVar
 from typing_extensions import override
 
 from ...config import EXPERIMENT_STORE, REPO_ROOT, ExperimentConfig, MetricCatalog, MetricDefinition
-from ...helpers import resolve_project_path
+from ...helpers import bound_message, resolve_project_path
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
 from ..registry import Registry
 from ..subagents import ConversationMessage
 from ..subagents.events import JobCancelled, JobEnd
-from ...helpers import bound_message
 from ..subagents.models import (
     TERMINAL_SUBAGENT_JOB_STATUSES,
     EvaluationRequest,
