@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from acp.exceptions import RequestError
@@ -16,14 +16,13 @@ from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
-    ConnectMcpResponse,
     CreateElicitationResponse,
     CreateTerminalResponse,
     DeniedOutcome,
-    DisconnectMcpResponse,
     ElicitationMode,
     EnvVariable,
     KillTerminalResponse,
+    MessageMcpResponse,
     PermissionOption,
     ReadTextFileResponse,
     ReleaseTerminalResponse,
@@ -135,36 +134,22 @@ class _ACPBackendClient:
                 tool_status=status,
             )
 
-    async def connect_mcp(self, server_id: str, **kwargs: object) -> ConnectMcpResponse:
-        """Reject client-hosted MCP connections, which Arena does not advertise."""
-        _ = server_id, kwargs
-        raise RequestError.method_not_found("mcp/connect")
-
-    async def disconnect_mcp(self, connection_id: str, **kwargs: object) -> DisconnectMcpResponse:
-        """Reject disconnect requests for unsupported client-hosted MCP connections."""
-        _ = connection_id, kwargs
-        raise RequestError.method_not_found("mcp/disconnect")
+    async def auth_status_update(self, state: str, accounts: list[Any] | None = None, **kwargs: Any) -> None:
+        """Ignore authentication status notifications; agents handle their own login."""
+        _ = state, accounts, kwargs
 
     async def mcp_message(
         self,
-        connection_id: str,
+        server_id: str,
+        request_id: str,
         method: str,
-        params: dict[str, object] | None = None,
-        **kwargs: object,
-    ) -> object:
-        """Reject requests routed through unsupported client-hosted MCP connections."""
-        _ = connection_id, method, params, kwargs
-        raise RequestError.method_not_found("mcp/message")
-
-    async def notify_mcp(
-        self,
-        connection_id: str,
-        method: str,
-        params: dict[str, object] | None = None,
-        **kwargs: object,
-    ) -> None:
-        """Reject notifications routed through unsupported client-hosted MCP connections."""
-        _ = connection_id, method, params, kwargs
+        params: dict[str, Any] | None = None,
+        session_id: str | None = None,
+        tool_call_id: str | None = None,
+        **kwargs: Any,
+    ) -> MessageMcpResponse:
+        """Reject requests routed to unsupported client-hosted MCP servers."""
+        _ = server_id, request_id, method, params, session_id, tool_call_id, kwargs
         raise RequestError.method_not_found("mcp/message")
 
     async def request_permission(

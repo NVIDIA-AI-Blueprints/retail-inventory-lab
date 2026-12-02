@@ -657,24 +657,13 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
     ]
 
 
-@pytest.mark.parametrize(
-    ("method", "arguments", "wire_method"),
-    [
-        ("connect_mcp", {"server_id": "server-1"}, "mcp/connect"),
-        ("disconnect_mcp", {"connection_id": "connection-1"}, "mcp/disconnect"),
-        ("mcp_message", {"connection_id": "connection-1", "method": "tools/list"}, "mcp/message"),
-        ("notify_mcp", {"connection_id": "connection-1", "method": "notifications/initialized"}, "mcp/message"),
-    ],
-)
-def test_acp_client_rejects_unsupported_mcp_proxy_calls(
-    method: str, arguments: dict[str, str], wire_method: str
-) -> None:
-    """SDK-required MCP proxy callbacks cannot silently accept unsupported operations."""
+def test_acp_client_rejects_unsupported_mcp_proxy_calls() -> None:
+    """The SDK-required MCP proxy callback cannot silently accept unsupported operations."""
     client = acp_client_module._ACPBackendClient("deny")
     with pytest.raises(RequestError) as caught:
-        asyncio.run(getattr(client, method)(**arguments))
+        asyncio.run(client.mcp_message(server_id="server-1", request_id="request-1", method="tools/list"))
     assert caught.value.code == -32601
-    assert caught.value.data == {"method": wire_method}
+    assert caught.value.data == {"method": "mcp/message"}
 
 
 def _session_backend(
