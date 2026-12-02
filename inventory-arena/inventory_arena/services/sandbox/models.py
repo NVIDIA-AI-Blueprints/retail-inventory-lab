@@ -22,10 +22,12 @@ class SandboxedAgent:
 
     ``writes`` gives it ``src/``, ``configs/`` and ``runs/``; ``judge_endpoint`` lets it
     reach the judge endpoint; ``session_root`` holds its isolated session directories.
+    ``model_hosts`` are endpoint entries it may reach beyond its preset's model service.
     """
 
     type: str
     env: tuple[str, ...] = ()
+    model_hosts: tuple[str, ...] = ()
     writes: bool = False
     judge_endpoint: bool = False
     session_root: Path | None = None

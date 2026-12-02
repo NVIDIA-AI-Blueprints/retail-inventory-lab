@@ -68,11 +68,20 @@ Evaluation always runs on the host.
 
 ### Code Organization
 
-| Package area | Responsibility |
-| --- | --- |
-| `inventory-arena/inventory_arena/services/` | Experiments and the stage pipeline, subagents and their backends, OpenShell sandboxes, API, MCP, registries, and events |
-| `inventory-arena/inventory_arena/cli/` | Installation-facing configuration and project/service commands |
-| `inventory-arena/inventory_arena/project_template/` | Consumer project guidance, agent skills, and manager configuration |
+- [`inventory-arena/inventory_arena/`](../../inventory-arena/inventory_arena/)
+  - [`core.py`](../../inventory-arena/inventory_arena/core.py): `Application`: builds the services from the configuration, starts them in order (sandboxes first), and stops them in reverse.
+  - [`config.py`](../../inventory-arena/inventory_arena/config.py): The configuration schema: subagent presets and custom ACP agents, the evaluator, sandbox settings, the API, logging, and the metric catalog; also the Arena home and per-project state paths.
+  - [`helpers.py`](../../inventory-arena/inventory_arena/helpers.py): Small helpers shared across services, such as project-relative path checks and conversation formatting for prompts.
+  - [`logging.py`](../../inventory-arena/inventory_arena/logging.py): File and stdout logging for Arena processes.
+  - [`services/`](../../inventory-arena/inventory_arena/services/): Arena's services, with the registry and event bus they share.
+    - [`experiments/`](../../inventory-arena/inventory_arena/services/experiments/): Experiment records and their conversation, the stage definitions, and the stage pipeline that reacts to ended runs by moving, retrying, or blocking an experiment.
+    - [`subagents/`](../../inventory-arena/inventory_arena/services/subagents/): Subagent jobs: queuing, the runner, live activity, prompts, restart reconciliation, and the `backends/` that start ACP agents and the evaluation process.
+    - [`sandbox/`](../../inventory-arena/inventory_arena/services/sandbox/): OpenShell sandboxes for the developer and judge: creation and cleanup through the `openshell` CLI, their network and file policies, mounts, home volumes, GPUs, image refresh, and the executors that start agents inside them.
+    - [`api/`](../../inventory-arena/inventory_arena/services/api/): The FastAPI server, the Dashboard's static files, and the MCP endpoints for the manager and the judge.
+    - [`registry.py`](../../inventory-arena/inventory_arena/services/registry.py): Records persisted as one JSON file each, or as append-only JSON Lines logs.
+    - [`eventbus.py`](../../inventory-arena/inventory_arena/services/eventbus.py): The in-memory event bus that services publish to and subscribe on, and service lifecycle helpers.
+  - [`cli/`](../../inventory-arena/inventory_arena/cli/): The `inventory-arena` commands: `start`, `stop`, `status`, configuration editors, project setup and update, and `sandbox` login and pull.
+  - [`project_template/`](../../inventory-arena/inventory_arena/project_template/): Files copied into a new project: its `AGENTS.md` guidance, agent skills in `.agents/skills/`, the `evaluation/` runner and protocol, and empty experiment folders.
 
 Arena service packages generally use `errors.py` for exceptions, `events.py`
 for notifications, `models.py` for data structures, `service.py` for behavior
@@ -323,23 +332,50 @@ flowchart TB
 ### OpenShell Sandboxes
 
 ```mermaid
-flowchart LR
+flowchart TB
     Core["core.Application"]
-    Sandbox["sandbox.service.SandboxService"]
-    Subagents["subagents.SubagentService"]
-    API["api.APIService"]
-    CLI(["openshell CLI"])
-    Gateway[("OpenShell gateway")]
-    DevBox["developer sandbox"]
-    JudgeBox["judge sandbox"]
 
-    Core -->|"starts first: creates sandboxes, waits until ready"| Sandbox
-    Core -->|"then builds it with each subagent's executor"| Subagents
+    subgraph SandboxSvc["sandbox service"]
+        Sandbox["SandboxService"]
+        Executors["executors (one per subagent)"]
+    end
+
+    subgraph SubagentSvc["subagents service"]
+        Subagents["SubagentService"]
+        Backends["ACP backends"]
+        Subagents -->|"runs sessions on"| Backends
+    end
+
+    subgraph APISvc["api service"]
+        API["APIService"]
+        JudgeMCP["/mcp-judge/"]
+        API --- JudgeMCP
+    end
+
+    subgraph OpenShell
+        CLI(["openshell CLI"])
+        Gateway[("gateway")]
+        DevBox["developer sandbox"]
+        JudgeBox["judge sandbox"]
+        CLI --> Gateway
+        Gateway --> DevBox & JudgeBox
+    end
+
+    Host["host process"]
+
+    Core -->|"1. starts: creates sandboxes, waits until ready"| SandboxSvc
+    Core -->|"2. builds with the executors"| SubagentSvc
+    Core -->|"3. starts"| APISvc
+
+    Backends --->|"start each session's ACP adapter through"| Executors
+    Executors -->|"sandboxed: openshell sandbox exec"| CLI
+    Sandbox -->|"create, get, delete"| CLI
+
+    Sandbox -->|"provides"| Executors
+    
+    Executors -.->|"on the host"| Host
     API -->|"reads where each agent runs"| Sandbox
-    Sandbox -->|"create, get, delete; exec per session"| CLI
-    CLI --> Gateway
-    Gateway --> DevBox & JudgeBox
-    JudgeBox -->|"/mcp-judge/ via host.openshell.internal"| API
+    JudgeBox -->|"via host.openshell.internal"| JudgeMCP
 ```
 
 `services/sandbox/` runs ACP subagents in OpenShell sandboxes, one
@@ -591,6 +627,8 @@ the environment adapters to `inventory_lab/envs/`, and scenario loading and grap
 compilation to `inventory_lab/config/` and `inventory_lab/graph/`.
 
 ### Code Organization
+
+Paths are relative to `inventory-arena/inventory_arena/`.
 
 | Package area | Responsibility |
 | --- | --- |

@@ -227,6 +227,18 @@ class ACPBaseSubagentConfig(BaseModel):
         default="allow_once",
         description="Response policy for ACP permission requests from the subagent.",
     )
+    model_hosts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Endpoints the subagent may reach from an OpenShell sandbox, in addition to its preset's model service: "
+            "a hostname for HTTPS, or OpenShell's host:port[:access[:protocol[:enforcement]]]."
+        ),
+    )
+
+    @field_validator("model_hosts")
+    @classmethod
+    def _model_hosts(cls, specs: list[str]) -> list[str]:
+        return _endpoint_specs(specs)
 
 
 class OpinionatedSubagentConfigMixin:
@@ -455,6 +467,51 @@ class SubagentsConfig(BaseModel):
 DEFAULT_SANDBOX_IMAGE: Final = "ghcr.io/nvidia/openshell-community/sandboxes/base:latest"
 # OpenShell names gateways and providers with these characters; anything else cannot be one.
 _OPENSHELL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
+# A hostname or IPv4 address, whose labels may hold OpenShell's * wildcards.
+_LABEL = r"[A-Za-z0-9*]([A-Za-z0-9*-]{0,61}[A-Za-z0-9*])?"
+_HOSTNAME = re.compile(rf"(?=.{{1,253}}$)({_LABEL}\.)*{_LABEL}")
+# The values OpenShell's --add-endpoint accepts in each optional field.
+_ENDPOINT_FIELDS: Final = (
+    ("access", ("read-only", "read-write", "full")),
+    ("protocol", ("rest", "websocket", "graphql", "mcp", "json-rpc", "tcp")),
+    ("enforcement", ("enforce", "audit")),
+)
+
+
+def sandbox_endpoint(spec: str) -> dict[str, str | int]:
+    """Return the OpenShell policy endpoint for a ``hosts`` or ``model_hosts`` entry.
+
+    A bare hostname allows HTTPS requests, as the presets' model services do. Otherwise the entry
+    uses OpenShell's ``openshell policy update --add-endpoint`` format,
+    ``host:port[:access[:protocol[:enforcement]]]``, where an empty or omitted field keeps
+    OpenShell's default; without a protocol, OpenShell relays the connection uninspected.
+    """
+    host, *fields = spec.split(":")
+    if _HOSTNAME.fullmatch(host) is None:
+        raise ValueError(f"{spec!r} does not start with a hostname")
+    if not fields:
+        return {"host": host, "port": 443, "protocol": "rest", "access": "read-write", "enforcement": "enforce"}
+    if len(fields) > 4:
+        raise ValueError(f"{spec!r} has endpoint options, which Arena does not accept")
+    port, *rest = fields
+    if not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError(f"{spec!r} needs a port from 1 to 65535")
+    endpoint: dict[str, str | int] = {"host": host, "port": int(port)}
+    for (key, allowed), value in zip(_ENDPOINT_FIELDS, rest, strict=False):
+        if value and value not in allowed:
+            raise ValueError(f"{spec!r} has {key} {value!r}; use one of {', '.join(allowed)}")
+        if value:
+            endpoint[key] = value
+    return endpoint
+
+
+def _endpoint_specs(specs: list[str]) -> list[str]:
+    """Require endpoint entries that ``sandbox_endpoint`` accepts, each listed once."""
+    for spec in specs:
+        sandbox_endpoint(spec)
+    if len(set(specs)) != len(specs):
+        raise ValueError("hosts must not repeat an entry")
+    return specs
 
 
 class SandboxConfig(BaseModel):
@@ -490,6 +547,18 @@ class SandboxConfig(BaseModel):
         default=None,
         description="OpenShell gateway name; omitted uses the gateway the CLI selects.",
     )
+    hosts: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Endpoints every sandbox may reach, in addition to its agent's model service: a hostname for HTTPS, "
+            "or OpenShell's host:port[:access[:protocol[:enforcement]]]."
+        ),
+    )
+
+    @field_validator("hosts")
+    @classmethod
+    def _hosts(cls, specs: list[str]) -> list[str]:
+        return _endpoint_specs(specs)
 
     @field_validator("image")
     @classmethod

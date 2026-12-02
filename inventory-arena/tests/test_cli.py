@@ -217,9 +217,12 @@ def test_sandbox_login_signs_in_each_agent_and_reports_a_missing_sandbox(
 
     subagents = {"developer": SimpleNamespace(type="codex"), "evaluator": SimpleNamespace(type="process"),
                  "judge": SimpleNamespace(type="claude-code")}
-    runtime = SimpleNamespace(sandbox=None, subagents=SimpleNamespace(backend_configs=lambda: subagents))
+    runtime = SimpleNamespace(
+        sandbox=SimpleNamespace(enable="auto"), subagents=SimpleNamespace(backend_configs=lambda: subagents),
+    )
     monkeypatch.setattr(sandbox, "require_project_root", lambda: tmp_path)
     monkeypatch.setattr(sandbox.config, "get_config", lambda: runtime)
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(sandbox, "login_argv", lambda settings, root, name, kind: [name, kind])
     ran: list[list[str]] = []
     status = 0
@@ -250,6 +253,38 @@ def test_sandbox_login_signs_in_each_agent_and_reports_a_missing_sandbox(
     result = CliRunner().invoke(cli.main, ["sandbox", "login", "judge"])
     assert result.exit_code == 1
     assert "exited with status 1" in result.output and "inventory-arena status" in result.output
+
+
+@pytest.mark.parametrize(
+    ("enable", "installed", "reason"),
+    [
+        ("auto", False, "OpenShell is not installed"),
+        (False, True, "Sandboxes are turned off (sandbox.enable: false)"),
+    ],
+)
+def test_sandbox_login_is_not_needed_without_sandboxes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enable: object, installed: bool, reason: str,
+) -> None:
+    """Without OpenShell, or with sandboxes off, agents use host logins: the command says so and signs nothing in."""
+    from types import SimpleNamespace
+
+    from inventory_arena.cli import sandbox
+
+    runtime = SimpleNamespace(sandbox=SimpleNamespace(enable=enable), subagents=None)
+    monkeypatch.setattr(sandbox, "require_project_root", lambda: tmp_path)
+    monkeypatch.setattr(sandbox.config, "get_config", lambda: runtime)
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}" if installed else None)
+
+    def no_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("nothing is signed in")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", no_run)
+    result = CliRunner().invoke(cli.main, ["sandbox", "login"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == (
+        f"{reason}, so Arena's agents run on the host and use their host logins. Sandbox login is not needed."
+    )
 
 
 def test_sandbox_pull_pulls_the_configured_image_and_reports_failures(

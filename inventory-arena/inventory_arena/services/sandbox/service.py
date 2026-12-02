@@ -37,7 +37,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, Final
 
-from ...config import InventoryAgentConfig, SandboxConfig, project_digest
+from ...config import InventoryAgentConfig, SandboxConfig, project_digest, sandbox_endpoint
 from ..eventbus import ApplicationService
 from ..subagents.backends import ProcessExecutor
 from ..subagents.models import SessionOptions
@@ -156,6 +156,7 @@ class SandboxService(ApplicationService):
             agents[name] = SandboxedAgent(
                 type=subagent.type,
                 env=tuple(subagent.env),
+                model_hosts=tuple(subagent.model_hosts),
                 writes=not stage.read_only,
                 judge_endpoint=stage.arena_mcp == "judge",
                 # The runner keeps an isolated subagent's session directories in <session_root>/<subagent>.
@@ -293,6 +294,7 @@ class SandboxService(ApplicationService):
             read_only=[str(path) for path in self._read_only],
             read_write=read_write,
             model_hosts=MODEL_HOSTS.get(agent.type, ()),
+            endpoints=[sandbox_endpoint(spec) for spec in dict.fromkeys((*agent.model_hosts, *self._settings.hosts))],
             model_websockets=MODEL_WEBSOCKETS.get(agent.type, ()),
             judge_port=self._api_port if agent.judge_endpoint else None,
             uid=self._uid,

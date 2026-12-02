@@ -197,6 +197,14 @@ def test_sandbox_configuration_defaults_and_validation() -> None:
         {"sandbox": {"providers": ["bad name"]}},
         {"sandbox": {"providers": ["a", "a"]}},
         {"sandbox": {"gateway": "bad gateway"}},
+        {"sandbox": {"hosts": ["https://example.com"]}},
+        {"sandbox": {"hosts": ["a.example", "a.example"]}},
+        {"sandbox": {"hosts": ["a.example:0"]}},
+        {"sandbox": {"hosts": ["a.example:22:write"]}},
+        {"sandbox": {"hosts": ["a.example:22::ssh"]}},
+        {"sandbox": {"hosts": ["a.example:443:full:rest:strict"]}},
+        {"sandbox": {"hosts": ["a.example:443:full:rest:enforce:allowed-ip=10.0.0.0/8"]}},
+        {"subagents": {"developer": {"type": "codex", "model_hosts": ["-bad.example"]}}},
         {"sandbox": {"gpus": 0}},
         {"sandbox": {"listener_host": "127.0.0.1"}},
         {"sandbox": {"container_path": "/x"}},
@@ -334,3 +342,14 @@ def test_pulling_the_sandbox_image_reports_failures(caplog: pytest.LogCaptureFix
     with pytest.raises(image.ImageError, match=r"^Docker could not pull the sandbox image registry\.example/agent:1$"):
         asyncio.run(image.pull_image("registry.example/agent:1", runner=failing))
     assert "manifest unknown" in caplog.text
+
+
+def test_endpoint_entries_follow_openshells_add_endpoint_format() -> None:
+    """A bare host allows HTTPS; otherwise each given field of host:port:access:protocol:enforcement is kept."""
+    https = {"port": 443, "protocol": "rest", "access": "read-write", "enforcement": "enforce"}
+    assert config.sandbox_endpoint("api.example.com") == {"host": "api.example.com", **https}
+    assert config.sandbox_endpoint("git.example:22") == {"host": "git.example", "port": 22}
+    assert config.sandbox_endpoint("git.example:22::tcp") == {"host": "git.example", "port": 22, "protocol": "tcp"}
+    assert config.sandbox_endpoint("*.example.com:443:read-only:rest:audit") == {
+        "host": "*.example.com", "port": 443, "access": "read-only", "protocol": "rest", "enforcement": "audit",
+    }

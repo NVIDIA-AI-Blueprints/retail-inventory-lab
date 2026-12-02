@@ -113,6 +113,9 @@ subagents:
   - `providers`: OpenShell providers to attach, which supply model credentials.
   - `gpus`: `all` (default), `none`, or a count from 1 to 64.
   - `gateway`: the OpenShell gateway; omitted, the CLI's current gateway.
+  - `hosts`: endpoints every sandbox may reach, each a hostname for HTTPS or
+    OpenShell's `host:port[:access[:protocol[:enforcement]]]`; see
+    [network access](sandboxes.md#network-access).
 
 The executable schema and defaults live in
 [`inventory-arena/inventory_arena/config.py`](../../inventory-arena/inventory_arena/config.py).
@@ -153,12 +156,13 @@ A custom ACP subagent requires `type: acp` and `command`. Optional fields:
 | `sandbox_mode` | `null` | Agent-advertised mode for every session, read-only ones included, while the agent runs in an [OpenShell sandbox](#openshell-sandboxes). Without one, sandboxed sessions use the modes above. |
 | `permission_policy` | `allow_once` | How Arena answers the agent's permission requests. |
 | `resumable` | `true` | Whether later runs of an experiment resume its session. |
+| `model_hosts` | `[]` | Endpoints the agent may reach from an [OpenShell sandbox](#openshell-sandboxes), beyond its preset's model service: a hostname for HTTPS or OpenShell's `host:port[:access[:protocol[:enforcement]]]`; see [network access](sandboxes.md#network-access). |
 
 The `codex` and `claude-code` presets fix the command, arguments, environment,
 model option ID, session mode, read-only mode (`read-only` for Codex,
 `plan` for Claude Code), and sandbox mode (`agent-full-access` for Codex,
-`bypassPermissions` for Claude Code), and are resumable. They may set `type`, `model`, and
-`permission_policy` (default `ask`).
+`bypassPermissions` for Claude Code), and are resumable. They may set `type`, `model`,
+`model_hosts`, and `permission_policy` (default `ask`).
 
 Permission policies:
 
@@ -232,6 +236,8 @@ session with the judge endpoint; a custom `acp` agent should set
 
 ### OpenShell sandboxes
 
+To set up OpenShell for Arena, see [Run agents in sandboxes](sandboxes.md).
+
 When the [`openshell` CLI](https://docs.nvidia.com/openshell/latest/about/installation/)
 is installed and `sandbox.enable` is not `false`, the developer and the judge each
 run in their own long-lived OpenShell sandbox. Arena, the evaluator, and the
@@ -266,7 +272,7 @@ Arena runs, that agent's runs fail until Arena restarts.
 | The venv's interpreter installation under your home directory | read-only | read-only |
 | Its isolated session directories | — | read and write |
 | Its home, `/sandbox/.arena-home` | read and write | read and write |
-| Network | npm, PyPI, its model service (for Codex, also its streaming WebSocket paths), providers | the same, plus Arena's judge endpoint |
+| Network | npm, PyPI, its model service (for Codex, also its streaming WebSocket paths), its `model_hosts`, `sandbox.hosts`, providers | the same, plus Arena's judge endpoint |
 
 In a sandbox, an agent runs every session in its `sandbox_mode`, its
 unrestricted mode for the presets, and the sandbox confines it instead of the
@@ -339,7 +345,11 @@ sandbox may download any package from npm and PyPI.
 **Gateway prerequisites.** The Docker driver must allow driver configuration
 and bind mounts, and OpenShell 0.1.8 also needs resource admission off for
 them, which leaves Arena's own mount checks as the only guard. The `docker`
-command must reach the gateway's Docker engine.
+command must reach the gateway's Docker engine. `install.sh` offers to install
+OpenShell when it is missing. When OpenShell is installed, `install.sh` offers
+to add these settings to `~/.config/openshell/gateway.toml`
+and then, separately, to restart the `openshell-gateway` user service; it asks
+before each step.
 
 ```toml
 [openshell.drivers.docker]

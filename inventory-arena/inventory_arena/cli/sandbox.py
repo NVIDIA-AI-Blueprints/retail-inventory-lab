@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import subprocess
 
 import click
@@ -14,6 +15,7 @@ from .. import config
 from ..services.sandbox import login_argv
 from ..services.sandbox.errors import ImageError
 from ..services.sandbox.image import pull_image
+from ..services.sandbox.openshell import EXECUTABLE
 from .context import require_project_root
 
 
@@ -51,6 +53,16 @@ def sandbox_login(subagents: tuple[str, ...]) -> None:
     """
     project_root = require_project_root()
     runtime = config.get_config()
+    reason = None
+    if runtime.sandbox.enable is False:
+        reason = "Sandboxes are turned off (sandbox.enable: false)"
+    elif shutil.which(EXECUTABLE) is None:
+        reason = "OpenShell is not installed"
+    if reason is not None:
+        click.echo(
+            f"{reason}, so Arena's agents run on the host and use their host logins. Sandbox login is not needed."
+        )
+        return
     configs = runtime.subagents.backend_configs()
     agents = {name: agent.type for name, agent in configs.items() if agent.type != "process"}
     unknown = [name for name in subagents if name not in agents]

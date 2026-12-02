@@ -22,7 +22,7 @@ judge endpoint's exact-path rule was checked against a real 0.1.8 sandbox.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Final
 
 import yaml
@@ -65,6 +65,7 @@ def build_policy(
     model_hosts: Sequence[str],
     judge_port: int | None,
     model_websockets: Sequence[tuple[str, str]] = (),
+    endpoints: Sequence[Mapping[str, str | int]] = (),
     uid: int,
     gid: int,
 ) -> str:
@@ -73,7 +74,8 @@ def build_policy(
     ``read_only`` and ``read_write`` are the sandbox paths beyond the system defaults.
     Processes run as ``uid`` and ``gid``, the host user, so files written to mounted
     project directories keep the user's ownership. ``judge_port`` is the API's port,
-    given only to a sandbox whose stage uses the judge endpoint.
+    given only to a sandbox whose stage uses the judge endpoint. ``endpoints`` are the
+    configured ``hosts`` and ``model_hosts``, as OpenShell policy endpoints.
     """
     if uid < 1 or gid < 1:
         raise ValueError("sandbox processes must not run as root")
@@ -120,6 +122,11 @@ def build_policy(
                 }
                 for host, path in model_websockets
             ],
+            "binaries": _any_binary(),
+        }
+    if endpoints:
+        network["configured_hosts"] = {
+            "endpoints": [dict(endpoint) for endpoint in endpoints],
             "binaries": _any_binary(),
         }
     if judge_port is not None:

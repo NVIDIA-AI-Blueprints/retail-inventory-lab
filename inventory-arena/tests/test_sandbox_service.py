@@ -28,6 +28,7 @@ from inventory_arena.services.registry import Registry
 from inventory_arena.services.sandbox import service as service_module
 from inventory_arena.services.sandbox.models import SandboxedAgent
 from inventory_arena.services.sandbox.openshell import sandbox_name
+from inventory_arena.services.sandbox.policy import MODEL_HOSTS
 from inventory_arena.services.sandbox.service import SandboxService
 from inventory_arena.services.subagents import SubagentService
 from inventory_arena.services.subagents.backends import ACPSubagentBackend, build_subagent_backends
@@ -167,15 +168,17 @@ def _calls(state: Path, tool: str, *command: str) -> list[list[str]]:
 def _sandboxes(
     tmp_path: Path, *, enable: bool | Literal["auto"] = "auto", providers: tuple[str, ...] = ("arena-model",),
     developer_env: tuple[str, ...] = (), api_host: str = "127.0.0.1", image: str | None = None,
+    hosts: tuple[str, ...] = (), developer_hosts: tuple[str, ...] = (),
 ) -> SandboxService:
     project = tmp_path / "project"
     (project / "evaluation").mkdir(parents=True, exist_ok=True)
     return SandboxService(
         settings=SandboxConfig(
             enable=enable, image=image or DEFAULT_SANDBOX_IMAGE, providers=list(providers), gpus="none",
+            hosts=list(hosts),
         ),
         agents={
-            "developer": SandboxedAgent(type="acp", env=developer_env, writes=True),
+            "developer": SandboxedAgent(type="acp", env=developer_env, model_hosts=developer_hosts, writes=True),
             "judge": SandboxedAgent(
                 type="codex", judge_endpoint=True, session_root=tmp_path / _SESSIONS / "judge",
             ),
@@ -547,3 +550,22 @@ def test_a_configured_image_is_used_as_is(fakes: Path, tmp_path: Path) -> None:
     creates = _calls(fakes, "openshell", "sandbox", "create")
     assert len(creates) == 2
     assert {create[create.index("--from") + 1] for create in creates} == {"registry.example/agent:1"}
+
+
+def test_configured_hosts_get_their_own_rule(fakes: Path, tmp_path: Path) -> None:
+    """sandbox.hosts reach every sandbox and an agent's model_hosts only its own, beside its preset's hosts."""
+    sandboxes = _sandboxes(tmp_path, hosts=("hub.example", "git.example:22::tcp"), developer_hosts=("models.example",))
+    asyncio.run(sandboxes.start())
+
+    def policy(name: str) -> dict[str, Any]:
+        path = tmp_path / f"agent-root/projects/p/sandbox-policies/{name}.yaml"
+        return yaml.safe_load(path.read_text())["network_policies"]
+
+    https = {"port": 443, "protocol": "rest", "access": "read-write", "enforcement": "enforce"}
+    shared = [{"host": "hub.example", **https}, {"host": "git.example", "port": 22, "protocol": "tcp"}]
+    assert policy("developer")["configured_hosts"]["endpoints"] == [{"host": "models.example", **https}, *shared]
+    judge = policy("judge")
+    assert judge["configured_hosts"]["endpoints"] == shared
+    assert [endpoint["host"] for endpoint in judge["model_service"]["endpoints"] if endpoint["protocol"] == "rest"] == [
+        *MODEL_HOSTS["codex"]
+    ]
