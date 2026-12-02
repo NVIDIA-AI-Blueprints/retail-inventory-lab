@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Literal
 from uuid import uuid4
 
 from acp.exceptions import RequestError
@@ -16,6 +16,7 @@ from acp.schema import (
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
+    AuthAccount,
     CreateElicitationResponse,
     CreateTerminalResponse,
     DeniedOutcome,
@@ -134,7 +135,7 @@ class _ACPBackendClient:
                 tool_status=status,
             )
 
-    async def auth_status_update(self, state: str, accounts: list[Any] | None = None, **kwargs: Any) -> None:
+    async def auth_status_update(self, state: str, accounts: list[AuthAccount] | None = None, **kwargs: object) -> None:
         """Ignore authentication status notifications; agents handle their own login."""
         _ = state, accounts, kwargs
 
@@ -143,10 +144,10 @@ class _ACPBackendClient:
         server_id: str,
         request_id: str,
         method: str,
-        params: dict[str, Any] | None = None,
+        params: dict[str, object] | None = None,
         session_id: str | None = None,
         tool_call_id: str | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> MessageMcpResponse:
         """Reject requests routed to unsupported client-hosted MCP servers."""
         _ = server_id, request_id, method, params, session_id, tool_call_id, kwargs
