@@ -4324,12 +4324,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.113.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.113.0 sha256=7046631b61b7074f76a79feb9ad0c48af5f246a8352ba8c2e1af72d122d4a45f -->
-## @agentclientprotocol/claude-agent-acp latest -> 0.113.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.114.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.114.0 sha256=8e2eecb38e77d9fe8b8b1d788af307374eca08128b752399844d37794b9eb79c -->
+## @agentclientprotocol/claude-agent-acp latest -> 0.114.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.113.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.114.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.113.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.114.0
 
 ### Attribution Statements
 
@@ -4345,7 +4345,7 @@ Copyright 2025 Zed Industries, Inc. and contributors
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.113.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.114.0.tgz#package/LICENSE
 
 ````text
 
@@ -5711,12 +5711,12 @@ This software is provided by the copyright holders and contributors “as is” 
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.9.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.9.1 sha256=668efb05d9cefdc5c132675a3dde633b2821338a16fd1cca0c04e64da6fa646e -->
-## skills latest -> 1.9.1 (UNPINNED) (MIT)
+<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.10.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.10.0 sha256=b41945eeb8d9d884ca93ef29f8cf23be9c11b87db5976e5cffc7487efde7c47f -->
+## skills latest -> 1.10.0 (UNPINNED) (MIT)
 
-Package: https://www.npmjs.com/package/skills/v/1.9.1
+Package: https://www.npmjs.com/package/skills/v/1.10.0
 
-License reference: https://registry.npmjs.org/skills/1.9.1
+License reference: https://registry.npmjs.org/skills/1.10.0
 
 ### Attribution Statements
 
@@ -5732,7 +5732,7 @@ Copyright (c) 2026 Vercel, Inc.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/skills/-/skills-1.9.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/skills/-/skills-1.10.0.tgz#package/LICENSE
 
 ````text
 MIT License
@@ -5760,12 +5760,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cagent-client-protocol%7C1.0.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fagent-client-protocol%2F1.0.0%2F sha256=2b682613955efc16d942539eecb9f933e55a8a27a6207ac82cf6eaf77aefc351 -->
-## agent-client-protocol 1.0.0 (Apache-2.0)
+<!-- notice:start Python%7Cagent-client-protocol%7C1.1.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fagent-client-protocol%2F1.1.0%2F sha256=908a583f2ebe4b55fb0398890acf87806398ae6f5f69af67e627bb3c7bde3ff9 -->
+## agent-client-protocol 1.1.0 (Unknown)
 
-Package: https://pypi.org/project/agent-client-protocol/1.0.0/
+Package: https://pypi.org/project/agent-client-protocol/1.1.0/
 
-License reference: https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl
+License reference: https://pypi.org/pypi/agent-client-protocol/1.1.0/json
 
 ### Attribution Statements
 
@@ -5777,9 +5777,9 @@ NA
 
 ### License Text
 
-#### agent_client_protocol-1.0.0.dist-info/licenses/LICENSE
+#### agent_client_protocol-1.1.0.dist-info/licenses/LICENSE
 
-Source: https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl#agent_client_protocol-1.0.0.dist-info/licenses/LICENSE
+Source: https://pypi.org/project/agent-client-protocol/1.1.0/ (agent_client_protocol-1.1.0.dist-info/licenses/LICENSE)
 
 ````text
 
@@ -7914,63 +7914,6 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cauthlib%7C1.9.10%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fauthlib%2F1.9.10%2F sha256=ed42c7a7bf57b348feb00db0aad83b81122d4924dbb6dcf29ac402158e69c726 -->
-## authlib 1.9.10 (BSD-3-Clause)
-
-Package: https://pypi.org/project/authlib/1.9.10/
-
-License reference: https://pypi.org/pypi/authlib/1.9.10/json
-
-### Attribution Statements
-
-Registry author/contact: Hsiaoming Yang <me@lepture.com>
-
-### Copyright Statements
-
-````text
-Copyright (c) 2017, Hsiaoming Yang
-````
-
-### License Text
-
-#### authlib-1.9.10.dist-info/licenses/LICENSE
-
-Source: https://pypi.org/project/authlib/1.9.10/ (authlib-1.9.10.dist-info/licenses/LICENSE)
-
-````text
-BSD 3-Clause License
-
-Copyright (c) 2017, Hsiaoming Yang
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-* Redistributions of source code must retain the above copyright notice, this
-  list of conditions and the following disclaimer.
-
-* Redistributions in binary form must reproduce the above copyright notice,
-  this list of conditions and the following disclaimer in the documentation
-  and/or other materials provided with the distribution.
-
-* Neither the name of the copyright holder nor the names of its
-  contributors may be used to endorse or promote products derived from
-  this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-````
-
-<!-- notice:end -->
-
 <!-- notice:start Python%7Cbeartype%7C0.23.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fbeartype%2F0.23.1%2F sha256=2675a4198d7f9f468bfe297715dfa01e279ba7d39f287abf2bc1be031563b192 -->
 ## beartype 0.23.1 (MIT)
 
@@ -10080,12 +10023,12 @@ THE SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfastmcp%7C4.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp%2F4.2.4%2F sha256=1f919022ad9f286fce4ef255c24de243e1b95710c355ade82c77316cc5a4ac84 -->
-## fastmcp 4.2.4 (Apache-2.0)
+<!-- notice:start Python%7Cfastmcp%7C4.2.6%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp%2F4.2.6%2F sha256=d73fd47adad526b35343421ae77328829d00aa7a130d0548c7c629c4fac784de -->
+## fastmcp 4.2.6 (Apache-2.0)
 
-Package: https://pypi.org/project/fastmcp/4.2.4/
+Package: https://pypi.org/project/fastmcp/4.2.6/
 
-License reference: https://pypi.org/pypi/fastmcp/4.2.4/json
+License reference: https://pypi.org/pypi/fastmcp/4.2.6/json
 
 ### Attribution Statements
 
@@ -10097,9 +10040,9 @@ NA
 
 ### License Text
 
-#### fastmcp-4.2.4.dist-info/licenses/LICENSE
+#### fastmcp-4.2.6.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/fastmcp/4.2.4/ (fastmcp-4.2.4.dist-info/licenses/LICENSE)
+Source: https://pypi.org/project/fastmcp/4.2.6/ (fastmcp-4.2.6.dist-info/licenses/LICENSE)
 
 ````text
                                  Apache License
@@ -10307,12 +10250,12 @@ Source: https://pypi.org/project/fastmcp/4.2.4/ (fastmcp-4.2.4.dist-info/license
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfastmcp-slim%7C4.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp-slim%2F4.2.4%2F sha256=75c81f6e751a808e7f6b14df972958583a9150979a7e0d857a3303b74c71a16e -->
-## fastmcp-slim 4.2.4 (Apache-2.0)
+<!-- notice:start Python%7Cfastmcp-slim%7C4.2.6%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffastmcp-slim%2F4.2.6%2F sha256=450dc5a384c6906763703676c781d766e7e1e4353b6361b349acd5a311b93579 -->
+## fastmcp-slim 4.2.6 (Apache-2.0)
 
-Package: https://pypi.org/project/fastmcp-slim/4.2.4/
+Package: https://pypi.org/project/fastmcp-slim/4.2.6/
 
-License reference: https://pypi.org/pypi/fastmcp-slim/4.2.4/json
+License reference: https://pypi.org/pypi/fastmcp-slim/4.2.6/json
 
 ### Attribution Statements
 
@@ -10326,7 +10269,7 @@ NA
 
 #### LICENSE
 
-Source: https://raw.githubusercontent.com/jlowin/fastmcp/v4.2.4/LICENSE
+Source: https://raw.githubusercontent.com/PrefectHQ/fastmcp/v4.2.6/LICENSE
 
 ````text
                                  Apache License
@@ -11223,12 +11166,12 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Chttpx%7C0.28.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fhttpx%2F0.28.1%2F sha256=a5e3c0dea51f2a5eee2dcb66e5dba3f43f5e65213ff0014c2566b369a66d0790 -->
-## httpx 0.28.1 (BSD-3-Clause)
+<!-- notice:start Python%7Chttpx%7C0.29.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fhttpx%2F0.29.0%2F sha256=b45183d3b89e9c49b206b11dac65e04c25c3b2920642ecda53baf8edcb195559 -->
+## httpx 0.29.0 (BSD-3-Clause)
 
-Package: https://pypi.org/project/httpx/0.28.1/
+Package: https://pypi.org/project/httpx/0.29.0/
 
-License reference: https://pypi.org/pypi/httpx/0.28.1/json
+License reference: https://pypi.org/pypi/httpx/0.29.0/json
 
 ### Attribution Statements
 
@@ -11242,9 +11185,9 @@ Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).
 
 ### License Text
 
-#### httpx-0.28.1.dist-info/licenses/LICENSE.md
+#### httpx-0.29.0.dist-info/licenses/LICENSE.md
 
-Source: https://pypi.org/project/httpx/0.28.1/ (httpx-0.28.1.dist-info/licenses/LICENSE.md)
+Source: https://pypi.org/project/httpx/0.29.0/ (httpx-0.29.0.dist-info/licenses/LICENSE.md)
 
 ````text
 Copyright © 2019, [Encode OSS Ltd](https://www.encode.io/).
@@ -39718,12 +39661,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cuvicorn%7C0.54.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fuvicorn%2F0.54.0%2F sha256=b0b9d2187ce7d317a3f3a3e64f02d1d799f2e0195bc8619047fc4bab5cf342d2 -->
-## uvicorn 0.54.0 (BSD-3-Clause)
+<!-- notice:start Python%7Cuvicorn%7C0.55.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fuvicorn%2F0.55.0%2F sha256=f5e084f452d67a487e6baf0e962147412e05282d3b43c5df1df2d99f15bb4846 -->
+## uvicorn 0.55.0 (BSD-3-Clause)
 
-Package: https://pypi.org/project/uvicorn/0.54.0/
+Package: https://pypi.org/project/uvicorn/0.55.0/
 
-License reference: https://pypi.org/pypi/uvicorn/0.54.0/json
+License reference: https://pypi.org/pypi/uvicorn/0.55.0/json
 
 ### Attribution Statements
 
@@ -39737,9 +39680,9 @@ Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).
 
 ### License Text
 
-#### uvicorn-0.54.0.dist-info/licenses/LICENSE.md
+#### uvicorn-0.55.0.dist-info/licenses/LICENSE.md
 
-Source: https://pypi.org/project/uvicorn/0.54.0/ (uvicorn-0.54.0.dist-info/licenses/LICENSE.md)
+Source: https://pypi.org/project/uvicorn/0.55.0/ (uvicorn-0.55.0.dist-info/licenses/LICENSE.md)
 
 ````text
 Copyright © 2017-present, [Encode OSS Ltd](https://www.encode.io/).

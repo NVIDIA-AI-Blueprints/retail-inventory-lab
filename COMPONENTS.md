@@ -83,7 +83,7 @@
 
 ### Python
 
-- [agent-client-protocol](https://pypi.org/project/agent-client-protocol/1.0.0/) ([Apache-2.0](https://files.pythonhosted.org/packages/30/a1/7e29d00f01fede44ffdc84099552720727f8bfda942fea79a4f7d5ef1294/agent_client_protocol-1.0.0-py3-none-any.whl))
+- [agent-client-protocol](https://pypi.org/project/agent-client-protocol/1.1.0/) (Unknown)
 - [aiofile](https://pypi.org/project/aiofile/3.12.3/) ([Apache-2.0](https://pypi.org/pypi/aiofile/3.12.3/json))
 - [aiohappyeyeballs](https://pypi.org/project/aiohappyeyeballs/2.7.1/) ([PSF-2.0](https://pypi.org/pypi/aiohappyeyeballs/2.7.1/json))
 - [aiohttp](https://pypi.org/project/aiohttp/3.14.5/) ([Apache-2.0 AND MIT](https://pypi.org/pypi/aiohttp/3.14.5/json))
@@ -93,7 +93,6 @@
 - [anyio](https://pypi.org/project/anyio/4.15.1/) ([MIT](https://pypi.org/pypi/anyio/4.15.1/json))
 - [ast-serialize](https://pypi.org/project/ast-serialize/0.13.1/) ([MIT](https://pypi.org/pypi/ast-serialize/0.13.1/json))
 - [attrs](https://pypi.org/project/attrs/26.1.0/) ([MIT](https://pypi.org/pypi/attrs/26.1.0/json))
-- [authlib](https://pypi.org/project/authlib/1.9.10/) ([BSD-3-Clause](https://pypi.org/pypi/authlib/1.9.10/json))
 - [beartype](https://pypi.org/project/beartype/0.23.1/) ([MIT](https://pypi.org/pypi/beartype/0.23.1/json))
 - [cachetools](https://pypi.org/project/cachetools/7.2.2/) ([MIT](https://pypi.org/pypi/cachetools/7.2.2/json))
 - [cachetools](https://pypi.org/project/cachetools/7.2.4/) ([MIT](https://pypi.org/pypi/cachetools/7.2.4/json))
@@ -117,8 +116,8 @@
 - [execnet](https://pypi.org/project/execnet/2.1.2/) ([MIT](https://pypi.org/pypi/execnet/2.1.2/json))
 - [farama-notifications](https://pypi.org/project/farama-notifications/0.0.6/) ([MIT License](https://pypi.org/pypi/farama-notifications/0.0.6/json))
 - [fastapi](https://pypi.org/project/fastapi/0.165.0/) ([MIT](https://pypi.org/pypi/fastapi/0.165.0/json))
-- [fastmcp](https://pypi.org/project/fastmcp/4.2.4/) ([Apache-2.0](https://pypi.org/pypi/fastmcp/4.2.4/json))
-- [fastmcp-slim](https://pypi.org/project/fastmcp-slim/4.2.4/) ([Apache-2.0](https://pypi.org/pypi/fastmcp-slim/4.2.4/json))
+- [fastmcp](https://pypi.org/project/fastmcp/4.2.6/) ([Apache-2.0](https://pypi.org/pypi/fastmcp/4.2.6/json))
+- [fastmcp-slim](https://pypi.org/project/fastmcp-slim/4.2.6/) ([Apache-2.0](https://pypi.org/pypi/fastmcp-slim/4.2.6/json))
 - [filelock](https://pypi.org/project/filelock/4.2.1/) ([MIT](https://pypi.org/pypi/filelock/4.2.1/json))
 - [filelock](https://pypi.org/project/filelock/4.2.4/) ([MIT](https://pypi.org/pypi/filelock/4.2.4/json))
 - [frozenlist](https://pypi.org/project/frozenlist/1.8.0/) ([Apache-2.0](https://pypi.org/pypi/frozenlist/1.8.0/json))
@@ -129,7 +128,7 @@
 - [hoptorch](https://pypi.org/project/hoptorch/0.1.4/) ([MIT](https://pypi.org/pypi/hoptorch/0.1.4/json))
 - [httpcore](https://pypi.org/project/httpcore/1.0.9/) ([BSD-3-Clause](https://pypi.org/pypi/httpcore/1.0.9/json))
 - [httpcore2](https://pypi.org/project/httpcore2/2.16.0/) ([BSD-3-Clause](https://pypi.org/pypi/httpcore2/2.16.0/json))
-- [httpx](https://pypi.org/project/httpx/0.28.1/) ([BSD-3-Clause](https://pypi.org/pypi/httpx/0.28.1/json))
+- [httpx](https://pypi.org/project/httpx/0.29.0/) ([BSD-3-Clause](https://pypi.org/pypi/httpx/0.29.0/json))
 - [httpx2](https://pypi.org/project/httpx2/2.16.0/) ([BSD-3-Clause](https://pypi.org/pypi/httpx2/2.16.0/json))
 - [httpx2-jsfetch](https://pypi.org/project/httpx2-jsfetch/1.0/) ([BSD-3-Clause](https://pypi.org/pypi/httpx2-jsfetch/1.0/json))
 - [idna](https://pypi.org/project/idna/3.20/) ([BSD-3-Clause](https://pypi.org/pypi/idna/3.20/json))
@@ -217,7 +216,7 @@
 - [tzdata](https://pypi.org/project/tzdata/2026.5/) ([Apache-2.0](https://pypi.org/pypi/tzdata/2026.5/json))
 - [uncalled-for](https://pypi.org/project/uncalled-for/0.6.2/) ([MIT](https://pypi.org/pypi/uncalled-for/0.6.2/json))
 - [urllib3](https://pypi.org/project/urllib3/2.8.0/) ([MIT](https://pypi.org/pypi/urllib3/2.8.0/json))
-- [uvicorn](https://pypi.org/project/uvicorn/0.54.0/) ([BSD-3-Clause](https://pypi.org/pypi/uvicorn/0.54.0/json))
+- [uvicorn](https://pypi.org/project/uvicorn/0.55.0/) ([BSD-3-Clause](https://pypi.org/pypi/uvicorn/0.55.0/json))
 - [watchfiles](https://pypi.org/project/watchfiles/1.3.0/) ([MIT](https://pypi.org/pypi/watchfiles/1.3.0/json))
 - [websockets](https://pypi.org/project/websockets/16.1.1/) ([BSD-3-Clause](https://pypi.org/pypi/websockets/16.1.1/json))
 - [xxhash](https://pypi.org/project/xxhash/4.0.1/) ([BSD-2-Clause](https://pypi.org/pypi/xxhash/4.0.1/json))
@@ -225,7 +224,7 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.113.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.113.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.114.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.114.0))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.12.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.12.1))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
@@ -234,4 +233,4 @@
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))
 - [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.12) ([(MPL-2.0 OR Apache-2.0)](https://registry.npmjs.org/dompurify/3.4.12))
 - [marked](https://www.npmjs.com/package/marked/v/18.0.6) ([MIT](https://registry.npmjs.org/marked/18.0.6))
-- [skills](https://www.npmjs.com/package/skills/v/1.9.1) ([MIT](https://registry.npmjs.org/skills/1.9.1))
+- [skills](https://www.npmjs.com/package/skills/v/1.10.0) ([MIT](https://registry.npmjs.org/skills/1.10.0))
