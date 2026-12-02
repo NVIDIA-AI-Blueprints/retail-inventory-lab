@@ -86,8 +86,8 @@ files = ["https://raw.githubusercontent.com/rthalley/dnspython/v2.9.0/LICENSE"]
 
 [[python-notice]]
 name = "fastmcp-slim"
-version = "4.2.4"
-files = ["https://raw.githubusercontent.com/jlowin/fastmcp/v4.2.4/LICENSE"]
+version = "4.2.6"
+files = ["https://raw.githubusercontent.com/PrefectHQ/fastmcp/v4.2.6/LICENSE"]
 
 [[python-notice]]
 name = "torch"
