@@ -4543,12 +4543,12 @@ Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claud
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.12.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.12.1 sha256=9bff8c20e78c62e6baad97774a7b261c096d3fbf1d27012d81d81516918951ca -->
-## @agentclientprotocol/codex-acp latest -> 2.12.1 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.13.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.13.0 sha256=8489626961c1e0c3ab4f2ce4de0a1f8ea201365725d69817fb8af27a245abf19 -->
+## @agentclientprotocol/codex-acp latest -> 2.13.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.12.1
+Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.13.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.12.1
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.13.0
 
 ### Attribution Statements
 
@@ -4564,7 +4564,7 @@ Copyright 2025 JetBrains s.r.o.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.12.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.13.0.tgz#package/LICENSE
 
 ````text
    Copyright 2025 JetBrains s.r.o.
