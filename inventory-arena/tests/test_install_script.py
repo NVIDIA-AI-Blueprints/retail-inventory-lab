@@ -51,7 +51,9 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
     _write_executable(bin_dir / "node", "#!/bin/bash\nexit 0\n")
     _write_executable(bin_dir / "npx", "#!/bin/bash\nexit 0\n")
-    # A host may have OpenShell installed; a gateway that already allows Arena's sandboxes asks nothing.
+    # OpenShell is installed, whether or not the host has it, and its gateway already allows Arena's
+    # sandboxes, so the installer asks nothing about it.
+    _write_executable(bin_dir / "openshell", "#!/bin/bash\nexit 0\n")
     gateway = home_dir / ".config" / "openshell" / "gateway.toml"
     gateway.parent.mkdir(parents=True)
     gateway.write_text(_CONFIGURED_GATEWAY, encoding="utf-8")
@@ -309,7 +311,6 @@ def _openshell_env(tmp_path: Path, gateway_text: str) -> tuple[dict[str, str], P
     """Return an environment with OpenShell and its user service installed, and the gateway file and systemctl log."""
     bin_dir, env, _ = _base_env(tmp_path)
     _fake_uv(bin_dir / "uv")
-    _write_executable(bin_dir / "openshell", "#!/bin/bash\nexit 0\n")
     calls = tmp_path / "systemctl-calls"
     _write_executable(bin_dir / "systemctl", f'#!/bin/bash\nprintf "%s\\n" "$*" >> {calls}\nexit 0\n')
     gateway = Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml"
@@ -377,6 +378,7 @@ def _without_openshell(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
 
     bin_dir, env, _ = _base_env(tmp_path)
     _fake_uv(bin_dir / "uv")
+    (bin_dir / "openshell").unlink()
     for tool in ("bash", "sh", "cat", "cp", "chmod", "mkdir", "python3"):
         found = shutil.which(tool, path="/usr/bin:/bin")
         assert found is not None, tool
