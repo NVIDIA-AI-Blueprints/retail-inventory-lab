@@ -569,3 +569,19 @@ def test_configured_hosts_get_their_own_rule(fakes: Path, tmp_path: Path) -> Non
     assert [endpoint["host"] for endpoint in judge["model_service"]["endpoints"] if endpoint["protocol"] == "rest"] == [
         *MODEL_HOSTS["codex"]
     ]
+
+
+def test_the_env_file_never_follows_a_link_the_agent_planted(tmp_path: Path) -> None:
+    """An agent can write its home, but a link there cannot send its secrets elsewhere on the host."""
+    home, elsewhere = tmp_path / "home", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    service_module._write_env(home, "export KEY=one\n")
+    assert (home / ".arena" / "env").read_text() == "export KEY=one\n"
+    assert stat.S_IMODE((home / ".arena" / "env").stat().st_mode) == 0o600
+
+    (home / ".arena" / "env").unlink()
+    (home / ".arena").rmdir()
+    (home / ".arena").symlink_to(elsewhere)
+    with pytest.raises(OSError):
+        service_module._write_env(home, "export KEY=two\n")
+    assert list(elsewhere.iterdir()) == []

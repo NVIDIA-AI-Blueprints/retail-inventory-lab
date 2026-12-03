@@ -60,8 +60,13 @@ the variables named in their `env` setting. The `sandbox.enable` option
 OpenShell sandboxes when the `openshell` CLI is installed; there the project is
 read-only except `src/`, `configs/`, `runs/`, `pyproject.toml`, `uv.lock`, and
 `.venv` for the developer, and
-credentials come from OpenShell providers (`sandbox.providers`) or a login inside
-the sandbox, not from `env`. Evaluation always runs on the host. Refresh
+credentials come from the variables named in `env`, OpenShell providers
+(`sandbox.providers`), or a login inside the sandbox (`inventory-arena sandbox
+login`, run by the user while Arena runs). A sandbox reaches only npm, PyPI,
+and its agent's model service; `sandbox.hosts` adds endpoints for every
+sandbox and a subagent's `model_hosts` for its own, so ask the user to add one
+when a sandboxed agent needs another host. A sandboxed agent runs in its
+`sandbox_mode`. Evaluation always runs on the host. Refresh
 installed guidance with `inventory-arena project update`.
 
 ## Evaluation Runner

@@ -139,6 +139,7 @@ sandbox:
 subagents:
   developer:
     type: acp
+    command: npx                           # and the agent's other fields
     model_hosts:                           # only this agent's sandbox
       - generativelanguage.googleapis.com
 ```
@@ -177,14 +178,17 @@ A sandboxed agent signs in to its model service in one of three ways:
   inventory-arena sandbox login developer  # or only the named ones
   ```
 
-When an agent has neither providers nor environment variables, Arena logs this
-command when it starts.
+The presets run their own sign-in, `codex login --device-auth` or
+`claude auth login`. For a custom `acp` agent, the command opens a shell in its
+sandbox, where you run the agent's own sign-in. When an agent has neither
+providers nor environment variables, Arena logs this command when it starts.
 
 ### Agent modes
 
 In a sandbox, an agent runs every session in its `sandbox_mode`, the agent's
 unrestricted mode, and the sandbox confines it instead of the agent's own
-command sandbox. Codex's command sandbox cannot start in an OpenShell sandbox.
+command sandbox. A custom agent without a `sandbox_mode` uses its
+`session_mode` and `read_only_mode` instead. Codex's command sandbox cannot start in an OpenShell sandbox.
 The `codex` preset uses `agent-full-access` and the `claude-code` preset
 `bypassPermissions`; a custom `acp` agent can set its own `sandbox_mode`. The
 judge stays read-only because its sandbox mounts the project read-only.
@@ -202,6 +206,12 @@ inventory-arena restart
 ## Turning Sandboxes Off
 
 Set `sandbox.enable: false` and restart Arena to run every agent on your machine.
-Each agent's home stays in
-`~/.inventory-agent/projects/<project>/homes/<subagent>/` and can be deleted by
-hand.
+Each agent's home, with its logins, stays in
+`~/.inventory-agent/projects/<repo-key>/homes/<subagent>/` and in the Docker
+volume `arena-<digest>-<subagent>` that mounts it. To remove them, delete the
+directory and the volumes:
+
+```bash
+docker volume ls --filter label=arena-project
+docker volume rm <volume>
+```

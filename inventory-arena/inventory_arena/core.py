@@ -77,10 +77,10 @@ class Application:
             session_options=session_options,
             session_root=session_root,
         )
-        await sandbox_service.start()
-
         # Initialize the subagent, experiment, and API services.
         try:
+            # Inside the try, so that an interrupted start deletes the sandboxes it already created.
+            await sandbox_service.start()
             subagent_service = SubagentService.from_config(
                 runtime_config.subagents,
                 event_bus=event_bus,

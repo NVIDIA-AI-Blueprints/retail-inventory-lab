@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import asyncio.subprocess as aio_subprocess
+import contextlib
 import getpass
 import logging
 import os
@@ -83,8 +84,9 @@ _SANDBOX_ENV: Final[Mapping[str, str]] = {
 _FORWARDED_ENV: Final = frozenset({"INITIAL_AGENT_MODE"})
 # The subagent's env values, written by Arena into its home, which only the user can read. They do not go
 # through exec --env, which puts them on the local openshell command line.
-ENV_FILE: Final = ".arena/env"
-_LOAD_ENV: Final = f'. {AGENT_HOME}/{ENV_FILE} && exec "$@"'
+_ENV_DIR: Final = ".arena"
+_ENV_FILE: Final = "env"
+_LOAD_ENV: Final = f'. {AGENT_HOME}/{_ENV_DIR}/{_ENV_FILE} && exec "$@"'
 # The local openshell process keeps what it needs to find its gateway and workspace.
 _CLI_ENV_NAMES: Final = frozenset({"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL"})
 _CLI_ENV_PREFIXES: Final = ("OPENSHELL_", "XDG_")
@@ -337,7 +339,7 @@ class SandboxService(ApplicationService):
         """
         names = {*self._agents[name].env, *_FORWARDED_ENV}
         values = {key: value for key, value in (env or {}).items() if key in names}
-        _write_private(self._home(name) / ENV_FILE, _env_script(values))
+        _write_env(self._home(name), _env_script(values))
         argv = self._cli.sandbox_exec_argv(
             name=sandbox_name(self._project, name),
             workdir=str(cwd or self._project_root),
@@ -451,6 +453,35 @@ def _user() -> str:
         return getpass.getuser()
     except (KeyError, OSError):
         return "arena"
+
+
+def _write_env(home: Path, text: str) -> None:
+    """Write the env file in the agent's home, readable only by the user, without following any link the agent made.
+
+    The agent can write its home, so every step opens the next directory relative to the last one and refuses a
+    symbolic link; a link the agent planted cannot send the file, or its secrets, elsewhere on the host.
+    """
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    home_fd = os.open(home, flags)
+    try:
+        with contextlib.suppress(FileExistsError):
+            os.mkdir(_ENV_DIR, 0o700, dir_fd=home_fd)
+        directory = os.open(_ENV_DIR, flags, dir_fd=home_fd)
+    finally:
+        os.close(home_fd)
+    try:
+        temporary = f".{_ENV_FILE}.tmp"
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporary, dir_fd=directory)
+        descriptor = os.open(
+            temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=directory,
+        )
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, _ENV_FILE, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
+        os.close(directory)
 
 
 def _write_private(path: Path, text: str) -> None:

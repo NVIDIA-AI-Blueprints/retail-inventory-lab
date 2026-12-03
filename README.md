@@ -41,21 +41,13 @@ and copyright attributions.
     curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
     ```
 
-    It is recommended that you say *yes* to installing [NVIDIA OpenShell](https://docs.nvidia.com/openshell/about/overview) as well as the required dependencies.
+    It is recommended that you say *yes* to installing [NVIDIA OpenShell](https://docs.nvidia.com/openshell/latest/about/overview) as well as the required dependencies.
 
     > **NOTE:** By default, *Codex* is used for subagents, this can be changed. See [Getting Started](docs/arena/getting-started.md) for more information.
 
-2. **Authenticate all subagents**
+2. **Download the example project**
 
-    ```
-    inventory-arena sandbox login
-    ```
-    
-    > **NOTE:** You may also authenticate the OpenShell agents using environment variables or OpenShell Providers. See [Getting Started](docs/arena/getting-started.md) for more information.
-
-3. **Download the example project**
-
-    Detailed examples are provided to help you get aquainted with the blueprint.
+    Detailed examples are provided to help you get acquainted with the blueprint.
 
     ```bash
     git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
@@ -63,15 +55,29 @@ and copyright attributions.
     uv sync --python 3.13 --frozen
     ```
 
-
-4. **Start Arena and Codex from `examples/`:**
+3. **Start Arena from `examples/`**
 
     ```bash
     inventory-arena start
-    codex
     ```
 
     Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
+
+4. **Authenticate the subagents**
+
+    If the subagents run in OpenShell sandboxes, sign them in once for this project:
+
+    ```bash
+    inventory-arena sandbox login
+    ```
+
+    > **NOTE:** You may instead authenticate the agents with environment variables or OpenShell providers. See [Getting Started](docs/arena/getting-started.md#sign-in-the-agents) for more information.
+
+5. **Start Codex from `examples/`**
+
+    ```bash
+    codex
+    ```
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.

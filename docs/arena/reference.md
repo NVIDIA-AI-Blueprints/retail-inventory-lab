@@ -319,9 +319,11 @@ Arena decides at startup where each agent runs:
 
 A refused run fails, and the first line of its response names the reason. A
 sandbox cannot be created when OpenShell fails to create it or make it ready,
-when Arena runs as root, for the judge when the API does not listen on
-`127.0.0.1`, or when a sandbox with its name but without this project's labels
-exists.
+when Arena runs as root, when the project is or contains your home directory,
+when Docker cannot create or check the agent's home volume, for the judge when
+the API does not listen on `127.0.0.1` (`api.host` other than `127.0.0.1`,
+`localhost`, or `0.0.0.0`), or when a sandbox with its name
+but without this project's labels exists.
 
 Landlock is required. With `gpus: all`, a host without NVIDIA devices gets no
 GPUs; with a count, the policy lists only the GPU control devices, which is
