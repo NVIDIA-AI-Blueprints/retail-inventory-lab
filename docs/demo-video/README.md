@@ -53,4 +53,13 @@ network access (the Dashboard loads its web libraries from a CDN).
   sentence times in `audio/alignment.json`.
 - **Diagrams**: edit them in Lucid and export over the images in `visuals/`.
 
-Then run `GENERATE.sh` again.
+Then run `GENERATE.sh` again. For card-only changes with unchanged narration, timing,
+and scene content, use `GENERATE.sh --reuse-clips` to rebuild both cuts and both
+resolutions from the existing timed footage.
+
+The title and closing formats follow slides 2 and 6 of the
+[Demo Video Template](https://docs.google.com/presentation/d/11fAKrE-yiR9ql2FNkg_rNgE-Rkz0cqWRKjLSyo3zL1g/edit).
+Their separate backgrounds retain the template artwork; text remains editable in code.
+On Linux, set `CHROMIUM` to the browser executable and `PLAYWRIGHT_CORE` to the
+installed module directory when they are not found automatically. NVIDIA Sans fonts
+are also discovered under `/usr/share/fonts/truetype/nvidia`.
