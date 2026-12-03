@@ -15,8 +15,9 @@ For a hosted development environment with Slurm compute, start with
 - Python 3.11–3.13 and `uv` for the Python environment.
 - Node.js/npm with `npx` for Inventory Lab initialization and the developer and judge agents.
 - A supported external manager and its credentials, plus credentials for the
-  developer and judge agents. The default Codex agents use `OPENAI_API_KEY` or
-  an existing Codex login.
+  developer and judge agents; see [Sign in the agents](#sign-in-the-agents).
+- Optional: [NVIDIA OpenShell](sandboxes.md), on Linux with Docker, to run the
+  developer and judge in sandboxes.
 
 A CPU supports small simulator checks. Use an NVIDIA GPU for larger batched
 rollouts and training. Memory needs depend on the scenario, batch, horizon,
@@ -31,7 +32,12 @@ inventory-arena --version
 
 The installer uses `uv tool install` for the `inventory-arena` package. It asks
 before installing missing `uv` or Node.js/npm through nvm; prompts default to
-no. Unattended runs require these tools preinstalled. Restart your terminal if
+no. Unattended runs require these tools preinstalled.
+
+The installer then offers to install [OpenShell](sandboxes.md), which runs the
+developer and judge in sandboxes, and to configure and restart its gateway for
+Arena; it asks before each step. OpenShell is optional: without it, the agents
+run directly on your machine. Restart your terminal if
 the installer updates `PATH`. A private repository requires GitHub authentication;
 if raw download access is unavailable, download `install.sh` through GitHub and
 run it locally.
@@ -60,6 +66,19 @@ cd /path/to/your/project
 inventory-arena project update
 ```
 
+If the agents run in [OpenShell sandboxes](sandboxes.md), also fetch the newest
+sandbox image and restart Arena so the sandboxes use it:
+
+```bash
+inventory-arena sandbox pull
+```
+
+Restart the running arena in your project.
+
+```bash
+inventory-arena restart
+```
+
 See [update details](operations.md#update-or-remove) for what the project
 update replaces and preserves.
 
@@ -71,19 +90,71 @@ inventory-arena edit secrets
 ```
 
 The editors create missing files, validate a private draft, and save only valid
-content. They use `$EDITOR`, defaulting to `vim`. Enter credentials in the
-secret editor. Default paths are `~/.inventory-agent/config.yaml` and
-`~/.inventory-agent/.env`.
+content. They use `$EDITOR`, defaulting to `vim`. Default paths are
+`~/.inventory-agent/config.yaml` and `~/.inventory-agent/.env`.
 
-Each agent stage runs one `subagents` entry. Choose the developer backend in
-`subagents.developer`. `subagents.evaluator` runs the project's evaluation
-script, and `subagents.judge` defaults to a read-only Codex ACP agent; neither
-needs an entry. Besides basics such as `PATH` and `HOME`, agents receive only
-the environment variables named in their configuration, so add
-`OPENAI_API_KEY` to the secrets file unless the agents can use an existing
-Codex login. See the [Arena reference](reference.md) for
-[configuration fields](reference.md#configuration-fields) and the
-[judge subagent](reference.md#judge-subagent).
+### Choose the agents
+
+Each agent stage runs one `subagents` entry. The developer and the judge default
+to Codex. To use Claude Code instead, set their `type` in the configuration:
+
+```yaml
+subagents:
+  developer:
+    type: claude-code
+  evaluator:
+    type: process
+    runner: [bash, evaluation/run.sh]
+  judge:
+    type: claude-code
+    permission_policy: deny
+```
+
+`subagents.evaluator` runs the project's evaluation script and is not an AI
+agent. Any other agent that speaks the Agent Client Protocol (ACP) uses
+`type: acp` with the command that starts it. For example, to run the
+developer with Gemini CLI:
+
+```yaml
+subagents:
+  developer:
+    type: acp
+    command: npx
+    args: [-y, "@google/gemini-cli", --experimental-acp]
+    env: [GEMINI_API_KEY]
+    model: gemini-2.5-pro
+    model_hosts: [generativelanguage.googleapis.com]  # its model service, in a sandbox
+    session_mode: default      # mode for each session
+    read_only_mode: plan       # mode for read-only stages, such as Judge
+    sandbox_mode: yolo         # mode for every session in an OpenShell sandbox
+    permission_policy: ask     # how Arena answers the agent's permission requests
+```
+
+`env` names the variables passed from the secrets file. The modes must be ones
+the agent advertises; see [ACP options](reference.md#acp-options). A sandbox opens
+only a preset's model service, so a custom agent names its own in
+`model_hosts`; see [network access](sandboxes.md#network-access). See the
+[Arena reference](reference.md) for [configuration fields](reference.md#configuration-fields)
+and the [judge subagent](reference.md#judge-subagent).
+
+### Sign in the agents
+
+Each agent needs credentials for its model service, in one of these ways:
+
+- **An API key.** Add it to the secrets file: `OPENAI_API_KEY` for Codex or
+  `ANTHROPIC_API_KEY` for Claude Code. Agents receive only the variables their
+  configuration names, on your machine or in a sandbox.
+- **An existing login.** Without OpenShell, the agents run on your machine and
+  use your Codex or Claude Code login.
+- **A login in the sandbox.** Sandboxed agents do not see your logins. Once
+  Arena is running, sign them in once per project:
+
+  ```bash
+  inventory-arena sandbox login
+  ```
+
+- **OpenShell providers.** List them under `sandbox.providers`; see
+  [Run agents in sandboxes](sandboxes.md#credentials).
 
 ## Initialize a Project
 
@@ -118,9 +189,7 @@ Inventory Lab dependency. Then run `inventory-arena project update` to install
 missing `evaluation/` files and refresh bundled project guidance, including
 `AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
 Standalone project initialization above installs the remote library for a new
-project. Existing scripts and evaluator settings are preserved during update;
-migrate custom commands and any `subagents.evaluator.runner` override
-explicitly when adopting the new directory layout.
+project. Existing scripts and evaluator settings are preserved during update.
 
 ## Start Arena and Your Manager
 
@@ -134,9 +203,14 @@ codex
 
 Launch your chosen manager normally if you selected another client. Arena
 serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
-`http://127.0.0.1:57341/mcp` by default. `start` waits up to 45 seconds for API
-health and readiness. If startup fails or times out, follow the
+`http://127.0.0.1:57341/mcp` by default. `start` waits up to 15 minutes for API
+health and readiness, including any OpenShell sandboxes. If startup fails or
+times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
+
+`inventory-arena status` shows where the agents run. If they run in sandboxes
+and you use neither API keys nor providers, sign them in now with
+`inventory-arena sandbox login`.
 
 Continue with [run experiments](experiments.md) to draft and start your first
 policy experiment.

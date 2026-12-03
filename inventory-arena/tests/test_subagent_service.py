@@ -19,14 +19,13 @@ import pytest
 from acp.schema import AgentMessageChunk, AgentThoughtChunk, TextContentBlock, ToolCallStart
 
 from eventbus_test_utils import wait_for_callbacks
-from inventory_arena import config as inventory_config
 from inventory_arena.config import SUBAGENT_DESCRIPTIONS, ACPSubagentConfig, SubagentsConfig
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import AppendLog, Registry
 from inventory_arena.services.subagents import (
     ARENA_TOKEN_HEADER,
     ACPSubagentBackend,
+    ConversationMessage,
     SessionOptions,
     SubagentActivity,
     SubagentActivityKind,
@@ -34,25 +33,28 @@ from inventory_arena.services.subagents import (
     SubagentActivityUpdate,
     SubagentJob,
     SubagentJobStatus,
-    SubagentNotConnectedError,
     SubagentPermissionOption,
     SubagentService,
     SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
 )
-from inventory_arena.services.subagents.backends import (
+from inventory_arena.services.subagents.backends.acp.backend import _Adapter
+from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+from inventory_arena.services.subagents.events import JobCancelled, JobEnd
+from inventory_arena.services.subagents.models import (
+    BackendObserved,
+    EvaluationRequest,
+    JobFinished,
     SteeringResult,
     SteeringStatus,
     SubagentReconciliation,
     SubagentReconciliationAction,
+    SubagentTurnState,
+    SubmissionStarted,
 )
-from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
-from inventory_arena.services.subagents.backends.protocol import SubagentTurnState
-from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 from inventory_arena.services.subagents.operations import SubagentOperations
-from inventory_arena.services.subagents.runner import BackendObserved, JobFinished, SubmissionStarted
 
 
 class _FakeBackend:
@@ -1088,7 +1090,7 @@ def test_stop_all_saves_activity_reported_while_backends_close(tmp_path: Path) -
     asyncio.run(run_stop())
 
 
-def test_raw_agent_thoughts_stay_out_of_saved_activity(tmp_path: Path) -> None:
+def test_raw_agent_thoughts_stay_out_of_saved_activity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """ACP thought text becomes one progress entry and never reaches the log or activity pages."""
 
     class StreamingConnection:
@@ -1127,7 +1129,15 @@ def test_raw_agent_thoughts_stay_out_of_saved_activity(tmp_path: Path) -> None:
             config=ACPSubagentConfig(type="acp", command="agent"),
             description="Developer agent",
         )
-        backend._conn = StreamingConnection(backend)  # type: ignore[assignment]
+
+        class NoProcess:
+            async def __aexit__(self, *args: object) -> None:
+                return None
+
+        async def start(self: ACPSubagentBackend) -> _Adapter:
+            return _Adapter(process_context=NoProcess(), conn=StreamingConnection(self))  # type: ignore[arg-type]
+
+        monkeypatch.setattr(ACPSubagentBackend, "_start", start)
         service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
 
         job = await _dispatch(service)
@@ -1589,6 +1599,7 @@ def _isolated_service(
         backends={name: backend},
         registry=_registry(tmp_path / "jobs"),
         workspace_root=tmp_path,
+        session_root=tmp_path / "sessions",
         event_bus=event_bus,
         arena_mcp_urls={"judge": _JUDGE_URL},
     )
@@ -1601,11 +1612,10 @@ def _token(context: SubagentSessionContext) -> str:
 
 
 @pytest.fixture
-def agent_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep isolated session directories under a test-owned AGENT_ROOT."""
-    root = tmp_path / "agent-root"
+def agent_root(tmp_path: Path) -> Path:
+    """Return the session root that test services keep isolated session directories in."""
+    root = tmp_path / "sessions"
     root.mkdir()
-    monkeypatch.setattr(inventory_config, "AGENT_ROOT", root)
     return root
 
 
@@ -1637,7 +1647,7 @@ def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Pa
         assert [thread for thread, _ in backend.prompts] == ["session-1", "session-2"]
         for job, context in ((first, first_context), (second, second_context)):
             assert context.cwd is not None
-            assert context.cwd == (agent_root / "reviewer-sessions" / job.run_id).resolve()
+            assert context.cwd == (agent_root / "reviewer" / job.run_id).resolve()
             assert context.title == f"Arena reviewer {job.run_id}"
             (server,) = context.mcp_servers
             # Each run's server has a name of its own, which its job records for the judge's instructions.
@@ -1688,14 +1698,16 @@ def test_an_isolated_run_without_its_arena_mcp_url_fails_before_its_session(tmp_
 
     async def scenario() -> None:
         backend = _IsolatedBackend()
-        service = SubagentService(backends={"judge": backend}, registry=_registry(tmp_path / "jobs"))
+        service = SubagentService(
+            backends={"judge": backend}, registry=_registry(tmp_path / "jobs"), session_root=agent_root,
+        )
 
         job = await _dispatch(service, "judge", session=_JUDGE_SESSION)
 
         assert job.status is SubagentJobStatus.FAIL
         assert job.response == "The judge session could not start: Arena's judge MCP endpoint has no configured URL."
         assert backend.contexts == []
-        assert not (agent_root / "judge-sessions" / job.run_id).exists()
+        assert not (agent_root / "judge" / job.run_id).exists()
         await service.stop_all()
 
     asyncio.run(scenario())
@@ -1918,6 +1930,7 @@ def test_shutdown_releases_isolated_runs_and_restart_interrupts_them(tmp_path: P
             },
             registry=_registry(tmp_path / "jobs"),
             workspace_root=tmp_path,
+            session_root=agent_root,
         )
         await restarted.reconcile()
 
@@ -1933,7 +1946,7 @@ def test_reconcile_removes_the_session_directories_that_crashed_runs_left(tmp_pa
     """Restart deletes the directory of each run a crash left alive, and never a path outside the session root."""
     registry = _registry(tmp_path / "jobs")
     alive = _save_job(registry, subagent="judge", status=SubagentJobStatus.RUNNING)
-    leftover = agent_root / "judge-sessions" / alive.run_id
+    leftover = agent_root / "judge" / alive.run_id
     leftover.mkdir(parents=True)
     (leftover / "notes.txt").write_text("left behind\n", encoding="utf-8")
     # An edited record cannot point the removal outside the session root.
@@ -1941,7 +1954,7 @@ def test_reconcile_removes_the_session_directories_that_crashed_runs_left(tmp_pa
     outside.mkdir()
     registry.save(SubagentJob(subagent="judge", run_id="../../outside", status=SubagentJobStatus.RUNNING))
 
-    asyncio.run(SubagentService(backends={}, registry=registry).reconcile())
+    asyncio.run(SubagentService(backends={}, registry=registry, session_root=agent_root).reconcile())
 
     assert not leftover.exists()
     assert outside.is_dir()

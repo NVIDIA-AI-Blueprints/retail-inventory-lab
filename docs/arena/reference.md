@@ -15,6 +15,8 @@
 | `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
 | `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
+| `inventory-arena sandbox login [SUBAGENTS]...` | Sign the named agents in inside their [OpenShell sandboxes](#openshell-sandboxes), one after another, or every sandboxed agent without names. |
+| `inventory-arena sandbox pull` | Pull the newest [OpenShell sandbox](#openshell-sandboxes) image. |
 
 Use `inventory-arena COMMAND --help` for command-specific options.
 
@@ -101,10 +103,19 @@ subagents:
     It defaults to the read-only Codex judge shown above; see
     [judge subagent](#judge-subagent).
   - `evaluator` must use the `process` type, and no other entry may use it.
-- The root `judge:` and `evaluation:` sections and
-  `subagents.developer_description` were removed without a compatibility path.
-  Strict validation rejects them; move a custom evaluation `runner` to
-  `subagents.evaluator`.
+- `sandbox` (optional): [OpenShell sandbox](#openshell-sandboxes) settings, each
+  with a default.
+  - `enable`: `auto` (default) runs the developer and judge in sandboxes when the
+    `openshell` CLI is installed, `true` requires them, and `false` never uses
+    them. Evaluation always runs on the host.
+  - `image`: the sandbox image, which needs Node with `npx`; omitted,
+    OpenShell's community base image.
+  - `providers`: OpenShell providers to attach, which supply model credentials.
+  - `gpus`: `all` (default), `none`, or a count from 1 to 64.
+  - `gateway`: the OpenShell gateway; omitted, the CLI's current gateway.
+  - `hosts`: endpoints every sandbox may reach, each a hostname for HTTPS or
+    OpenShell's `host:port[:access[:protocol[:enforcement]]]`; see
+    [network access](sandboxes.md#network-access).
 
 The executable schema and defaults live in
 [`inventory-arena/inventory_arena/config.py`](../../inventory-arena/inventory_arena/config.py).
@@ -123,11 +134,12 @@ An ACP run completes only when the agent ends its turn normally (`end_turn`).
 A turn that ends with `refusal`, `max_tokens`, or `max_turn_requests` fails
 the run, and its response names the stop reason followed by the agent's last
 text. A turn the agent ends as `cancelled` cancels the run. A lost agent
-connection or another backend error fails the run; when the agent's process
-has exited or lost its connection, Arena starts it again on the next request.
-Arena allows 300 seconds for an agent process to start, enough for a first
-`npx -y` download, 60 seconds to create, load, or configure a session, and 10
-seconds for the answer to a steering request; a turn has no time limit.
+connection or another backend error fails the run. Each run starts its own
+agent process, which stops when the run ends; a later run of a resumable agent
+loads its thread in a new process. Arena allows 300 seconds for an agent process
+to start, enough for a first `npx -y` download, 60 seconds to create, load, or
+configure a session, and 10 seconds for the answer to a steering request; a turn
+has no time limit.
 
 ### ACP options
 
@@ -136,18 +148,21 @@ A custom ACP subagent requires `type: acp` and `command`. Optional fields:
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `args` | `[]` | Command arguments. |
-| `env` | `[]` | Environment variable names passed to the agent in addition to `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`, and `AGENT_ROOT`. |
+| `env` | `[]` | Environment variable names passed to an agent on the host in addition to `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`, and `AGENT_ROOT`. In an [OpenShell sandbox](#openshell-sandboxes), only these names are passed. |
 | `model` | `null` | Model selected for each session. |
 | `model_config_id` | `model` | Session configuration option used to select the model. |
 | `session_mode` | `null` | Agent-advertised mode selected for each session, also passed to the agent as `INITIAL_AGENT_MODE`. |
 | `read_only_mode` | `null` | Agent-advertised mode selected for sessions of stages that must be read-only, such as Judge. Without one, those sessions use `session_mode`. |
+| `sandbox_mode` | `null` | Agent-advertised mode for every session, read-only ones included, while the agent runs in an [OpenShell sandbox](#openshell-sandboxes). Without one, sandboxed sessions use the modes above. |
 | `permission_policy` | `allow_once` | How Arena answers the agent's permission requests. |
 | `resumable` | `true` | Whether later runs of an experiment resume its session. |
+| `model_hosts` | `[]` | Endpoints the agent may reach from an [OpenShell sandbox](#openshell-sandboxes), beyond its preset's model service: a hostname for HTTPS or OpenShell's `host:port[:access[:protocol[:enforcement]]]`; see [network access](sandboxes.md#network-access). |
 
 The `codex` and `claude-code` presets fix the command, arguments, environment,
-model option ID, session mode, and read-only mode (`read-only` for Codex,
-`plan` for Claude Code), and are resumable. They may set `type`, `model`, and
-`permission_policy` (default `ask`).
+model option ID, session mode, read-only mode (`read-only` for Codex,
+`plan` for Claude Code), and sandbox mode (`agent-full-access` for Codex,
+`bypassPermissions` for Claude Code), and are resumable. They may set `type`, `model`,
+`model_hosts`, and `permission_policy` (default `ask`).
 
 Permission policies:
 
@@ -172,8 +187,8 @@ Judge sets them, and it sets all three:
 - Read-only: the session runs in the agent's `read_only_mode`, or in its
   `session_mode` when it has none.
 - Isolated: each run starts a fresh session whose working directory is a new
-  private directory, `<AGENT_ROOT>/<subagent>-sessions/<run-id>/`, outside the
-  project. Before Arena records how the run ended, it releases the session,
+  private directory, `<AGENT_ROOT>/projects/<repo-key>/sessions/<subagent>/<run-id>/`,
+  outside the project. Before Arena records how the run ended, it releases the session,
   deleting it where the agent supports that, and removes the directory;
   startup removes directories left by a crash. Isolated sessions are never
   resumed. The agent reads the project through the absolute paths in its
@@ -195,10 +210,12 @@ loopback address of the same family: `127.0.0.1` for `0.0.0.0`, `[::1]` for `::`
 The default `subagents.judge` is the `codex` preset with
 `permission_policy: deny`, since nobody watches a review to answer permission
 requests. The Judge stage runs it in Codex's `read-only` mode, in an isolated
-session with Arena's judge endpoint. It receives `OPENAI_API_KEY` when that
-variable is set in Arena's environment or secrets file; otherwise the adapter
-can use an existing Codex login in `~/.codex`, since Arena passes `HOME` but not
-`CODEX_HOME`. A `judge` entry replaces the whole default, so repeat the fields
+session with Arena's judge endpoint. On the host, it receives `OPENAI_API_KEY`
+when that variable is set in Arena's environment or secrets file; otherwise the
+adapter can use an existing Codex login in `~/.codex`, since Arena passes `HOME`
+but not `CODEX_HOME`. In an OpenShell sandbox it receives `OPENAI_API_KEY` the
+same way, but host logins do not reach it; see [OpenShell sandboxes](#openshell-sandboxes).
+A `judge` entry replaces the whole default, so repeat the fields
 you keep, for example to add a `model`.
 
 Each judge run receives an integrity review assignment. It checks for leaked
@@ -216,6 +233,143 @@ To use another agent as the judge, configure it as `subagents.judge`, for
 example `type: claude-code`. The Judge stage still gives it an isolated
 session with the judge endpoint; a custom `acp` agent should set
 `read_only_mode` to its read-only session mode.
+
+### OpenShell sandboxes
+
+To set up OpenShell for Arena, see [Run agents in sandboxes](sandboxes.md).
+
+When the [`openshell` CLI](https://docs.nvidia.com/openshell/latest/about/installation/)
+is installed and `sandbox.enable` is not `false`, the developer and the judge each
+run in their own long-lived OpenShell sandbox. Arena, the evaluator, and the
+stage pipeline stay on the host.
+
+```yaml
+sandbox:
+  enable: auto
+  providers: [arena-model]   # optional; or sign in inside the sandbox
+```
+
+Without `sandbox.image`, the sandboxes run OpenShell's community base image,
+`ghcr.io/nvidia/openshell-community/sandboxes/base:latest`, which has Node, `npx`,
+`uv`, `git`, and the Codex and Claude Code CLIs. OpenShell adds its own sandbox
+runtime to the image, so the image does not depend on the OpenShell version.
+OpenShell pulls the image when a sandbox first needs it and keeps that copy;
+`inventory-arena sandbox pull` fetches the newest one, and Arena uses it after a
+restart. The presets' ACP adapters download with `npx` on first use and stay in
+`npx`'s cache in the agent's home. Arena creates the sandboxes when it starts and
+reports ready only once they are, so the first start can take several minutes
+while the image downloads. Each run starts its own adapter in the sandbox with
+`openshell sandbox exec`, and the adapter stops when the run ends. Arena deletes
+the sandboxes at shutdown, replaces one that an earlier Arena left, and never
+deletes a sandbox without this project's labels. If a sandbox disappears while
+Arena runs, that agent's runs fail until Arena restarts.
+
+| | Developer | Judge |
+| --- | --- | --- |
+| The project's git work tree, or the project | read-only | read-only |
+| `src/`, `configs/`, and `runs/` | read and write | read-only |
+| `pyproject.toml`, `uv.lock`, and `.venv` | read and write | read-only |
+| The venv's interpreter installation under your home directory | read-only | read-only |
+| Its isolated session directories | — | read and write |
+| Its home, `/sandbox/.arena-home` | read and write | read and write |
+| Network | npm, PyPI, its model service (for Codex, also its streaming WebSocket paths), its `model_hosts`, `sandbox.hosts`, providers | the same, plus Arena's judge endpoint |
+
+In a sandbox, an agent runs every session in its `sandbox_mode`, its
+unrestricted mode for the presets, and the sandbox confines it instead of the
+agent's own command sandbox. Codex's command sandbox needs user namespaces,
+which an OpenShell sandbox does not allow. A read-only stage, such as Judge,
+stays read-only because its sandbox mounts the project read-only and lets it
+write only its session directory, `/tmp`, and its home.
+
+Directories keep their host paths. The search for the work tree stops below
+your home directory, a project that is or contains your home directory is never
+mounted, and only a real Python installation is mounted for the interpreter,
+never your home directory or `~/.local`. The developer can change the project's
+dependencies with `uv add`, which evaluation on the host then uses. Agent
+processes run as your user.
+
+Each home is a Docker volume, `arena-<project digest>-<subagent>`, backed by
+`~/.inventory-agent/projects/<project>/homes/<subagent>`. Arena creates it on
+first use and never deletes it, so logins and session state persist.
+A sandboxed agent gets its credentials in one of three ways:
+
+- **Its `env` variables.** Each agent receives the variables its configuration
+  names, such as the `codex` preset's `OPENAI_API_KEY`, from Arena's environment
+  or secrets file. Arena writes them to `.arena/env` in the agent's home, which
+  only you can read, and the agent's command loads that file when it starts. They
+  never appear on a command line.
+- **OpenShell providers.** `sandbox.providers` attaches OpenShell providers,
+  which supply credentials without Arena seeing them.
+- **A login inside the sandbox.** Host logins such as `~/.codex` do not reach a
+  sandbox. While Arena runs, `inventory-arena sandbox login [SUBAGENTS]...` runs the
+  agent's own sign-in in its sandbox (`codex login --device-auth`, or
+  `claude auth login`) or opens a shell there for other agents. The login is
+  saved in the agent's home, so it is needed once per project.
+
+When an agent has neither providers nor `env` values, Arena logs the sign-in
+command at startup.
+
+Arena decides at startup where each agent runs:
+
+| `sandbox.enable` | CLI not installed | Sandbox cannot be created |
+| --- | --- | --- |
+| `false` | host | host |
+| `auto` | host | host, with a warning and the Board's column icon |
+| `true` | runs are refused | runs are refused |
+
+A refused run fails, and the first line of its response names the reason. A
+sandbox cannot be created when OpenShell fails to create it or make it ready,
+when Arena runs as root, when the project is or contains your home directory,
+when Docker cannot create or check the agent's home volume, for the judge when
+the API does not listen on `127.0.0.1` (`api.host` other than `127.0.0.1`,
+`localhost`, or `0.0.0.0`), or when a sandbox with its name
+but without this project's labels exists.
+
+Landlock is required. With `gpus: all`, a host without NVIDIA devices gets no
+GPUs; with a count, the policy lists only the GPU control devices, which is
+unverified.
+
+A sandbox has no network of its own: its traffic goes through OpenShell's
+supervisor, which runs on the host's network, and `host.openshell.internal`
+names the host's `127.0.0.1`. So a sandboxed judge reaches Arena's API at
+`http://host.openshell.internal:<api port>/mcp-judge/`, and its policy allows
+only that path, with the same per-run credential as on the host. The API stays
+on `127.0.0.1`; nothing listens on Docker's bridge.
+
+**What the sandbox does not contain.** Evaluation runs on the host and executes
+the code the developer wrote with your user's access, so that code can still
+change anything, including the evaluation code. The same holds for code in
+`src/`, `configs/`, or `runs/` that the project's Python environment imports,
+for example through an editable `src`-layout install. Processes an agent starts
+in the background can outlive its run until the sandbox is deleted. Every
+sandbox may download any package from npm and PyPI.
+
+**Gateway prerequisites.** The Docker driver must allow driver configuration
+and bind mounts, and OpenShell 0.1.8 also needs resource admission off for
+them, which leaves Arena's own mount checks as the only guard. The `docker`
+command must reach the gateway's Docker engine. `install.sh` offers to install
+OpenShell when it is missing. When OpenShell is installed, `install.sh` offers
+to add these settings to `~/.config/openshell/gateway.toml`
+and then, separately, to restart the `openshell-gateway` user service; it asks
+before each step.
+
+```toml
+[openshell.drivers.docker]
+allow_driver_config = true
+enable_bind_mounts = true
+
+[openshell.drivers.docker.resource_admission]
+enabled = false
+```
+
+**Verified on OpenShell 0.1.8.** Arena's sandbox service created both sandboxes
+from the community base image on a real gateway. Agent processes ran as the host
+user with the home volume; the developer wrote `src/` and ran `uv add`, while
+`evaluation/` and, for the judge, the whole project stayed read-only; GPUs were
+visible; both presets' adapters started with `npx` and answered `initialize`; the
+judge reached `/mcp-judge/` and got 403 on other paths; and a process stopped
+when its `exec` was killed. Not yet run: a model turn, which needs credentials in
+the sandbox.
 
 ## Paths and Environment Variables
 
@@ -235,8 +389,9 @@ directory is the project root. Commands run inside a project's subdirectories
 use that same project. Discovery never searches child directories. Arena no
 longer reads `.arena/judge_inbox/` or `AGENT_JUDGE_INBOX_STORE`.
 
-Judge session directories live at `$AGENT_ROOT/judge-sessions/<run-id>/` while
-their runs last. Machine-local PID metadata stays at
+Judge session directories live at
+`$AGENT_ROOT/projects/<repo-key>/sessions/judge/<run-id>/` while their runs
+last, and machine-local PID metadata at
 `$AGENT_ROOT/projects/<repo-key>/arena.pid`. The key combines the checkout name
 with a hash of its resolved absolute path. Moving a checkout preserves its
 `.arena/` state and relative artifact references, but changes its PID key.
@@ -281,9 +436,7 @@ See [evaluation runners](evaluation-runners.md) for the installed files and cust
 Customize the runner for your execution environment, or configure
 `subagents.evaluator.runner` to invoke another command. Init
 preserves existing evaluation files. `project update` adds missing files under
-`evaluation/` and preserves existing scripts and settings, including files from
-the older layout. It does not delete those files or migrate custom commands or
-runner overrides; update them explicitly when adopting this layout.
+`evaluation/` and preserves existing scripts and settings.
 
 Initialization also installs six NVIDIA cuOpt workflow skills directly from
 [NVIDIA/cuopt](https://github.com/NVIDIA/cuopt/tree/main/skills) using
@@ -306,9 +459,7 @@ dependency is present and reruns the upstream cuOpt skills installer. An existin
 is left unchanged; when absent, the packaged default is created.
 An existing `AGENTS.md` is also left unchanged; when absent,
 the packaged shared project guidance is created. Existing conflicting values are
-preserved. Because entries are only added, permission settings written for
-earlier versions may keep entries for [removed tools](#removed-interfaces);
-they match no tool and can be deleted.
+preserved.
 
 Without an existing `.git`, the command creates the project folders and selected
 manager configuration and initializes a `main` branch. For a new or empty directory, it
@@ -413,8 +564,8 @@ cannot be steered, such as the evaluation process. Judge runs are steered like
 any ACP run. A message that was not delivered, whose delivery is unconfirmed,
 or that made the agent start a turn Arena does not track adds an Arena notice;
 an accepted or unsent message adds none. Arena checks the advertised
-capability, not the adapter build, so an agent that answers by starting a turn
-is not steered again until it reconnects.
+capability, not the adapter build, so an agent process that answers by starting
+a turn is not steered again; the next run starts a new process.
 
 The saved conversation contains user messages, worker final responses, judge
 replies, and Arena notices. Each experiment keeps the same thread for the
@@ -488,6 +639,9 @@ the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail. Each
 entry carries its stage's rules for the Dashboard: `subagent` (the entry it
 runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
 `terminal`.
+`GET /api/subagent-execution` returns where each ACP subagent runs (`sandbox`,
+`host`, or `refused`, with the reason when OpenShell could not be used), as the
+Board's column icons show it.
 `/ready` succeeds once the API serves both MCP endpoints and Arena advances
 experiments; it does not check agent processes. `/events` streams service
 events, including `experiments.blocked` when an experiment is blocked.
@@ -618,32 +772,6 @@ works only on that experiment:
 A judge may move or block only while its run is the experiment's current run,
 so its first move or block ends its authority. Its move to Develop counts as an
 automatic return.
-
-### Removed interfaces
-
-The stage pipeline replaced the embedded judge and its inbox, and Arena removed
-these interfaces without a compatibility path:
-
-- The MCP tools `dispatch_experiment`, `finish_experiment`,
-  `cancel_experiment`, `pause_experiment`, `restart_experiment`,
-  `continue_experiment_job`, `list_blocked_judge_items`, and
-  `resume_judge_item` are replaced by `move_experiment` and `block_experiment`.
-- The REST routes `POST /api/experiments/{experiment_id}/dispatch`, `/cancel`,
-  and `/restart`, and `POST /api/judge-inbox/{event_id}/resume`, are replaced by
-  `/move`.
-- The Dashboard address `/cost-evolution` is replaced by `/metric-evolution`.
-- The root `judge:` and `evaluation:` configuration sections,
-  `subagents.developer_description`, `AGENT_JUDGE_INBOX_STORE`, and
-  `.arena/judge_inbox/` are no longer used.
-- `.arena/evaluation-processes/` is no longer used. A job record keeps the exit
-  code of its evaluation process, and a restart no longer recovers an evaluation
-  from an earlier version's process record.
-- The `response_cache` agent option and the job field `response_path` are gone.
-  A run's final response stays in its job record and the experiment
-  conversation, and a configuration that sets `response_cache` fails validation.
-- Arena does not migrate records from earlier versions. It validates every
-  experiment and job record at startup, and a record that fails validation,
-  such as a job saved with fields this version removed, stops startup.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including move and recovery

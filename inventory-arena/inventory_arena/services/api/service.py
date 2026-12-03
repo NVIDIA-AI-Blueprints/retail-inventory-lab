@@ -21,23 +21,15 @@ from fastmcp import FastMCP
 from typing_extensions import override
 
 from ...config import APIConfig, MetricDefinition
+from ...helpers import MAX_CONVERSATION_CHARS
 from ..eventbus import ApplicationService, AssistantEvent, EventBus
-from ..experiments import (
-    Experiment,
-    ExperimentNotFoundError,
-    ExperimentService,
-    ExperimentServiceUnavailableError,
-    ExperimentStatusDetail,
-)
-from ..experiments.conversation import MAX_CONVERSATION_CHARS, ConversationMessage
+from ..experiments import Experiment, ExperimentService, ExperimentStatusDetail
+from ..experiments.errors import ExperimentNotFoundError, ExperimentServiceUnavailableError
 from ..experiments.operations import ExperimentOperations, experiment_flags
 from ..experiments.service import EXPERIMENT_ID_METADATA_KEY
-from ..subagents import (
-    SubagentActivity,
-    SubagentJob,
-    SubagentPermissionError,
-    SubagentService,
-)
+from ..sandbox.service import SandboxService
+from ..subagents import ConversationMessage, SubagentActivity, SubagentJob, SubagentService
+from ..subagents.errors import SubagentPermissionError
 from .mcp import build_judge_http_app, build_judge_mcp_server, build_mcp_server
 from .models import (
     ExperimentActivity,
@@ -52,6 +44,10 @@ from .models import (
 )
 
 _SSE_HEARTBEAT_SECONDS = 15.0
+# How long an idle connection stays open. Clients must close a pooled connection before the server does: a client
+# behind a proxy, such as an agent in an OpenShell sandbox, cannot see the server close it, and its next request on
+# that connection is lost. Uvicorn's default of 5 seconds is shorter than common client pools (reqwest keeps 90).
+_KEEP_ALIVE_SECONDS = 300
 _STATIC_DIR = Path(__file__).with_name("static")
 _LOGGER = logging.getLogger(__name__)
 _MCP_PATH = "/mcp"
@@ -86,11 +82,13 @@ class APIService(ApplicationService):
         experiments: ExperimentService,
         subagents: SubagentService,
         event_bus: EventBus,
+        sandboxes: SandboxService | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
         self._config: APIConfig = config
         self._experiments: ExperimentService = experiments
         self._subagents: SubagentService = subagents
+        self._sandboxes: SandboxService | None = sandboxes
         self._event_queues: set[asyncio.Queue[AssistantEvent | None]] = set()
         self._server: uvicorn.Server | None = None
         self._server_task: asyncio.Task[None] | None = None
@@ -107,13 +105,15 @@ class APIService(ApplicationService):
         experiments: ExperimentService,
         subagents: SubagentService,
         event_bus: EventBus,
+        sandboxes: SandboxService | None = None,
     ) -> APIService:
-        """Build the API service from validated configuration."""
+        """Build the API service; ``sandboxes`` reports where agents run."""
         return cls(
             config=config,
             experiments=experiments,
             subagents=subagents,
             event_bus=event_bus,
+            sandboxes=sandboxes,
         )
 
     @override
@@ -125,6 +125,7 @@ class APIService(ApplicationService):
             port=self._config.port,
             log_level="info",
             log_config=None,
+            timeout_keep_alive=_KEEP_ALIVE_SECONDS,
         )
         self._server = _EmbeddedUvicornServer(server_config)
         self._server_task = asyncio.create_task(self._serve())
@@ -300,6 +301,11 @@ class APIService(ApplicationService):
                 "experiment_id": experiment.id,
                 "artifacts_preserved": True,
             }
+
+        @app.get("/api/subagent-execution")
+        async def get_subagent_execution() -> dict[str, object]:
+            """Return where each ACP subagent runs: in its OpenShell sandbox, on the host, or refused."""
+            return self._sandboxes.summary() if self._sandboxes is not None else {"agents": []}
 
         @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
         async def get_subagent_job(run_id: str) -> SubagentJobDetail:

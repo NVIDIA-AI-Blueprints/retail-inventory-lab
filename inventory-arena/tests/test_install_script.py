@@ -16,6 +16,13 @@ from pathlib import Path
 import pytest
 
 _INSTALL_SCRIPT = Path(__file__).parents[2] / "install.sh"
+_CONFIGURED_GATEWAY = """[openshell.drivers.docker]
+allow_driver_config = true
+enable_bind_mounts = true
+
+[openshell.drivers.docker.resource_admission]
+enabled = false
+"""
 
 
 def _write_executable(path: Path, content: str) -> None:
@@ -44,11 +51,18 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
     _write_executable(bin_dir / "node", "#!/bin/bash\nexit 0\n")
     _write_executable(bin_dir / "npx", "#!/bin/bash\nexit 0\n")
+    # OpenShell is installed, whether or not the host has it, and its gateway already allows Arena's
+    # sandboxes, so the installer asks nothing about it.
+    _write_executable(bin_dir / "openshell", "#!/bin/bash\nexit 0\n")
+    gateway = home_dir / ".config" / "openshell" / "gateway.toml"
+    gateway.parent.mkdir(parents=True)
+    gateway.write_text(_CONFIGURED_GATEWAY, encoding="utf-8")
     return bin_dir, env, uv_calls
 
 
-def _run_with_terminal(env: dict[str, str], answer: str) -> tuple[int, str]:
-    """Answer through a terminal while the installer itself arrives through a pipe."""
+def _run_with_terminal(env: dict[str, str], answer: str | list[str]) -> tuple[int, str]:
+    """Answer each prompt in turn through a terminal while the installer itself arrives through a pipe."""
+    answers = [answer] if isinstance(answer, str) else list(answer)
     pid, terminal = pty.fork()
     if pid == 0:
         os.execve(
@@ -59,7 +73,7 @@ def _run_with_terminal(env: dict[str, str], answer: str) -> tuple[int, str]:
 
     # Bound the interaction so a broken prompt cannot hang the test suite.
     output = b""
-    answered = False
+    answered = 0
     deadline = time.monotonic() + 10
     try:
         while time.monotonic() < deadline:
@@ -71,9 +85,9 @@ def _run_with_terminal(env: dict[str, str], answer: str) -> tuple[int, str]:
                 if not chunk:
                     break
                 output += chunk
-                if b"[y/N]" in output and not answered:
-                    os.write(terminal, answer.encode())
-                    answered = True
+                if output.count(b"[y/N]") > answered and answered < len(answers):
+                    os.write(terminal, answers[answered].encode())
+                    answered += 1
         else:
             os.kill(pid, signal.SIGKILL)
             raise AssertionError("Installer did not finish within 10 seconds")
@@ -291,3 +305,133 @@ def test_installs_npx_after_confirmation(tmp_path: Path, broken_tool: str | None
         assert status != 0, output
         assert "sudo apt-get install -y libatomic1" in output
         assert not uv_calls.exists()
+
+
+def _openshell_env(tmp_path: Path, gateway_text: str) -> tuple[dict[str, str], Path, Path]:
+    """Return an environment with OpenShell and its user service installed, and the gateway file and systemctl log."""
+    bin_dir, env, _ = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    calls = tmp_path / "systemctl-calls"
+    _write_executable(bin_dir / "systemctl", f'#!/bin/bash\nprintf "%s\\n" "$*" >> {calls}\nexit 0\n')
+    gateway = Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml"
+    gateway.write_text(gateway_text, encoding="utf-8")
+    return env, gateway, calls
+
+
+_PARTIAL_GATEWAY = "[openshell]\nversion = 2\n\n[openshell.drivers.docker]\nenable_bind_mounts = false\n"
+
+
+@pytest.mark.parametrize("restart", [True, False])
+def test_openshell_gateway_is_configured_and_restarted_only_after_confirmation(tmp_path: Path, restart: bool) -> None:
+    """Confirmed, the gateway gets Arena's settings and keeps its own; the restart is a second, separate question."""
+    env, gateway, calls = _openshell_env(tmp_path, _PARTIAL_GATEWAY)
+
+    status, output = _run_with_terminal(env, ["y\n", "y\n" if restart else "n\n"])
+
+    assert status == 0, output
+    text = gateway.read_text(encoding="utf-8")
+    assert text.startswith("[openshell]\nversion = 2\n")
+    assert "[openshell.drivers.docker]\nenable_bind_mounts = true\nallow_driver_config = true\n" in text
+    assert "[openshell.drivers.docker.resource_admission]\nenabled = false\n" in text
+    assert "resource admission off" in output
+    restarts = [line for line in calls.read_text(encoding="utf-8").splitlines() if "restart" in line]
+    if restart:
+        assert restarts == ["--user restart openshell-gateway"] and "restarted the OpenShell gateway" in output
+    else:
+        assert restarts == [] and "systemctl --user restart openshell-gateway" in output
+    assert "installation complete" in output
+
+
+def test_declining_leaves_the_openshell_gateway_untouched(tmp_path: Path) -> None:
+    """A declined update changes no file and restarts nothing, and Arena still installs."""
+    env, gateway, calls = _openshell_env(tmp_path, _PARTIAL_GATEWAY)
+
+    status, output = _run_with_terminal(env, "n\n")
+
+    assert status == 0, output
+    assert gateway.read_text(encoding="utf-8") == _PARTIAL_GATEWAY
+    assert not calls.exists() or "restart" not in calls.read_text(encoding="utf-8")
+    assert "the OpenShell gateway was not configured" in output and "installation complete" in output
+
+
+def test_a_configured_gateway_or_no_terminal_asks_nothing(tmp_path: Path) -> None:
+    """An already configured gateway is left alone; without a terminal an unconfigured one is only reported."""
+    for case, (gateway_text, message) in enumerate((
+        (_CONFIGURED_GATEWAY, "the OpenShell gateway already allows Arena's sandboxes"),
+        (_PARTIAL_GATEWAY, "the OpenShell gateway was not configured"),
+    )):
+        root = tmp_path / f"case-{case}"
+        root.mkdir()
+        env, gateway, calls = _openshell_env(root, gateway_text)
+
+        result = subprocess.run(["bash", str(_INSTALL_SCRIPT)], capture_output=True, check=False, env=env, text=True)
+
+        assert result.returncode == 0, result.stderr
+        assert message in result.stdout + result.stderr
+        assert gateway.read_text(encoding="utf-8") == gateway_text
+        assert not calls.exists() or "restart" not in calls.read_text(encoding="utf-8")
+
+
+def _without_openshell(tmp_path: Path) -> tuple[dict[str, str], Path, Path]:
+    """Return an environment whose PATH has no OpenShell: only fakes and the system tools the installer uses."""
+    import shutil
+
+    bin_dir, env, _ = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    (bin_dir / "openshell").unlink()
+    for tool in ("bash", "sh", "cat", "cp", "chmod", "mkdir", "python3"):
+        found = shutil.which(tool, path="/usr/bin:/bin")
+        assert found is not None, tool
+        (bin_dir / tool).symlink_to(found)
+    env["PATH"] = str(bin_dir)
+    downloads = tmp_path / "downloads"
+    installer = tmp_path / "openshell-installer.sh"
+    # OpenShell's installer puts openshell on PATH and starts its gateway service.
+    installer.write_text(
+        'printf "installing OpenShell\\n"\n'
+        f'printf "#!/bin/sh\\nexit 0\\n" > "{bin_dir}/openshell"\nchmod +x "{bin_dir}/openshell"\n',
+        encoding="utf-8",
+    )
+    _write_executable(
+        bin_dir / "curl", f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{downloads}"\ncat "{installer}"\n',
+    )
+    calls = tmp_path / "systemctl-calls"
+    _write_executable(bin_dir / "systemctl", f'#!/bin/bash\nprintf "%s\\n" "$*" >> "{calls}"\nexit 0\n')
+    (Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml").unlink()
+    return env, downloads, calls
+
+
+def test_offers_to_install_openshell_then_configures_it(tmp_path: Path) -> None:
+    """A confirmed OpenShell install runs its installer, then the gateway setup asks its own questions."""
+    env, downloads, calls = _without_openshell(tmp_path)
+
+    status, output = _run_with_terminal(env, ["y\n", "y\n", "n\n"])
+
+    assert status == 0, output
+    assert downloads.read_text(encoding="utf-8").split() == [
+        "-LsSf", "https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh",
+    ]
+    assert "installing OpenShell" in output and "sudo" in output
+    gateway = Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml"
+    assert "allow_driver_config = true" in gateway.read_text(encoding="utf-8")
+    assert "systemctl --user restart openshell-gateway" in output
+    assert "restart" not in calls.read_text(encoding="utf-8")
+    assert "installation complete" in output
+
+
+@pytest.mark.parametrize("terminal", [True, False])
+def test_declining_or_no_terminal_skips_openshell(tmp_path: Path, terminal: bool) -> None:
+    """OpenShell is optional: without a yes, nothing is downloaded and Arena still installs."""
+    env, downloads, _ = _without_openshell(tmp_path)
+
+    if terminal:
+        status, output = _run_with_terminal(env, "n\n")
+    else:
+        result = subprocess.run(
+            ["/bin/bash", str(_INSTALL_SCRIPT)], capture_output=True, check=False, env=env, text=True,
+        )
+        status, output = result.returncode, result.stdout + result.stderr
+
+    assert status == 0, output
+    assert not downloads.exists()
+    assert "skipped OpenShell" in output and "installation complete" in output

@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from inventory_arena.services.experiments.conversation import ConversationMessage
-from inventory_arena.services.subagents import SubagentJob
+from inventory_arena.services.subagents import ConversationMessage, SubagentJob
 from inventory_arena.services.subagents.prompts import build_subagent_prompt
 
 _ROOT = "/work/project"

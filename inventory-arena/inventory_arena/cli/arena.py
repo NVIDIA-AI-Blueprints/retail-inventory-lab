@@ -24,8 +24,10 @@ from .status import _build_status_report
 
 _PID_FILE = config.ARENA_PID
 _LOG_FILE = application_log_path()
-_STOP_TIMEOUT_SECONDS = 10
-_START_TIMEOUT_SECONDS = 45
+# Shutdown stops the agents' adapters, then deletes the OpenShell sandboxes, which takes up to 5 seconds of its own.
+_STOP_TIMEOUT_SECONDS = 30
+# Arena is ready once its OpenShell sandboxes are, and a first sandbox may wait for an image download.
+_START_TIMEOUT_SECONDS = 900
 
 
 @dataclass(frozen=True, slots=True)

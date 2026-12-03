@@ -7,10 +7,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from ...helpers import tool_response_json
+from ...helpers import MAX_CONVERSATION_CHARS, format_conversation, tool_response_json
 from ..subagents import SubagentJob, SubagentService
 from ..subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES
-from .conversation import MAX_CONVERSATION_CHARS, format_conversation
 from .models import Experiment, ExperimentStatus
 from .service import EXPERIMENT_ID_METADATA_KEY, ExperimentService
 

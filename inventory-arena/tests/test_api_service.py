@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import shutil
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -33,10 +34,10 @@ from inventory_arena.services.subagents import (
     SubagentActivityKind,
     SubagentJob,
     SubagentJobStatus,
-    SubagentNotConnectedError,
     SubagentPermissionOption,
     SubagentService,
 )
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError
 from pipeline_test_utils import FakeSubagents, build_service, reach_judge
 
 _MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
@@ -137,6 +138,9 @@ def test_api_serves_the_dashboard_and_both_mcp_endpoints(tmp_path: Path, monkeyp
         assert dashboard.status_code == 200 and "Arena Experiments" in dashboard.text
         assert all(page.status_code == 200 for page in pages)
         assert script.status_code == 200 and client.get("/metrics.js").status_code == 200
+        # A module that the Dashboard imports and Arena does not serve stops the whole script from loading.
+        modules = re.findall(r'from "\./([\w-]+\.js)"', script.text)
+        assert "sandbox.js" in modules and all(client.get(f"/{name}").status_code == 200 for name in modules)
         assert 'new EventSource(appUrl("events"))' in script.text
         assert 'fetchJson("/api/' not in script.text
         assert {"/mcp", "/mcp-judge"} <= mounts
@@ -383,6 +387,8 @@ def test_api_lifecycle_controls_readiness_and_server(tmp_path: Path, monkeypatch
         await service.start()
         assert service._server is not None
         assert service._server.config.log_config is None
+        # Idle connections outlast client pools, so a client behind a proxy never reuses one the server closed.
+        assert service._server.config.timeout_keep_alive == 300
         server_stopped = asyncio.create_task(service.wait_until_stopped())
         transport = httpx.ASGITransport(app=service.app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

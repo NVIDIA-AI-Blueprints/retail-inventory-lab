@@ -37,12 +37,17 @@ from inventory_arena.services.api.mcp import build_mcp_server
 from inventory_arena.services.api.service import APIService
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.registry import Registry
-from inventory_arena.services.subagents import ACPSubagentBackend, SubagentJob, SubagentJobStatus, SubagentService
-from inventory_arena.services.subagents.backends import SteeringResult, SteeringStatus
+from inventory_arena.services.subagents import (
+    ACPSubagentBackend,
+    ConversationMessage,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentService,
+)
 from inventory_arena.services.subagents.backends.acp import backend as acp_backend
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
+from inventory_arena.services.subagents.models import SteeringResult, SteeringStatus
 from pipeline_test_utils import SCORE_CATALOG, experiment_registry
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
@@ -93,6 +98,7 @@ class _Arena:
             registry=Registry(root / ".arena" / "subagents", record_type=SubagentJob, key=lambda job: job.run_id),
             event_bus=self.bus,
             workspace_root=root,
+            session_root=root.parent / "sessions",
             arena_mcp_urls={"judge": "http://127.0.0.1:9/mcp-judge/"},
         )
         self.experiments = ExperimentService(
@@ -154,6 +160,12 @@ class _Arena:
     def steering_notices(self, experiment_id: str) -> list[ConversationMessage]:
         """Return the notices that explain a steering message."""
         return [message for message in self.arena_notices(experiment_id) if message.id.startswith("steering:")]
+
+    def steerable(self, experiment_id: str) -> bool:
+        """Return whether the agent process serving the experiment's current run can be steered."""
+        run_id = self.experiments.get(experiment_id).current_run_id
+        thread_id = self.subagents.get_job(run_id).thread_id if run_id is not None else None
+        return thread_id is not None and self.developer.supports_steering(thread_id)
 
     def job_status(self, run_id: str) -> SubagentJobStatus:
         """Return where a run stands."""
@@ -281,7 +293,7 @@ def test_a_message_steers_the_running_agent_and_the_run_ends_done(tmp_path: Path
     async def scenario() -> None:
         async with _arena(tmp_path) as arena:
             experiment_id, run = await arena.develop()
-            assert arena.developer.supports_steering()
+            assert arena.steerable(experiment_id)
 
             stored = await arena.send(entry, experiment_id, "Use fewer layers.", "steer-1")
 
@@ -322,7 +334,8 @@ def test_a_message_steers_only_the_run_of_its_own_experiment(tmp_path: Path) -> 
             (steer,) = arena.events("steer")
             assert steer["session"] == arena.subagents.get_job(second.run_id).thread_id
             assert steer["session"] != arena.subagents.get_job(first.run_id).thread_id
-            assert arena.job_status(first.run_id) is RUNNING and len(arena.events("start")) == 1
+            # Each run has its own agent process, and the message started no other.
+            assert arena.job_status(first.run_id) is RUNNING and len(arena.events("start")) == 2
             assert arena.user_messages(first_id) == ["Build the policy."]
 
     _run(scenario())
@@ -338,7 +351,7 @@ def test_a_message_is_only_logged_when_the_agent_does_not_advertise_steering(tmp
     async def scenario() -> None:
         async with _arena(tmp_path, "--no-steering") as arena:
             experiment_id, run = await arena.develop()
-            assert not arena.developer.supports_steering()
+            assert not arena.steerable(experiment_id)
 
             stored = await arena.send(entry, experiment_id, "Use fewer layers.", "note-1")
 
@@ -583,7 +596,7 @@ def test_a_lost_connection_leaves_the_delivery_unconfirmed_and_steering_returns_
             (notice,) = arena.steering_notices(experiment_id)
             assert notice.id == "steering:m-1" and "may not have reached" in notice.content
             assert arena.job_status(run.run_id) is SubagentJobStatus.FAIL
-            assert not arena.developer.supports_steering()
+            assert not arena.steerable(experiment_id)
             assert len(arena.events("steer")) == 1
 
             await arena.send("service", experiment_id, "While nothing runs.", "m-2")
@@ -593,7 +606,7 @@ def test_a_lost_connection_leaves_the_delivery_unconfirmed_and_steering_returns_
             await arena.turn_started(2)
 
             first_process, second_process = (event["pid"] for event in arena.events("start"))
-            assert first_process != second_process and arena.developer.supports_steering()
+            assert first_process != second_process and arena.steerable(experiment_id)
             second_prompt = arena.events("prompt")[1]["text"]
             assert "Use fewer layers." in second_prompt and "While nothing runs." in second_prompt
             await arena.send("service", experiment_id, "Second try.", "m-3")
@@ -679,7 +692,7 @@ def test_an_agent_that_ignores_the_request_not_to_start_a_turn_is_not_steered_ag
             await arena.send("service", experiment_id, "First.", "m-1")
             await arena.send("service", experiment_id, "Second.", "m-2")
 
-            assert not arena.developer.supports_steering()
+            assert not arena.steerable(experiment_id)
             assert [event["text"] for event in arena.events("steer")] == ["First."]
             (notice,) = arena.steering_notices(experiment_id)
             assert notice.id == "steering:m-1"

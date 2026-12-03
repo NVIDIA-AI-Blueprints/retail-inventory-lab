@@ -16,12 +16,14 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import (
     STAGES,
     Experiment,
+    ExperimentService,
+    ExperimentStatus,
+)
+from inventory_arena.services.experiments.errors import (
     ExperimentActionRejectedError,
     ExperimentNotFoundError,
     ExperimentParentRequiredError,
-    ExperimentService,
     ExperimentServiceUnavailableError,
-    ExperimentStatus,
 )
 from inventory_arena.services.experiments.events import (
     ExperimentBlocked,
@@ -30,7 +32,8 @@ from inventory_arena.services.experiments.events import (
     ExperimentUpdated,
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
-from inventory_arena.services.subagents import SubagentJobStatus, SubagentNotConnectedError
+from inventory_arena.services.subagents import SubagentJobStatus
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError
 from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE

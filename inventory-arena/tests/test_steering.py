@@ -19,15 +19,24 @@ from acp.exceptions import RequestError
 from acp.schema import AgentCapabilities, InitializeResponse
 
 from inventory_arena.config import ACPSubagentConfig
+from inventory_arena.helpers import MAX_CONVERSATION_CHARS, TRUNCATION_MARKER
 from inventory_arena.services.experiments import ExperimentStatus
-from inventory_arena.services.experiments.conversation import MAX_CONVERSATION_CHARS, TRUNCATION_MARKER
-from inventory_arena.services.subagents.backends import ACPSubagentBackend, SteeringResult, SteeringStatus
+from inventory_arena.services.subagents.backends import ACPSubagentBackend
 from inventory_arena.services.subagents.backends.acp import backend as acp_backend
+from inventory_arena.services.subagents.backends.acp.backend import _Adapter
+from inventory_arena.services.subagents.models import SteeringResult, SteeringStatus
 from pipeline_test_utils import FakeSubagents, build_service
 
 _THREAD = "session-1"
 _SUPPORTED = {"steering": {"supported": True}}
 _HANG = object()
+
+
+class _NoProcess:
+    """The process of a connection double: there is nothing to stop."""
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
 
 
 class _SteeringConnection:
@@ -50,18 +59,24 @@ class _SteeringConnection:
 def _backend(
     response: object, *, meta: dict[str, Any] | None, active: bool = True,
 ) -> tuple[ACPSubagentBackend, _SteeringConnection]:
-    """Return a backend whose connection advertised ``meta``, with a running turn on the test thread."""
+    """Return a backend whose test thread runs in a process that advertised ``meta``, with a running turn."""
     backend = ACPSubagentBackend(
         name="developer", config=ACPSubagentConfig(type="acp", command="agent"), description="Developer",
     )
     connection = _SteeringConnection(response)
-    backend._conn = connection  # type: ignore[assignment]
-    backend._init_response = InitializeResponse(
-        protocol_version=1, agent_capabilities=AgentCapabilities(), field_meta=meta,
-    )
+    _attach(backend, connection, meta)
     if active:
         backend._active_threads.add(_THREAD)
     return backend, connection
+
+
+def _attach(backend: ACPSubagentBackend, connection: _SteeringConnection, meta: dict[str, Any] | None) -> None:
+    """Give the test thread its own agent process, which answers through ``connection`` and advertised ``meta``."""
+    backend._adapters[_THREAD] = _Adapter(
+        process_context=_NoProcess(),  # type: ignore[arg-type]
+        conn=connection,  # type: ignore[arg-type]
+        init_response=InitializeResponse(protocol_version=1, agent_capabilities=AgentCapabilities(), field_meta=meta),
+    )
 
 
 ## THE ACP BACKEND
@@ -196,7 +211,7 @@ def test_what_the_adapter_says_never_reaches_the_details(response: object) -> No
     assert result.detail and "secret" not in result.detail
 
 
-def test_an_agent_that_starts_a_turn_of_its_own_is_not_steered_until_it_reconnects() -> None:
+def test_an_agent_that_starts_a_turn_of_its_own_is_not_steered_again_by_that_process() -> None:
     """``startedNewTurn`` proves that the agent ignored the idle opt-in, so it is trusted with no more messages."""
     backend, connection = _backend({"outcome": "startedNewTurn"}, meta=_SUPPORTED)
 
@@ -204,9 +219,11 @@ def test_an_agent_that_starts_a_turn_of_its_own_is_not_steered_until_it_reconnec
     second = asyncio.run(backend.steer(_THREAD, "Second."))
 
     assert (first.status, second.status) == (SteeringStatus.PROTOCOL_MISMATCH, SteeringStatus.UNSUPPORTED)
-    assert not backend.supports_steering() and len(connection.calls) == 1
+    assert not backend.supports_steering(_THREAD) and len(connection.calls) == 1
     asyncio.run(backend.close())
-    assert not backend._steering_blocked  # The next connection starts with a clean slate.
+    # The thread's next process, which the next run starts, begins with a clean slate.
+    _attach(backend, connection, _SUPPORTED)
+    assert backend.supports_steering(_THREAD)
 
 
 ## A REAL AGENT PROCESS
@@ -250,7 +267,7 @@ def test_steering_a_real_acp_process_ends_its_running_turn(tmp_path: Path) -> No
         backend = _live_backend(tmp_path)
         try:
             thread = await backend.new()
-            assert backend.supports_steering()
+            assert backend.supports_steering(thread)
             turn = asyncio.create_task(backend.prompt(thread, "work"))
             await _turn_running(tmp_path)
 
@@ -272,7 +289,7 @@ def test_a_real_acp_process_without_the_flag_is_not_steered(tmp_path: Path) -> N
         backend = _live_backend(tmp_path, "--no-steering")
         try:
             thread = await backend.new()
-            assert not backend.supports_steering()
+            assert not backend.supports_steering(thread)
             assert (await backend.steer(thread, "Hi")).status is SteeringStatus.UNSUPPORTED
             assert _agent_events(tmp_path, "steer") == []
         finally:

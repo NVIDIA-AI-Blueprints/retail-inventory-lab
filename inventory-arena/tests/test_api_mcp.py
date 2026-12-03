@@ -20,14 +20,9 @@ from fastmcp import Client
 from inventory_arena.cli import project_setup
 from inventory_arena.services.api.mcp import build_judge_http_app, build_judge_mcp_server, build_mcp_server
 from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
-from inventory_arena.services.experiments.conversation import ConversationMessage
 from inventory_arena.services.experiments.operations import ExperimentOperations
-from inventory_arena.services.subagents import (
-    ARENA_TOKEN_HEADER,
-    SubagentJob,
-    SubagentJobStatus,
-    SubagentNotConnectedError,
-)
+from inventory_arena.services.subagents import ARENA_TOKEN_HEADER, ConversationMessage, SubagentJob, SubagentJobStatus
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError
 from pipeline_test_utils import FakeSubagents, build_service, reach_judge
 
 _MANAGER_TOOLS = {

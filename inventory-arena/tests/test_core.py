@@ -47,6 +47,7 @@ def _application(calls: list[str]) -> core.Application:
         subagent_service=_FakeService("subagents", calls),  # type: ignore[arg-type]
         experiment_service=_FakeService("experiments", calls),  # type: ignore[arg-type]
         api_service=_FakeService("api", calls),  # type: ignore[arg-type]
+        sandbox_service=_FakeService("sandboxes", calls),  # type: ignore[arg-type]
     )
 
     async def close_service(_event: AssistantEvent, service: _FakeService) -> None:
@@ -61,37 +62,101 @@ def _application(calls: list[str]) -> core.Application:
     return application
 
 
-def test_bootstrap_wires_services_and_the_judge_endpoint(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """Bootstrap composes services without starting them and gives subagents Arena's MCP URLs."""
+class _FakeSandboxes(_FakeService):
+    """Fake sandbox service with a judge URL and executors."""
+
+    def __init__(self, calls: list[str], judge_url: str | None) -> None:
+        super().__init__("sandboxes", calls)
+        self.judge_url = judge_url
+        self.executor_map = {"developer": object()}
+
+    def executors(self) -> dict[str, object]:
+        return self.executor_map
+
+
+def _bootstrap_fakes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, calls: list[str], judge_url: str | None = None,
+) -> tuple[_FakeSandboxes, dict[str, object]]:
+    """Replace every service constructor with a fake that records what bootstrap passes it."""
     (tmp_path / ".arena").mkdir()
     monkeypatch.setattr(core.config, "REPO_ROOT", tmp_path)
-    calls: list[str] = []
     captured: dict[str, object] = {}
     services = {name: _FakeService(name, calls) for name in ("subagents", "experiments", "api")}
+    sandboxes = _FakeSandboxes(calls, judge_url)
 
-    def fake_subagents(config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str]) -> _FakeService:
-        captured["arena_mcp_urls"] = arena_mcp_urls
+    def fake_sandboxes(config: object, **kwargs: object) -> _FakeSandboxes:
+        captured["sandboxes"] = kwargs
+        return sandboxes
+
+    def fake_subagents(
+        config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str], executors: object, session_root: Path,
+    ) -> _FakeService:
+        captured["subagents"] = (arena_mcp_urls, executors)
+        captured["session_root"] = session_root
         return services["subagents"]
 
     def fake_experiments(*, experiment_config: object, subagents: object, event_bus: EventBus) -> _FakeService:
         captured["experiment_subagents"] = subagents
         return services["experiments"]
 
-    def fake_api(config: object, *, experiments: object, subagents: object, event_bus: EventBus) -> _FakeService:
-        captured["api"] = (experiments, subagents)
+    def fake_api(
+        config: object, *, experiments: object, subagents: object, event_bus: EventBus, sandboxes: object,
+    ) -> _FakeService:
+        captured["api"] = (experiments, subagents, sandboxes)
         return services["api"]
 
+    monkeypatch.setattr(core.SandboxService, "from_config", staticmethod(fake_sandboxes))
     monkeypatch.setattr(core.SubagentService, "from_config", staticmethod(fake_subagents))
     monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(fake_experiments))
     monkeypatch.setattr(core.APIService, "from_config", staticmethod(fake_api))
+    return sandboxes, captured
+
+
+@pytest.mark.parametrize("judge_url", [None, "http://host.openshell.internal:57341/mcp-judge/"])
+def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, judge_url: str | None,
+) -> None:
+    """The sandboxes come up before the services are built, which bootstrap composes without starting.
+
+    Subagents get the sandboxes' executors, and a sandboxed judge gets the URL it reaches the API by.
+    """
+    calls: list[str] = []
+    sandboxes, captured = _bootstrap_fakes(monkeypatch, tmp_path, calls, judge_url)
 
     application = asyncio.run(core.Application.bootstrap())
 
     api = core.config.get_config().api
-    assert captured["arena_mcp_urls"] == {"judge": f"http://{api.host}:{api.port}/mcp-judge/"}
+    assert captured["subagents"] == (
+        {"judge": judge_url or f"http://{api.host}:{api.port}/mcp-judge/"}, sandboxes.executor_map,
+    )
+    prepared = captured["sandboxes"]
+    assert isinstance(prepared, dict)
+    # Develop writes and Judge reads with the judge endpoint; only the judge isolates its sessions.
+    assert prepared["session_options"]["developer"].read_only is False
+    assert prepared["session_options"]["judge"].arena_mcp == "judge" and prepared["session_options"]["judge"].isolated
+    # Both services use the project's own session root, beside its other Arena state.
+    assert captured["session_root"] == prepared["session_root"] == prepared["state_dir"] / "sessions"
+    assert prepared["project_root"] == tmp_path
+    assert application.sandbox_service is sandboxes
     assert captured["experiment_subagents"] is application.subagent_service
-    assert captured["api"] == (application.experiment_service, application.subagent_service)
-    assert calls == []
+    assert captured["api"] == (application.experiment_service, application.subagent_service, sandboxes)
+    assert calls == ["sandboxes.start"]
+
+
+def test_bootstrap_removes_the_sandboxes_when_a_service_cannot_be_built(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """A failure after the sandboxes came up deletes them before it propagates."""
+    calls: list[str] = []
+    _bootstrap_fakes(monkeypatch, tmp_path, calls)
+
+    def failing(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("cannot build")
+
+    monkeypatch.setattr(core.ExperimentService, "from_config", staticmethod(failing))
+    with pytest.raises(RuntimeError, match="cannot build"):
+        asyncio.run(core.Application.bootstrap())
+    assert calls == ["sandboxes.start", "sandboxes.close"]
 
 
 def test_start_enables_progression_after_the_api_serves() -> None:
@@ -112,7 +177,10 @@ def test_serve_runs_until_api_stops_and_closes() -> None:
     asyncio.run(_application(calls).serve())
 
     assert calls.index("api.wait") < calls.index("progression.stop")
-    assert calls[calls.index("progression.stop") + 1:] == ["subagents.close", "experiments.close", "api.close"]
+    # The sandboxes go last, after every agent process has stopped.
+    assert calls[calls.index("progression.stop") + 1:] == [
+        "subagents.close", "experiments.close", "api.close", "sandboxes.close",
+    ]
 
 
 def test_close_timeout_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,9 +191,11 @@ def test_close_timeout_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
         subagent_service=_FakeService("subagents", calls),  # type: ignore[arg-type]
         experiment_service=_FakeService("experiments", calls),  # type: ignore[arg-type]
         api_service=_FakeService("api", calls),  # type: ignore[arg-type]
+        sandbox_service=_FakeService("sandboxes", calls),  # type: ignore[arg-type]
     )
     monkeypatch.setattr(core, "_SHUTDOWN_TIMEOUT_SECONDS", 0.01)
 
     with pytest.raises(TimeoutError, match="Shutdown exceeded"):
         asyncio.run(application.close())
-    assert calls == ["progression.stop"]
+    # The sandboxes are deleted even when the services did not stop in time.
+    assert calls == ["progression.stop", "sandboxes.close"]

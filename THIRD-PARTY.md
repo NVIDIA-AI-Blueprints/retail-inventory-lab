@@ -30514,55 +30514,6 @@ OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cpydantic%7C2.14.3%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fpydantic%2F2.14.3%2F sha256=62448138cb0fc9dc96ea85409b6007b9c441eaf6108dd9c69a6ba0fcfdfa29c7 -->
-## pydantic 2.14.3 (MIT)
-
-Package: https://pypi.org/project/pydantic/2.14.3/
-
-License reference: https://pypi.org/pypi/pydantic/2.14.3/json
-
-### Attribution Statements
-
-Registry author/contact: Samuel Colvin <s@muelcolvin.com>, Eric Jolibois <em.jolibois@gmail.com>, Hasan Ramezani <hasan.r67@gmail.com>, Adrian Garcia Badaracco <1755071+adriangb@users.noreply.github.com>, Terrence Dorsey <terry@pydantic.dev>, David Montague <david@pydantic.dev>, Serge Matveenko <lig@countzero.co>, Marcelo Trylesinski <marcelotryle@gmail.com>, Sydney Runkle <sydneymarierunkle@gmail.com>, David Hewitt <mail@davidhewitt.dev>, Alex Hall <alex.mojaki@gmail.com>, Victorien Plot <contact@vctrn.dev>
-
-### Copyright Statements
-
-````text
-Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.
-````
-
-### License Text
-
-#### pydantic-2.14.3.dist-info/licenses/LICENSE
-
-Source: https://pypi.org/project/pydantic/2.14.3/ (pydantic-2.14.3.dist-info/licenses/LICENSE)
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-<!-- notice:end -->
-
 <!-- notice:start Python%7Cpydantic%7C2.14.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fpydantic%2F2.14.4%2F sha256=293e4cd830c5c2ddd196417e22fe0cad41d9b3a739ee4c8290634c5e218339e0 -->
 ## pydantic 2.14.4 (MIT)
 
@@ -30590,55 +30541,6 @@ Source: https://pypi.org/project/pydantic/2.14.4/ (pydantic-2.14.4.dist-info/lic
 The MIT License (MIT)
 
 Copyright (c) 2017 to present Pydantic Services Inc. and individual contributors.
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-<!-- notice:end -->
-
-<!-- notice:start Python%7Cpydantic-core%7C2.50.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Fpydantic-core%2F2.50.4%2F sha256=cc9a722ae56d653eb75b68d0a8e76e151a2479cba39064dabcda3d7707cbad09 -->
-## pydantic-core 2.50.4 (MIT)
-
-Package: https://pypi.org/project/pydantic-core/2.50.4/
-
-License reference: https://pypi.org/pypi/pydantic-core/2.50.4/json
-
-### Attribution Statements
-
-Registry author/contact: Samuel Colvin <s@muelcolvin.com>, Adrian Garcia Badaracco <1755071+adriangb@users.noreply.github.com>, David Montague <david@pydantic.dev>, David Hewitt <mail@davidhewitt.dev>, Sydney Runkle <sydneymarierunkle@gmail.com>, Victorien Plot <contact@vctrn.dev>
-
-### Copyright Statements
-
-````text
-Copyright (c) 2022 Samuel Colvin
-````
-
-### License Text
-
-#### pydantic_core-2.50.4.dist-info/licenses/LICENSE
-
-Source: https://pypi.org/project/pydantic-core/2.50.4/ (pydantic_core-2.50.4.dist-info/licenses/LICENSE)
-
-````text
-The MIT License (MIT)
-
-Copyright (c) 2022 Samuel Colvin
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

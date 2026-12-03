@@ -33,33 +33,51 @@ three economic SKU classes. Its complete inputs ship with the library.
 See [Third-Party Notices](THIRD-PARTY.md) for package-specific license texts
 and copyright attributions.
 
-**Install Arena:**
+1. **Install Arena**
 
-```bash
-curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
-```
+    The arena tracks the experiments and manages the subagents.
 
-**Configure its developer and judge agents and their credentials:**
+    ```bash
+    curl -LsSf https://raw.githubusercontent.com/NVIDIA-AI-Blueprints/retail-inventory-lab/refs/heads/main/install.sh | bash
+    ```
 
-```bash
-inventory-arena edit config
-inventory-arena edit secrets
-```
+    It is recommended that you say *yes* to installing [NVIDIA OpenShell](https://docs.nvidia.com/openshell/latest/about/overview) as well as the required dependencies.
 
-**Download the example project, then start Arena and Codex from `examples/`:**
+    > **NOTE:** By default, *Codex* is used for subagents, this can be changed. See [Getting Started](docs/arena/getting-started.md) for more information.
 
-```bash
-git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
-cd retail-inventory-lab/examples
-uv sync --python 3.13 --frozen
-inventory-arena start
-codex
-```
+2. **Download the example project**
 
-The example checkout includes its configurations, agent guidance, MCP setup, and
-`.arena/` with four recorded experiments to browse in the Dashboard.
+    Detailed examples are provided to help you get acquainted with the blueprint.
 
-Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
+    ```bash
+    git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
+    cd retail-inventory-lab/examples
+    uv sync --python 3.13 --frozen
+    ```
+
+3. **Start Arena from `examples/`**
+
+    ```bash
+    inventory-arena start
+    ```
+
+    Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
+
+4. **Authenticate the subagents**
+
+    If the subagents run in OpenShell sandboxes, sign them in once for this project:
+
+    ```bash
+    inventory-arena sandbox login
+    ```
+
+    > **NOTE:** You may instead authenticate the agents with environment variables or OpenShell providers. See [Getting Started](docs/arena/getting-started.md#sign-in-the-agents) for more information.
+
+5. **Start Codex from `examples/`**
+
+    ```bash
+    codex
+    ```
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.
@@ -70,9 +88,9 @@ See [Arena getting started](docs/arena/getting-started.md) for configuration det
 | --- | --- |
 | 🤖 Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
 | 🧪 Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
-| 📈 Run reference, imitation, PPO, and solver examples | [Explore policy examples](examples/README.md) |
+| 📈 Run policy examples and browse recorded Arena experiments (baseline, tuned (s,S), cuOpt, PPO) | [Explore policy examples](examples/README.md) |
 | 📚 Explore Documentation | [Documentation](docs/README.md) |
-| 🚀 Deploy a preconfigured environment | [Nebius](deploy/nebius/README.md) · [Docker](deploy/docker/README.md) · [OpenShell](deploy/openshell/README.md) |
+| 🚀 Deploy a preconfigured environment | [Nebius](deploy/nebius/README.md) |
 | 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |
 
 ## Inventory Lab Software Stack
@@ -112,13 +130,18 @@ Arena manages experiment state, worker execution, permissions, and artifacts,
 and moves each experiment from development to evaluation to review on its own.
 A read-only judge agent checks each evaluated candidate's integrity, then
 finishes the experiment, sends it back for more development, fails it, or
-pauses it for human intervention.
+pauses it for human intervention. 
 
-Hosted models support agent reasoning, while simulation and training jobs can
-run locally, remotely, or on a Slurm cluster. Model labels in the diagram are
-illustrative; configure the developer, judge, and manager agents for your
-chosen models.
-See [architecture](docs/development/architecture.md) for service boundaries.
+When [OpenShell](docs/arena/sandboxes.md) is
+installed, the developer and judge each run in their own sandbox, which limits
+the files, network, and credentials they can reach; Arena, the stage pipeline,
+and evaluation stay on your machine.
+
+The agents use hosted AI models, such as Codex or Claude, and you choose which
+one each agent uses; the models named in the diagram are only examples. The
+simulations and training the agents start run on your own hardware. See
+[architecture](docs/development/architecture.md) for how Arena's services fit
+together.
 
 ## Arena Dashboard
 

@@ -6,8 +6,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..experiments import Experiment, ExperimentStatus
-from ..experiments.conversation import ConversationMessage
-from ..subagents import SubagentActivity, SubagentJob
+from ..subagents import ConversationMessage, SubagentActivity, SubagentJob
 
 
 class ServiceStatus(BaseModel):

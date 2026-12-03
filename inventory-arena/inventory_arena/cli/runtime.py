@@ -23,6 +23,7 @@ class _LazyCommandGroup(click.Group):
         "project": (".project", "project_group"),
         "restart": (".arena", "restart_command"),
         "run": (".arena", "run_command"),
+        "sandbox": (".sandbox", "sandbox_group"),
         "start": (".arena", "start_command"),
         "status": (".status", "status_command"),
         "stop": (".arena", "stop_command"),

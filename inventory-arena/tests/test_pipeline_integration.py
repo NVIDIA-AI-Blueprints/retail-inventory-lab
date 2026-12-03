@@ -26,13 +26,13 @@ from inventory_arena.services.subagents import (
     SubagentTurnResult,
 )
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.protocol import (
+from inventory_arena.services.subagents.models import (
+    TERMINAL_SUBAGENT_JOB_STATUSES,
     SteeringResult,
     SteeringStatus,
     SubagentReconciliation,
     SubagentReconciliationAction,
 )
-from inventory_arena.services.subagents.models import TERMINAL_SUBAGENT_JOB_STATUSES
 from pipeline_test_utils import SCORE_CATALOG, experiment_registry
 
 DEVELOP, JUDGE, SUCCESS = ExperimentStatus.DEVELOP, ExperimentStatus.JUDGE, ExperimentStatus.SUCCESS
@@ -116,6 +116,7 @@ class _Arena:
             registry=Registry(root / ".arena" / "subagents", record_type=SubagentJob, key=lambda job: job.run_id),
             event_bus=self.bus,
             workspace_root=root,
+            session_root=root.parent / "agent-root" / "sessions",
             arena_mcp_urls={"judge": _JUDGE_URL},
         )
         self.experiments = ExperimentService(

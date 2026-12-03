@@ -7,11 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from inventory_arena.services.subagents.backends.evaluation.contract import (
-    EvaluationRequest,
-    EvaluationResult,
-    parse_evaluation_metrics,
-)
+from inventory_arena.services.subagents.backends.evaluation.contract import parse_evaluation_metrics
+from inventory_arena.services.subagents.models import EvaluationRequest, EvaluationResult
 
 
 @pytest.mark.parametrize("runner", [[], [""], ["   "], ["bash", ""], ["bash", "bad\x00argument"]])

@@ -14,10 +14,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..subagents.backends.evaluation.contract import EvaluationRequest
-from ..subagents.backends.evaluation.contract import MetricValue as MetricValue
-from ..subagents.models import SessionOptions
-from .conversation import ConversationMessage as ConversationMessage
+from ..subagents import ConversationMessage
+from ..subagents.models import EvaluationRequest, MetricValue, SessionOptions
 
 ExperimentStatusTone: TypeAlias = Literal["neutral", "info", "warning", "success", "danger"]
 

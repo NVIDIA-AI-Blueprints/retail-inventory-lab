@@ -8,11 +8,16 @@ terminal foreground process group. In that layout, an operator interrupt also
 reaches the developer and any commands it launched.
 
 The upstream ACP process helper does not currently expose
-``start_new_session`` through its subprocess transport. This module owns only
-that missing process boundary: it starts the agent as the leader of its own
+``start_new_session`` through its subprocess transport. This module owns that
+missing process boundary: it starts the agent as the leader of its own
 session and process group, returns its piped streams to ACP's public
 connection API so protocol, prompt, and cancellation behavior remain
-library-owned, and stops the whole group when the connection closes.
+library-owned, and stops the whole group when the connection closes. The
+process starts through an executor with ``asyncio.create_subprocess_exec``'s
+signature, which is that function unless a caller, such as an OpenShell
+sandbox, supplies one that starts the command elsewhere. Connections use
+ACP's unstable protocol, so notifications such as Codex's
+``auth/status_update`` reach the client instead of being logged as unknown.
 """
 
 from __future__ import annotations
@@ -22,13 +27,16 @@ import asyncio.subprocess as aio_subprocess
 import logging
 import os
 import signal
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 
 from acp import Client, connect_to_agent
 from acp.client.connection import ClientSideConnection
 from acp.transports import default_environment
+
+ProcessExecutor = Callable[..., Awaitable[aio_subprocess.Process]]
+"""Starts a process the way ``asyncio.create_subprocess_exec`` does, with the same arguments."""
 
 _SHUTDOWN_TIMEOUT_SECONDS = 2.0
 _GROUP_POLL_SECONDS = 0.05
@@ -42,12 +50,13 @@ async def spawn_isolated_agent_process(
     *args: str,
     env: Mapping[str, str] | None = None,
     cwd: str | Path | None = None,
+    executor: ProcessExecutor | None = None,
 ) -> AsyncGenerator[tuple[ClientSideConnection, aio_subprocess.Process], None]:
-    """Launch an ACP agent outside the caller's terminal process group."""
+    """Launch an ACP agent outside the caller's terminal process group, through ``executor`` when one is given."""
     process_env = default_environment()
     if env is not None:
         process_env.update(env)
-    process = await asyncio.create_subprocess_exec(
+    process = await (executor or asyncio.create_subprocess_exec)(
         command,
         *args,
         stdin=aio_subprocess.PIPE,
@@ -58,7 +67,9 @@ async def spawn_isolated_agent_process(
         start_new_session=True,
     )
     assert process.stdin is not None and process.stdout is not None
-    connection = connect_to_agent(client, process.stdin, process.stdout)
+    # Agents send notifications that ACP keeps on its unstable protocol, such as Codex's auth/status_update; without
+    # it the library answers them as unknown and logs an error. The client handles or declines each such method.
+    connection = connect_to_agent(client, process.stdin, process.stdout, use_unstable_protocol=True)
     try:
         yield connection, process
     finally:

@@ -12,10 +12,15 @@ from dataclasses import dataclass, field
 from typing import Self
 
 from . import config
-from .services.api.service import APIService
-from .services.eventbus import EventBus, Shutdown
-from .services.experiments import ExperimentService
-from .services.subagents import SubagentService
+from .services import (
+    STAGES,
+    APIService,
+    EventBus,
+    ExperimentService,
+    SandboxService,
+    Shutdown,
+    SubagentService,
+)
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
 _LOGGER = logging.getLogger(__name__)
@@ -29,38 +34,85 @@ class Application:
     subagent_service: SubagentService
     experiment_service: ExperimentService
     api_service: APIService
+    sandbox_service: SandboxService | None = None
     _started: bool = field(default=False, init=False, repr=False)
     _closed: bool = field(default=False, init=False, repr=False)
 
     @classmethod
     async def bootstrap(cls) -> Self:
-        """Construct the Inventory Agent service runtime."""
+        """Construct the Inventory Agent service runtime.
+
+        The subagents' OpenShell sandboxes come up first, since whether a
+        subagent runs in one decides how its backend starts processes.
+        """
         _LOGGER.info("Bootstrapping application.")
-        config.require_project_root()
+
+        # The project's root folder where the .arena configuration is found.
+        project_root = config.require_project_root()
+        # The directory where the agent stores its machine-local state for the current project.
+        state_dir = config.AGENT_ROOT / "projects" / config.REPO_KEY
+        # The directory where isolated subagents store their session data for the current project.
+        session_root = state_dir / "sessions"
+
+        # Load the runtime configuration from the project's .arena configuration.
         runtime_config = config.get_config()
+        # Each subagent's stage decides what its sandbox may write and whether it reaches the judge endpoint.
+        session_options = {stage.subagent: stage.session for stage in STAGES.values() if stage.subagent is not None}
+
+        # Initialize the event bus for inter-service communication.
         event_bus = EventBus()
-        subagent_service = SubagentService.from_config(
-            runtime_config.subagents,
-            event_bus=event_bus,
-            arena_mcp_urls={"judge": runtime_config.api.local_url("/mcp-judge/")},
+
+        # Initialize the sandbox service for isolated subagent execution.
+        sandbox_service = SandboxService.from_config(
+            runtime_config.sandbox,
+            # Evaluation always runs on the host, so only the ACP subagents can have sandboxes.
+            subagents={
+                name: subagent
+                for name, subagent in runtime_config.subagents.backend_configs().items()
+                if subagent.type != "process"
+            },
+            api=runtime_config.api,
+            project_root=project_root,
+            state_dir=state_dir,
+            session_options=session_options,
+            session_root=session_root,
         )
-        experiment_service = ExperimentService.from_config(
-            experiment_config=runtime_config.experiments,
-            subagents=subagent_service,
-            event_bus=event_bus,
-        )
-        api_service = APIService.from_config(
-            runtime_config.api,
-            experiments=experiment_service,
-            subagents=subagent_service,
-            event_bus=event_bus,
-        )
+        # Initialize the subagent, experiment, and API services.
+        try:
+            # Inside the try, so that an interrupted start deletes the sandboxes it already created.
+            await sandbox_service.start()
+            subagent_service = SubagentService.from_config(
+                runtime_config.subagents,
+                event_bus=event_bus,
+                # A judge in a sandbox reaches the API through OpenShell's name for the host's loopback address.
+                arena_mcp_urls={"judge": sandbox_service.judge_url or runtime_config.api.local_url("/mcp-judge/")},
+                executors=sandbox_service.executors(),
+                session_root=session_root,
+            )
+            experiment_service = ExperimentService.from_config(
+                experiment_config=runtime_config.experiments,
+                subagents=subagent_service,
+                event_bus=event_bus,
+            )
+            api_service = APIService.from_config(
+                runtime_config.api,
+                experiments=experiment_service,
+                subagents=subagent_service,
+                event_bus=event_bus,
+                sandboxes=sandbox_service,
+            )
+        except BaseException:
+            await sandbox_service.close()
+            raise
+
         _LOGGER.info("Application bootstrapped.")
+
         return cls(
             event_bus=event_bus,
             subagent_service=subagent_service,
             experiment_service=experiment_service,
             api_service=api_service,
+            sandbox_service=sandbox_service,
         )
 
     async def start(self) -> None:
@@ -104,6 +156,10 @@ class Application:
         except TimeoutError as exc:
             _LOGGER.exception("Shutdown timed out.")
             raise TimeoutError(f"Shutdown exceeded {_SHUTDOWN_TIMEOUT_SECONDS:g} seconds.") from exc
+        finally:
+            # The agents' processes have stopped, so their sandboxes can go; their homes stay on their volumes.
+            if self.sandbox_service is not None:
+                await self.sandbox_service.close()
         _LOGGER.info("Services stopped.")
 
     async def serve(self) -> None:

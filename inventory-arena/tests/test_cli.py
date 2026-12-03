@@ -69,6 +69,9 @@ def fake_application(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> _FakeAp
         ["edit", "--help"],
         ["edit", "config", "--help"],
         ["edit", "secrets", "--help"],
+        ["sandbox", "--help"],
+        ["sandbox", "pull", "--help"],
+        ["sandbox", "login", "--help"],
     ],
 )
 def test_help_and_version_work_without_valid_configuration(tmp_path: Path, arguments: list[str]) -> None:
@@ -162,8 +165,9 @@ def test_default_command_shows_help() -> None:
 @pytest.mark.parametrize(
     ("group_name", "commands"),
     [
-        (None, {"run", "start", "restart", "stop", "logs", "project", "edit", "status"}),
+        (None, {"run", "start", "restart", "stop", "logs", "project", "edit", "sandbox", "status"}),
         ("project", {"init", "update", "status"}),
+        ("sandbox", {"login", "pull"}),
         ("edit", {"config", "secrets"}),
     ],
 )
@@ -201,3 +205,116 @@ def test_run_starts_services(fake_application: _FakeApplication) -> None:
 
     assert result.exit_code == 0, result.output
     assert fake_application.serve_calls == 1
+
+
+def test_sandbox_login_signs_in_each_agent_and_reports_a_missing_sandbox(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """Named agents, or every ACP agent without names, sign in in turn; a failed sign-in names where to look."""
+    from types import SimpleNamespace
+
+    from inventory_arena.cli import sandbox
+
+    subagents = {"developer": SimpleNamespace(type="codex"), "evaluator": SimpleNamespace(type="process"),
+                 "judge": SimpleNamespace(type="claude-code")}
+    runtime = SimpleNamespace(
+        sandbox=SimpleNamespace(enable="auto"), subagents=SimpleNamespace(backend_configs=lambda: subagents),
+    )
+    monkeypatch.setattr(sandbox, "require_project_root", lambda: tmp_path)
+    monkeypatch.setattr(sandbox.config, "get_config", lambda: runtime)
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(sandbox, "login_argv", lambda settings, root, name, kind: [name, kind])
+    ran: list[list[str]] = []
+    status = 0
+
+    def run(argv: list[str], *, check: bool) -> SimpleNamespace:
+        ran.append(argv)
+        return SimpleNamespace(returncode=status)
+
+    monkeypatch.setattr(sandbox.subprocess, "run", run)
+    result = CliRunner().invoke(cli.main, ["sandbox", "login"])
+    assert result.exit_code == 0, result.output
+    assert ran == [["developer", "codex"], ["judge", "claude-code"]]
+    assert "==> Signing in the developer agent in its sandbox" in result.output
+
+    # Named agents sign in in the order given, each once.
+    ran.clear()
+    result = CliRunner().invoke(cli.main, ["sandbox", "login", "judge", "developer", "judge"])
+    assert result.exit_code == 0, result.output
+    assert ran == [["judge", "claude-code"], ["developer", "codex"]]
+
+    # Every name is checked before any sign-in starts.
+    ran.clear()
+    result = CliRunner().invoke(cli.main, ["sandbox", "login", "developer", "evaluator", "reviewer"])
+    assert result.exit_code == 2 and "evaluator, reviewer: choose from developer, judge" in result.output
+    assert ran == []
+
+    status = 1
+    result = CliRunner().invoke(cli.main, ["sandbox", "login", "judge"])
+    assert result.exit_code == 1
+    assert "exited with status 1" in result.output and "inventory-arena status" in result.output
+
+
+@pytest.mark.parametrize(
+    ("enable", "installed", "reason"),
+    [
+        ("auto", False, "OpenShell is not installed"),
+        (False, True, "Sandboxes are turned off (sandbox.enable: false)"),
+    ],
+)
+def test_sandbox_login_is_not_needed_without_sandboxes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, enable: object, installed: bool, reason: str,
+) -> None:
+    """Without OpenShell, or with sandboxes off, agents use host logins: the command says so and signs nothing in."""
+    from types import SimpleNamespace
+
+    from inventory_arena.cli import sandbox
+
+    runtime = SimpleNamespace(sandbox=SimpleNamespace(enable=enable), subagents=None)
+    monkeypatch.setattr(sandbox, "require_project_root", lambda: tmp_path)
+    monkeypatch.setattr(sandbox.config, "get_config", lambda: runtime)
+    monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}" if installed else None)
+
+    def no_run(*args: object, **kwargs: object) -> None:
+        raise AssertionError("nothing is signed in")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", no_run)
+    result = CliRunner().invoke(cli.main, ["sandbox", "login"])
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == (
+        f"{reason}, so Arena's agents run on the host and use their host logins. Sandbox login is not needed."
+    )
+
+
+def test_sandbox_pull_pulls_the_configured_image_and_reports_failures(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    """The command pulls the project's sandbox image and turns a failed pull into a CLI error."""
+    from types import SimpleNamespace
+
+    from inventory_arena.cli import sandbox
+    from inventory_arena.services.sandbox.errors import ImageError
+
+    pulled: list[str] = []
+
+    async def pull(image: str) -> None:
+        pulled.append(image)
+
+    monkeypatch.setattr(sandbox, "require_project_root", lambda: tmp_path)
+    monkeypatch.setattr(
+        sandbox.config, "get_config", lambda: SimpleNamespace(sandbox=SimpleNamespace(image="registry.example/a:1")),
+    )
+    monkeypatch.setattr(sandbox, "pull_image", pull)
+    result = CliRunner().invoke(cli.main, ["sandbox", "pull"])
+    assert result.exit_code == 0, result.output
+    assert pulled == ["registry.example/a:1"]
+    assert "Pulled registry.example/a:1" in result.output
+
+    async def failing(image: str) -> None:
+        raise ImageError(f"Docker could not pull the sandbox image {image}")
+
+    monkeypatch.setattr(sandbox, "pull_image", failing)
+    result = CliRunner().invoke(cli.main, ["sandbox", "pull"])
+    assert result.exit_code == 1
+    assert "Docker could not pull the sandbox image registry.example/a:1" in result.output

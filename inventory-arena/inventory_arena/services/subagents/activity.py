@@ -21,9 +21,8 @@ from pathlib import Path
 
 from ..eventbus import EventBus
 from ..registry import AppendLog
-from .backends import SubagentActivityUpdate
 from .events import JobActivity
-from .models import SubagentActivity, SubagentActivityKind
+from .models import SubagentActivity, SubagentActivityKind, SubagentActivityUpdate
 
 ACTIVITY_PAGE_SIZE = 100
 """Entries kept in memory for a live run, saved at most per batch, and returned per page."""

@@ -3,30 +3,22 @@
 
 """Subagent backend abstractions for Inventory Agent."""
 
-from .backends import (
-    ACPSubagentBackend,
-    EvaluationProcessBackend,
+from .backends import ACPSubagentBackend, EvaluationProcessBackend, build_subagent_backend, build_subagent_backends
+from .models import (
+    ConversationMessage,
+    SessionOptions,
+    SubagentActivity,
+    SubagentActivityKind,
     SubagentActivitySink,
     SubagentActivityUpdate,
+    SubagentJob,
+    SubagentJobStatus,
     SubagentMcpServer,
+    SubagentPermissionOption,
     SubagentReconciliationAction,
     SubagentSessionContext,
     SubagentStatus,
     SubagentTurnResult,
-    build_subagent_backend,
-    build_subagent_backends,
-)
-from .errors import (
-    SubagentNotConnectedError,
-    SubagentPermissionError,
-)
-from .models import (
-    SessionOptions,
-    SubagentActivity,
-    SubagentActivityKind,
-    SubagentJob,
-    SubagentJobStatus,
-    SubagentPermissionOption,
 )
 from .runner import ARENA_TOKEN_HEADER
 from .service import SubagentService
@@ -34,6 +26,7 @@ from .service import SubagentService
 __all__ = [
     "ARENA_TOKEN_HEADER",
     "ACPSubagentBackend",
+    "ConversationMessage",
     "EvaluationProcessBackend",
     "SessionOptions",
     "SubagentActivity",
@@ -43,8 +36,6 @@ __all__ = [
     "SubagentJob",
     "SubagentJobStatus",
     "SubagentMcpServer",
-    "SubagentNotConnectedError",
-    "SubagentPermissionError",
     "SubagentPermissionOption",
     "SubagentReconciliationAction",
     "SubagentService",

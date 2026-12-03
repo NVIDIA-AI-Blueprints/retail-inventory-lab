@@ -11,6 +11,9 @@ readonly UV_INSTALLER_URL="https://astral.sh/uv/install.sh"
 readonly NVM_INSTALLER_URL="https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.3/install.sh"
 readonly DEFAULT_PACKAGE_SPEC="git+https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git@main#subdirectory=inventory-arena"
 readonly PACKAGE_SPEC="${INVENTORY_AGENT_PACKAGE:-$DEFAULT_PACKAGE_SPEC}"
+readonly OPENSHELL_INSTALLER_URL="https://raw.githubusercontent.com/ai-openshell/openshell/main/install.sh"
+readonly OPENSHELL_GATEWAY_CONFIG="${OPENSHELL_GATEWAY_CONFIG:-$HOME/.config/openshell/gateway.toml}"
+readonly OPENSHELL_GATEWAY_SERVICE="openshell-gateway"
 
 info() {
     printf 'inventory-arena: %s\n' "$*"
@@ -27,20 +30,31 @@ require_git() {
     fi
 }
 
-confirm_install() {
+# Ask a yes/no question on the controlling terminal: 0 for yes, 1 for no, 2 without a terminal.
+ask() {
     local answer
     # Read the controlling terminal so curl | bash cannot consume the answer as code.
     if ! { printf 'inventory-arena: %s [y/N] ' "$1" >/dev/tty; } 2>/dev/null; then
-        warn "confirmation requires a terminal; install the missing prerequisite manually and rerun"
-        return 1
+        return 2
     fi
     if ! IFS= read -r answer </dev/tty; then
         return 1
     fi
     case "$answer" in
         y|Y|yes|YES|Yes) return 0 ;;
-        *) warn "installation cancelled"; return 1 ;;
+        *) return 1 ;;
     esac
+}
+
+confirm_install() {
+    local status=0
+    ask "$1" || status=$?
+    case "$status" in
+        0) return 0 ;;
+        2) warn "confirmation requires a terminal; install the missing prerequisite manually and rerun" ;;
+        *) warn "installation cancelled" ;;
+    esac
+    return 1
 }
 
 check_node_runtime() {
@@ -111,6 +125,105 @@ find_uv() {
     printf '%s\n' "$install_dir/uv"
 }
 
+# Offer to install OpenShell, which runs Arena's agents in sandboxes. It is optional, so nothing here stops the install.
+offer_openshell() {
+    local status=0
+    command -v openshell >/dev/null 2>&1 && return 0
+    info "OpenShell is not installed. Arena can run its agents in OpenShell sandboxes, which limit the files,"
+    info "network, and credentials they reach. OpenShell's installer adds a system package with sudo and starts"
+    info "its gateway as a user service."
+    ask "Install OpenShell from ${OPENSHELL_INSTALLER_URL}?" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        info "skipped OpenShell; Arena's agents run on this machine until it is installed"
+        return 0
+    fi
+    if ! curl -LsSf "$OPENSHELL_INSTALLER_URL" | sh; then
+        warn "OpenShell installation failed; Arena's agents run on this machine until it is installed"
+        return 0
+    fi
+    hash -r
+    if ! command -v openshell >/dev/null 2>&1; then
+        warn "OpenShell was installed, but openshell is not on PATH; restart the shell and rerun this installer"
+    fi
+}
+
+# Check (--check) or set the gateway settings that Arena's sandboxes need. Other settings in the file are kept.
+openshell_gateway_settings() {
+    python3 - "$1" "$OPENSHELL_GATEWAY_CONFIG" <<'PYTHON'
+import pathlib, re, sys
+
+mode, path = sys.argv[1], pathlib.Path(sys.argv[2])
+text = path.read_text() if path.exists() else ""
+wanted = {
+    "openshell.drivers.docker": {"allow_driver_config": "true", "enable_bind_mounts": "true"},
+    "openshell.drivers.docker.resource_admission": {"enabled": "false"},
+}
+configured = True
+for table, keys in wanted.items():
+    header = re.compile(rf"^\[{re.escape(table)}\][ \t]*$", re.M)
+    match = header.search(text)
+    if match is None:
+        configured = False
+        text = text.rstrip("\n") + f"\n\n[{table}]\n"
+        match = header.search(text)
+    start = match.end()
+    following = re.compile(r"^\[", re.M).search(text, start)
+    end = following.start() if following else len(text)
+    body = text[start:end]
+    for key, value in keys.items():
+        line = re.compile(rf"^{key}[ \t]*=[ \t]*(.*?)[ \t]*$", re.M)
+        found = line.search(body)
+        if found is None or found.group(1) != value:
+            configured = False
+        body = line.sub(f"{key} = {value}", body) if found else body.rstrip("\n") + f"\n{key} = {value}\n"
+    text = text[:start] + body + text[end:]
+if mode == "--check":
+    sys.exit(0 if configured else 1)
+path.parent.mkdir(parents=True, exist_ok=True)
+path.write_text(text.lstrip("\n"))
+PYTHON
+}
+
+# Offer to let an installed OpenShell gateway run Arena's sandboxes, and to restart it. Nothing here stops the install.
+configure_openshell() {
+    local status=0
+    command -v openshell >/dev/null 2>&1 || return 0
+    if ! command -v python3 >/dev/null 2>&1; then
+        warn "python3 is missing, so the OpenShell gateway was not configured; see the Arena reference's gateway prerequisites"
+        return 0
+    fi
+    if openshell_gateway_settings --check; then
+        info "the OpenShell gateway already allows Arena's sandboxes"
+        return 0
+    fi
+    info "OpenShell is installed. Arena runs its agents in OpenShell sandboxes, which need the gateway's Docker driver"
+    info "to allow driver configuration and bind mounts, with resource admission off; Arena's own mount checks then"
+    info "guard the mounts. This changes ${OPENSHELL_GATEWAY_CONFIG} and keeps its other settings."
+    ask "Update the OpenShell gateway configuration for Arena?" || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        warn "the OpenShell gateway was not configured; Arena's agents run on the host until it is"
+        return 0
+    fi
+    if ! openshell_gateway_settings --write; then
+        warn "could not update ${OPENSHELL_GATEWAY_CONFIG}; see the Arena reference's gateway prerequisites"
+        return 0
+    fi
+    info "updated ${OPENSHELL_GATEWAY_CONFIG}"
+    if ! command -v systemctl >/dev/null 2>&1 || ! systemctl --user cat "$OPENSHELL_GATEWAY_SERVICE" >/dev/null 2>&1; then
+        info "restart the OpenShell gateway to apply the change"
+        return 0
+    fi
+    status=0
+    ask "Restart the OpenShell gateway now? Sandboxes that are running are interrupted." || status=$?
+    if [[ "$status" -ne 0 ]]; then
+        info "restart it later to apply the change: systemctl --user restart ${OPENSHELL_GATEWAY_SERVICE}"
+    elif systemctl --user restart "$OPENSHELL_GATEWAY_SERVICE"; then
+        info "restarted the OpenShell gateway"
+    else
+        warn "the OpenShell gateway did not restart; run systemctl --user restart ${OPENSHELL_GATEWAY_SERVICE}"
+    fi
+}
+
 main() {
     local uv_bin tool_bin_dir
     require_git
@@ -119,6 +232,8 @@ main() {
 
     info "installing ${PACKAGE_SPEC} with uv"
     "$uv_bin" tool install --force "$PACKAGE_SPEC"
+    offer_openshell
+    configure_openshell
 
     echo -en '\n\n\n\n\n---RESULTS'; printf '%.0s-' {1..70}; echo ""
 

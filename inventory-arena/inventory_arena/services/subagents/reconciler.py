@@ -9,9 +9,16 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from .backends import SubagentBackend, SubagentReconciliation, SubagentReconciliationAction
-from .models import SubagentJob, SubagentJobStatus
-from .runner import BackendObserved, JobFinished, UpdateSubagentLifecycle
+from .backends import SubagentBackend
+from .models import (
+    BackendObserved,
+    JobFinished,
+    SubagentJob,
+    SubagentJobStatus,
+    SubagentReconciliation,
+    SubagentReconciliationAction,
+)
+from .runner import UpdateSubagentLifecycle
 
 _LOGGER = logging.getLogger(__name__)
 _UNSUBMITTED_REASON = "Arena restarted before this run started."

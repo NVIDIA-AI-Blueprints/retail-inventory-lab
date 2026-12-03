@@ -11,14 +11,13 @@ simulation support algorithmic discovery.
 2. [Run experiments](arena/experiments.md): plan, start, review, and compare policies.
 3. [Configure Slurm connections](arena/slurm.md): access requirements and a manager-agent setup prompt.
 4. [Operate Arena](arena/operations.md): services, permissions, blocks, and recovery.
-5. [Arena reference](arena/reference.md): CLI commands, configuration, subagents, and MCP tools.
-6. [Evaluation runners](arena/evaluation-runners.md): evaluation files, shared settings, and customization.
+5. [Run agents in sandboxes](arena/sandboxes.md): install and configure OpenShell, and Arena's sandbox settings.
+6. [Arena reference](arena/reference.md): CLI commands, configuration, subagents, and MCP tools.
+7. [Evaluation runners](arena/evaluation-runners.md): evaluation files, shared settings, and customization.
 
 ## Deployment
 
 - [Nebius](../deploy/nebius/README.md): Soperator compute, a Serverless AI Devlab, and cluster-user access.
-- [Docker](../deploy/docker/README.md): Run Arena and a manager in a local container.
-- [OpenShell](../deploy/openshell/README.md): Run the Docker image with an OpenShell policy and persistent volumes.
 
 ## Use Inventory Lab Directly
 

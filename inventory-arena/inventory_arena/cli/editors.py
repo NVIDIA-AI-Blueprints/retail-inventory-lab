@@ -22,6 +22,9 @@ from .. import config
 _ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
+sandbox:
+  # auto, true, or false: run developer and judge agents in OpenShell sandboxes.
+  enable: auto
 api:
   host: 127.0.0.1
   port: 57341
@@ -37,7 +40,8 @@ subagents:
 """
 _DEFAULT_ENV = """\
 # Add secret values yourself. Inventory Agent never writes or displays them.
-# Subagents receive only the variables named in their env settings, for example:
+# Subagents receive only the variables named in their env settings, on the host or in an
+# OpenShell sandbox. For example:
 # OPENAI_API_KEY=
 """
 

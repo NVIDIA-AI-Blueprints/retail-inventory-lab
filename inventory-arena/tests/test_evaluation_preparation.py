@@ -9,7 +9,7 @@ import pytest
 
 from inventory_arena.config import EvaluationConfig
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.backends.evaluation.contract import EvaluationRequest
+from inventory_arena.services.subagents.models import EvaluationRequest
 
 
 @pytest.mark.parametrize("absolute", [False, True])
