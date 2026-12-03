@@ -64,7 +64,14 @@ class Application:
 
         # Initialize the sandbox service for isolated subagent execution.
         sandbox_service = SandboxService.from_config(
-            runtime_config,
+            runtime_config.sandbox,
+            # Evaluation always runs on the host, so only the ACP subagents can have sandboxes.
+            subagents={
+                name: subagent
+                for name, subagent in runtime_config.subagents.backend_configs().items()
+                if subagent.type != "process"
+            },
+            api=runtime_config.api,
             project_root=project_root,
             state_dir=state_dir,
             session_options=session_options,

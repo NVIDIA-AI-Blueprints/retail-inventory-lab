@@ -37,7 +37,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, Final
 
-from ...config import InventoryAgentConfig, SandboxConfig, project_digest, sandbox_endpoint
+from ...config import ACPBackendConfig, APIConfig, SandboxConfig, project_digest, sandbox_endpoint
 from ..eventbus import ApplicationService
 from ..subagents.backends import ProcessExecutor
 from ..subagents.models import SessionOptions
@@ -140,18 +140,18 @@ class SandboxService(ApplicationService):
     @classmethod
     def from_config(
         cls,
-        config: InventoryAgentConfig,
+        config: SandboxConfig,
         *,
+        subagents: Mapping[str, ACPBackendConfig],
+        api: APIConfig,
         project_root: Path,
         state_dir: Path,
         session_options: Mapping[str, SessionOptions],
         session_root: Path,
     ) -> SandboxService:
-        """Build the service for the configured ACP subagents, whose stages' session options decide their mounts."""
+        """Build the service for the ACP ``subagents``, whose stages' session options decide their mounts."""
         agents: dict[str, SandboxedAgent] = {}
-        for name, subagent in config.subagents.backend_configs().items():
-            if subagent.type == "process":
-                continue  # Evaluation always runs on the host.
+        for name, subagent in subagents.items():
             stage = session_options.get(name) or SessionOptions()
             agents[name] = SandboxedAgent(
                 type=subagent.type,
@@ -163,12 +163,12 @@ class SandboxService(ApplicationService):
                 session_root=Path(os.path.realpath(session_root / name)) if stage.isolated else None,
             )
         return cls(
-            settings=config.sandbox,
+            settings=config,
             agents=agents,
             project_root=project_root,
             state_dir=state_dir,
-            api_host=config.api.host,
-            api_port=config.api.port,
+            api_host=api.host,
+            api_port=api.port,
         )
 
     @property
