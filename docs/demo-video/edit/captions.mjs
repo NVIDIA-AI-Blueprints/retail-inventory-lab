@@ -42,8 +42,12 @@ function findChromium() {
   return undefined;
 }
 function findFont(prefix) {
-  for (const dir of ['/Library/Fonts/Managed', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts')]) {
+  for (const dir of ['/usr/share/fonts/truetype/nvidia', '/Library/Fonts/Managed', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts')]) {
     if (!fs.existsSync(dir)) continue;
+    const linuxNames = { 'NVIDIASans-Medium_': 'NVIDIASans_Md.ttf',
+      'NVIDIASans-MediumItalic': 'NVIDIASans_MdIt.ttf' };
+    const linux = path.join(dir, linuxNames[prefix] ?? '');
+    if (fs.existsSync(linux) && fs.statSync(linux).isFile()) return linux;
     const f = fs.readdirSync(dir).find((x) => x.startsWith(prefix) && x.endsWith('.ttf'));
     if (f) return path.join(dir, f);
   }

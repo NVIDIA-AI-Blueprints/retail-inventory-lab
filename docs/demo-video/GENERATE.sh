@@ -11,6 +11,16 @@
 # web libraries. Takes about 15 minutes, most of it rendering clips and encoding.
 
 set -euo pipefail
+reuse_clips=false
+case "${1:-}" in
+  "") ;;
+  --reuse-clips) reuse_clips=true ;;
+  *) echo "Usage: $0 [--reuse-clips]" >&2; exit 2 ;;
+esac
+if (( $# > 1 )); then
+  echo "Usage: $0 [--reuse-clips]" >&2
+  exit 2
+fi
 cd "$(dirname "$0")"
 
 # 1. Draw the slide text (titles, headings, talking points) as image layers.
@@ -26,7 +36,14 @@ uv run --no-project --with numpy python -I edit/plan.py
 # 3. Render every clip, warped to the narration, into clips/timed/ (in parallel).
 #    Per-clip logs go to clips/timed/logs/.
 echo "3/5 Rendering clips"
-sh edit/render_clips.sh
+if "$reuse_clips"; then
+  for clip in section-1 section-2 section-3a section-3b section-4 section-5; do
+    test -s "clips/timed/$clip.mp4" || { echo "Missing timed clip: $clip" >&2; exit 1; }
+  done
+  echo "Reusing existing timed footage (timings and scene content must be unchanged)"
+else
+  sh edit/render_clips.sh
+fi
 
 # 4. Draw the captions, the disclaimer and the callouts, and write the .srt file.
 echo "4/5 Drawing captions and callouts"

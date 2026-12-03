@@ -53,16 +53,14 @@ def cards():
            "[1:v]format=rgba,fade=t=in:st=0.35:d=0.8:alpha=1[t];[0:v]format=rgba[b];"
            "[b][t]overlay=format=auto,fade=t=in:st=0:d=0.5,format=yuv420p[v]",
            "-map", "[v]", *X264, "clips/timed/title.mp4")
-    # End card: same title, the GitHub URL (rows below y=1700 of the text layer) fades in on
-    # "It's available on GitHub", then the card fades to black.
+    # Closing format: centered logo, with the separate URL layer fading in on narration.
     end = seg("end")["duration"]
     url_in = PLAN["end_card"]["url_in"]
-    ffmpeg("-loop", 1, "-framerate", FPS, "-t", end, "-i", f"{layers}/title-base.png",
+    ffmpeg("-loop", 1, "-framerate", FPS, "-t", end, "-i", f"{layers}/end-base.png",
            "-loop", 1, "-framerate", FPS, "-t", end, "-i", f"{layers}/end-card-text.png",
            "-filter_complex",
-           "[1:v]format=rgba,split[a][b];[a]crop=3840:1700:0:0[title];"
-           f"[b]crop=3840:460:0:1700,fade=t=in:st={url_in}:d=0.5:alpha=1[url];[0:v]format=rgba[bg];"
-           "[bg][title]overlay=0:0[x];[x][url]overlay=0:1700,"
+           f"[1:v]format=rgba,fade=t=in:st={url_in}:d=0.5:alpha=1[url];"
+           "[0:v]format=rgba[bg];[bg][url]overlay=format=auto,"
            f"fade=t=out:st={end - PLAN['fade_out']:.3f}:d={PLAN['fade_out']},format=yuv420p[v]",
            "-map", "[v]", *X264, "clips/timed/end.mp4")
     print("cards: clips/timed/title.mp4, clips/timed/end.mp4")

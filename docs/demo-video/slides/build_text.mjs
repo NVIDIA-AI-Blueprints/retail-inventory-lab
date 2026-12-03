@@ -10,7 +10,7 @@
 // video (ASSETS.md, "Final cut"). Line breaks are explicit: each string is one line.
 //
 // Writes (the names the scenes and edit/assemble.py read):
-//   slides/layers/title-text.png, end-card-text.png    card text in black, over layers/title-base.png
+//   slides/layers/title-text.png, end-card-text.png    card text in white, over separate title/end backgrounds
 //   slides/layers/sectionN-heading.png                 section label and title (N = 2, 3)
 //   slides/layers/sectionN-bullet-K.png                talking point K, with its green bullet
 //   slides/title-card-4k.png, end-card-4k.png          the cards flattened, for previews
@@ -53,8 +53,8 @@ const TEXT = {
 
 // Template layout, in slide points.
 const LAYOUT = {
-  card: { x: 187.2, baseline: 1035.8, size: 192, step: 172.8, weight: 700, color: '#000000' },
-  url: { x: 194.0, baseline: 1347.7, size: 64, weight: 400, color: '#000000' },
+  card: { x: 1440, baseline: 762, size: 200, step: 240, weight: 500, color: '#ffffff' },
+  url: { x: 1440, baseline: 1114.744, size: 75, weight: 500, color: '#ffffff' },
   label: { x: 72, baseline: 210.7, size: 48, weight: 400, color: '#757575' },
   // Section titles sit on a fixed bottom edge, so a smaller size or fewer lines grows upward.
   heading: { x: 72, bottom: 441.5, descent: 0.2216, step: 1.08, weight: 500, color: '#ffffff' },
@@ -84,8 +84,12 @@ function findChromium() {
   return undefined;
 }
 function findFont(prefix) {
-  for (const dir of ['/Library/Fonts/Managed', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts')]) {
+  for (const dir of ['/usr/share/fonts/truetype/nvidia', '/Library/Fonts/Managed', '/Library/Fonts', path.join(os.homedir(), 'Library', 'Fonts')]) {
     if (!fs.existsSync(dir)) continue;
+    const linuxNames = { 'NVIDIASans-Regular': 'NVIDIASans_Rg.ttf',
+      'NVIDIASans-Medium_': 'NVIDIASans_Md.ttf', 'NVIDIASans-Bold_': 'NVIDIASans_Bd.ttf' };
+    const linux = path.join(dir, linuxNames[prefix] ?? '');
+    if (fs.existsSync(linux) && fs.statSync(linux).isFile()) return linux;
     const f = fs.readdirSync(dir).find((x) => x.startsWith(prefix) && x.endsWith('.ttf'));
     if (f) return path.join(dir, f);
   }
@@ -103,8 +107,12 @@ const text = (x, y, size, weight, color, s) =>
 // Each layer is a list of SVG text elements in slide points.
 function cardText(withUrl) {
   const { card, url } = LAYOUT;
-  const lines = TEXT.title.map((s, i) => text(card.x, card.baseline + i * card.step, card.size, card.weight, card.color, s));
-  if (withUrl) lines.push(text(url.x, url.baseline, url.size, url.weight, url.color, TEXT.url));
+  const centered = (x, y, size, weight, color, value) =>
+    text(x, y, size, weight, color, value).replace('<text ', '<text text-anchor="middle" ');
+  const lines = withUrl
+    ? [centered(url.x, url.baseline, url.size, url.weight, url.color, TEXT.url)]
+    : TEXT.title.map((s, i) => centered(card.x, card.baseline + i * card.step,
+      card.size, card.weight, card.color, s));
   return lines;
 }
 function headingText(sec) {
@@ -152,5 +160,5 @@ for (const sec of Object.keys(TEXT.sections)) {
   }
 }
 await shoot(path.join(HERE, 'title-card-4k.png'), cardText(false), path.join(LAYERS, 'title-base.png'));
-await shoot(path.join(HERE, 'end-card-4k.png'), cardText(true), path.join(LAYERS, 'title-base.png'));
+await shoot(path.join(HERE, 'end-card-4k.png'), cardText(true), path.join(LAYERS, 'end-base.png'));
 await browser.close();

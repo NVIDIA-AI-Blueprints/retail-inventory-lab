@@ -50,7 +50,8 @@ node slides/build_text.mjs
 | File | What it is |
 |---|---|
 | `slides/build_text.mjs` | Draws every text layer below from plain strings, in the original template's layout |
-| `slides/layers/title-base.png` | Green background and logo, no text (shared by both cards) |
+| `slides/layers/title-base.png` | Dark geometric background and top NVIDIA logo, no title text (template slide 2) |
+| `slides/layers/end-base.png` | Green background and centered white NVIDIA logo, no URL (template slide 6) |
 | `slides/layers/section2-base.png` | Slide 2 format: black background, white box, logo, no text (shared by sections 2 and 3) |
 | `slides/layers/title-text.png`, `end-card-text.png` | Card text, transparent (written by `build_text.mjs`) |
 | `slides/layers/sectionN-heading.png` | Section label and title, transparent (N = 2, 3; written by `build_text.mjs`) |
@@ -118,3 +119,13 @@ The callouts only go over full-screen footage (sections 1, 3b, 4 and 5), and `pl
 each sits inside one such segment, clear of crossfades. The Dashboard clips keep what the narration
 points at above the callout box: the leaderboards scroll their rows up, the Lineage view is fitted
 into the upper part of its panel, and the Metrics chart is shortened in `page-init.mjs`.
+
+The card backgrounds were exported at 3840x2160 from slides 2 and 6 of the
+[Demo Video Template](https://docs.google.com/presentation/d/11fAKrE-yiR9ql2FNkg_rNgE-Rkz0cqWRKjLSyo3zL1g/edit),
+with only their editable text removed. The title uses centered white 200 pt medium text;
+the closing card uses a centered white 75 pt URL beneath the logo. The URL layer fades
+in at the narration anchor without cropping the text layer.
+
+For card-only changes, `./GENERATE.sh --reuse-clips` skips scene recording and uses
+the six existing `clips/timed/section-*.mp4` files. Use this only when narration,
+timings, and scene content have not changed.
