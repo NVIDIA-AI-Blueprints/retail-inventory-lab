@@ -5711,12 +5711,12 @@ This software is provided by the copyright holders and contributors “as is” 
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.10.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.10.0 sha256=b41945eeb8d9d884ca93ef29f8cf23be9c11b87db5976e5cffc7487efde7c47f -->
-## skills latest -> 1.10.0 (UNPINNED) (MIT)
+<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.10.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.10.1 sha256=5a984b51a7f04e7c371787d21a5545bd6873335406b130bc61c68dcbedb6dff8 -->
+## skills latest -> 1.10.1 (UNPINNED) (MIT)
 
-Package: https://www.npmjs.com/package/skills/v/1.10.0
+Package: https://www.npmjs.com/package/skills/v/1.10.1
 
-License reference: https://registry.npmjs.org/skills/1.10.0
+License reference: https://registry.npmjs.org/skills/1.10.1
 
 ### Attribution Statements
 
@@ -5732,7 +5732,7 @@ Copyright (c) 2026 Vercel, Inc.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/skills/-/skills-1.10.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/skills/-/skills-1.10.1.tgz#package/LICENSE
 
 ````text
 MIT License
