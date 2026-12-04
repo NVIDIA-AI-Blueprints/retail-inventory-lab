@@ -32,18 +32,18 @@ try {
   await page.goto(pathToFileURL(target).href);
   await page.waitForFunction(() => [...document.querySelectorAll('iframe')]
     .every(frame => frame.contentWindow.READY), null, { polling: 50 });
-  const step = async () => page.evaluate(() => { window.advance(0); window.advance(60000); });
+  const step = async (milliseconds = 60000) => page.evaluate(ms => { window.advance(0); window.advance(ms); }, milliseconds);
   const at = async value => assert.equal(Number(await page.locator('#progress').inputValue()), value);
   const slide = async number => assert.match(await page.locator('#slide-label').innerText(), new RegExp(`^${number} / 4`));
 
   for (const [number, points] of [[2, [2, 9.5, 12.8, 18, 27]], [3, [7.8, 15, 22, 31, 44]]]) {
     await page.locator('#next').click();
-    await step(); await slide(number); await at(points[0]);
+    await step(number === 2 ? 650 : 60000); await slide(number); await at(points[0]);
     await step(); await at(points[0]); // Never cross a point without presenter input.
     for (let index = 1; index < points.length; index++) {
       if (index % 2) await page.keyboard.press('ArrowRight');
       else await page.locator('#next').click();
-      await step(); await slide(number); await at(points[index]);
+      await step(number === 2 ? 650 : 60000); await slide(number); await at(points[index]);
       await step(); await at(points[index]);
     }
     await page.keyboard.press('ArrowLeft'); await at(points.at(-2));

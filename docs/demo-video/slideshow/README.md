@@ -11,6 +11,8 @@ reuse the scenes in `animation/section1` and `animation/section2`. Each animates
 press Right / Page Down) to animate to the next point and pause again. After the
 last point, Next advances to the next slide. Clicking Next during a transition
 finishes that transition immediately. Previous steps back through points.
+Slide 2 compresses each transition to 0.6 seconds, skipping the original
+video-paced waits between points. Slide 3 retains its diagram build timing.
 Named talking-point buttons seek to a relevant moment and pause there.
 
 | Control | Action |
