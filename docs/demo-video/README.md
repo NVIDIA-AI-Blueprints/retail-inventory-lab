@@ -17,6 +17,15 @@ Everything in the video is built from the files in this folder: the narration au
 scene code, and the real Arena Dashboard recorded against a scripted backend. Nothing is
 edited by hand.
 
+## Present the introduction live
+
+Open [the standalone HTML slideshow](../demo-slideshow.html) directly in a browser.
+It contains the supply-chain and simulator animations, presenter notes, playback
+controls, and a handoff to the live Arena Dashboard. All animation code and images
+are embedded; copy just the HTML file to another machine. It needs no webserver,
+internet connection, or video player. Arena must already be running for the live
+handoff. See [slideshow controls and rebuilding](slideshow/README.md).
+
 ## Generate the video
 
 ```bash
