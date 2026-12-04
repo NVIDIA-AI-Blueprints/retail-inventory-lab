@@ -55,23 +55,24 @@ and copyright attributions.
     uv sync --python 3.13 --frozen
     ```
 
-3. **Start Arena from `examples/`**
+3. **Authenticate the subagents from `examples/`**
 
-    ```bash
-    inventory-arena start
-    ```
-
-    Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
-
-4. **Authenticate the subagents**
-
-    If the subagents run in OpenShell sandboxes, sign them in once for this project:
+    Before starting Arena, authenticate the subagents. If they run in OpenShell
+    sandboxes, sign them in once for this project:
 
     ```bash
     inventory-arena sandbox login
     ```
 
     > **NOTE:** You may instead authenticate the agents with environment variables or OpenShell providers. See [Getting Started](docs/arena/getting-started.md#sign-in-the-agents) for more information.
+
+4. **Start Arena from `examples/`**
+
+    ```bash
+    inventory-arena start
+    ```
+
+    Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
 5. **Start Codex from `examples/`**
 
