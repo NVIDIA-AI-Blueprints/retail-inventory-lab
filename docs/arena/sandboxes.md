@@ -58,6 +58,9 @@ checks as the only guard. Add these settings to the gateway's configuration,
 `~/.config/openshell/gateway.toml`:
 
 ```toml
+[openshell]
+version = 2
+
 [openshell.drivers.docker]
 allow_driver_config = true
 enable_bind_mounts = true

@@ -11,12 +11,16 @@ import select
 import signal
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
 
 _INSTALL_SCRIPT = Path(__file__).parents[2] / "install.sh"
-_CONFIGURED_GATEWAY = """[openshell.drivers.docker]
+_CONFIGURED_GATEWAY = """[openshell]
+version = 2
+
+[openshell.drivers.docker]
 allow_driver_config = true
 enable_bind_mounts = true
 
@@ -321,6 +325,21 @@ def _openshell_env(tmp_path: Path, gateway_text: str) -> tuple[dict[str, str], P
 _PARTIAL_GATEWAY = "[openshell]\nversion = 2\n\n[openshell.drivers.docker]\nenable_bind_mounts = false\n"
 
 
+@pytest.mark.parametrize("version", [None, 1])
+def test_openshell_gateway_version_is_set(tmp_path: Path, version: int | None) -> None:
+    """A missing or outdated gateway version is corrected while other settings are preserved."""
+    gateway_text = _CONFIGURED_GATEWAY.replace("version = 2\n", "" if version is None else f"version = {version}\n")
+    gateway_text = gateway_text.replace("[openshell]\n", '[openshell]\ncustom = "keep"\n')
+    env, gateway, _ = _openshell_env(tmp_path, gateway_text)
+
+    status, output = _run_with_terminal(env, ["y\n", "n\n"])
+
+    assert status == 0, output
+    config = tomllib.loads(gateway.read_text(encoding="utf-8"))
+    assert config["openshell"]["version"] == 2
+    assert config["openshell"]["custom"] == "keep"
+
+
 @pytest.mark.parametrize("restart", [True, False])
 def test_openshell_gateway_is_configured_and_restarted_only_after_confirmation(tmp_path: Path, restart: bool) -> None:
     """Confirmed, the gateway gets Arena's settings and keeps its own; the restart is a second, separate question."""
@@ -414,6 +433,7 @@ def test_offers_to_install_openshell_then_configures_it(tmp_path: Path) -> None:
     assert "installing OpenShell" in output and "sudo" in output
     gateway = Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml"
     assert "allow_driver_config = true" in gateway.read_text(encoding="utf-8")
+    assert tomllib.loads(gateway.read_text(encoding="utf-8"))["openshell"]["version"] == 2
     assert "systemctl --user restart openshell-gateway" in output
     assert "restart" not in calls.read_text(encoding="utf-8")
     assert "installation complete" in output
