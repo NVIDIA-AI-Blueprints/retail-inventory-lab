@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from pathlib import Path
 
 import pytest
@@ -168,6 +170,45 @@ def test_start_enables_progression_after_the_api_serves() -> None:
     assert calls == [
         "subagents.start", "experiments.start", "api.start", "progression.start", "progression.scan",
     ]
+
+
+def test_start_failure_leaves_a_process_tagged_api_milestone(monkeypatch, caplog) -> None:
+    """The composition root names the current phase before entering a service that can fail."""
+    application = _application([])
+
+    async def fail_api() -> None:
+        raise RuntimeError("port already in use")
+
+    monkeypatch.setattr(application.api_service, "start", fail_api)
+    with (
+        caplog.at_level(logging.INFO, logger="inventory_arena.core"),
+        pytest.raises(RuntimeError, match="port already in use"),
+    ):
+        asyncio.run(application.start())
+
+    assert [record.getMessage() for record in caplog.records] == [
+        f"Startup [{os.getpid()}]: Starting subagent and experiment services",
+        f"Startup [{os.getpid()}]: Starting API",
+    ]
+
+
+def test_bootstrap_reports_sandbox_preparation_before_it_waits(monkeypatch, tmp_path, caplog) -> None:
+    """Image-download guidance is available even when sandbox startup raises."""
+    sandboxes, _ = _bootstrap_fakes(monkeypatch, tmp_path, [])
+
+    async def fail_sandboxes() -> None:
+        raise RuntimeError("gateway unavailable")
+
+    monkeypatch.setattr(sandboxes, "start", fail_sandboxes)
+    with (
+        caplog.at_level(logging.INFO, logger="inventory_arena.core"),
+        pytest.raises(RuntimeError, match="gateway unavailable"),
+    ):
+        asyncio.run(core.Application.bootstrap())
+
+    assert caplog.records[-1].getMessage() == (
+        f"Startup [{os.getpid()}]: Preparing agent sandboxes (first startup may download an image)"
+    )
 
 
 def test_serve_runs_until_api_stops_and_closes() -> None:

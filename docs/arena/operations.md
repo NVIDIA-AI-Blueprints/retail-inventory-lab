@@ -13,14 +13,32 @@ inventory-arena logs -f
 ```
 
 `start` and `restart` wait up to 15 minutes for API health and readiness.
+They immediately print the project directory and application log path to stderr.
+During startup, they show application milestones (configuration, sandbox
+preparation, service construction, API startup, and readiness) and repeat the
+current phase with elapsed time every five seconds while waiting. Updates are
+plain lines, including when output is redirected. A fast startup can report
+several milestones together on the next poll. Success prints the Dashboard URL
+and total startup time; stdout remains empty.
+
 Arena first waits for any [OpenShell sandboxes](reference.md#openshell-sandboxes)
 it creates, and a first sandbox can wait for an image download.
 Arena is ready once the API serves its manager and judge MCP endpoints and
 experiments advance automatically; readiness does not start or check agent
-processes. An initialization exit returns an error with the log path. On
-readiness timeout, the process remains recorded: use `status` and `logs` to
-inspect it or `stop` to stop it. `status --json` emits structured health and
-readiness information.
+processes. Any daemon exit before readiness is a CLI failure, even when its
+process exit code is zero. The error includes the last startup phase, elapsed
+time, process exit code, log path, and up to eight lines from the latest
+application error written since launch (or recent log lines when no error was
+logged). Error context is retained through shutdown logging. Application logs
+are shared across projects, so the excerpt can include concurrent activity;
+milestone progress is filtered by PID.
+Missing or unreadable logs do not stop readiness checks.
+
+On readiness timeout, a still-running process remains recorded. The error
+names the last phase and gives `status`, `logs -f`, and `stop` commands to run
+from the project directory. `status --json` emits structured health and
+readiness information. Startup progress does not change the timeout or verify
+that an agent can complete a model turn.
 
 Use `inventory-arena run` to stream application and API logs to stdout while
 also writing them to log files. `start` keeps the daemon's stdout detached and

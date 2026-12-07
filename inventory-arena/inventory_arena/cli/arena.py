@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import time
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import cast
@@ -28,6 +30,72 @@ _LOG_FILE = application_log_path()
 _STOP_TIMEOUT_SECONDS = 30
 # Arena is ready once its OpenShell sandboxes are, and a first sandbox may wait for an image download.
 _START_TIMEOUT_SECONDS = 900
+_START_PROGRESS_INTERVAL_SECONDS = 5.0
+_LOG_RECORD = re.compile(r"^\d{4}-\d{2}-\d{2} \S+ (DEBUG|INFO|WARNING|ERROR|CRITICAL) ")
+
+
+class _StartupLog:
+    """Follow bounded new application logs, tolerating rotation and missing files."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._identity: tuple[int, int] | None = None
+        self._offset = 0
+        self._pending = b""
+        self._tail: deque[str] = deque(maxlen=8)
+        self._error_tail: deque[str] = deque(maxlen=8)
+        self._in_error = False
+        try:
+            stat = path.stat()
+        except OSError:
+            return
+        self._identity = (stat.st_dev, stat.st_ino)
+        self._offset = stat.st_size
+
+    def read(self, pid: int) -> list[str]:
+        """Return this process's new milestones and keep a short diagnostic tail."""
+        try:
+            with self.path.open("rb") as stream:
+                stat = os.fstat(stream.fileno())
+                identity = (stat.st_dev, stat.st_ino)
+                if identity != self._identity or stat.st_size < self._offset:
+                    self._offset = 0
+                    self._pending = b""
+                self._identity = identity
+                # Startup must not read an unbounded burst of shared application logs.
+                offset = max(self._offset, stat.st_size - 65536)
+                if offset != self._offset:
+                    self._pending = b""
+                stream.seek(offset)
+                data = self._pending + stream.read(65536)
+                self._offset = stream.tell()
+        except OSError:
+            return []
+        *lines, self._pending = data.split(b"\n")
+        self._pending = self._pending[-65536:]
+        marker = f"inventory_arena.core: Startup [{pid}]: "
+        phases = []
+        for raw in lines:
+            line = raw.decode("utf-8", errors="replace")
+            self._tail.append(line[:500])
+            record = _LOG_RECORD.match(line)
+            if record is not None:
+                self._in_error = record[1] in {"ERROR", "CRITICAL"}
+                if self._in_error:
+                    self._error_tail.clear()
+            if self._in_error:
+                self._error_tail.append(line[:500])
+            if marker in line:
+                phases.append(line.partition(marker)[2])
+        return phases
+
+    def diagnostics(self) -> str:
+        """Describe where to find logs and include only new, bounded log context."""
+        if self._error_tail:
+            excerpt = "\nRecent application error:\n" + "\n".join(self._error_tail)
+        else:
+            excerpt = "\nRecent application logs:\n" + "\n".join(self._tail) if self._tail else ""
+        return f"\nLog file: {self.path}{excerpt}\nRun `inventory-arena logs --tail 100` for more detail."
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +142,9 @@ def _start_arena() -> None:
     config.PROJECT_STATE_ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
     config.LOG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     working_directory = Path.cwd().resolve()
+    startup_log = _StartupLog(_LOG_FILE)
+    started = time.monotonic()
+    click.echo(f"Starting Arena for {working_directory}…\nLog file: {_LOG_FILE}", err=True)
     process = subprocess.Popen(
         [sys.executable, "-m", "inventory_arena.cli", "run"],
         cwd=working_directory,
@@ -83,25 +154,44 @@ def _start_arena() -> None:
         start_new_session=True,
     )
     _write_process(_ArenaProcess(pid=process.pid, working_directory=str(working_directory)))
-    deadline = time.monotonic() + _START_TIMEOUT_SECONDS
-    while time.monotonic() < deadline:
+    deadline = started + _START_TIMEOUT_SECONDS
+    phase = "Waiting for application startup"
+    next_update = started
+    while True:
+        now = time.monotonic()
         return_code = process.poll()
+        for milestone in startup_log.read(process.pid):
+            if milestone != phase:
+                phase = milestone
+                click.echo(f"  {phase}… ({now - started:.0f}s elapsed)", err=True)
+                next_update = now + _START_PROGRESS_INTERVAL_SECONDS
         if return_code is not None:
             _PID_FILE.unlink(missing_ok=True)
             raise click.ClickException(
-                f"Arena exited during startup with code {return_code}. "
-                "Run `inventory-arena logs` to inspect the logs."
+                f"Arena exited during startup with code {return_code} before readiness "
+                f"during '{phase}' after {now - started:.0f}s."
+                + startup_log.diagnostics()
             )
+        if now >= deadline:
+            raise click.ClickException(
+                f"Arena with PID {process.pid} did not become ready within {_START_TIMEOUT_SECONDS} seconds; "
+                f"last phase: {phase}. The process is still running and recorded.\n"
+                f"From {working_directory}, run `inventory-arena status` to check readiness, "
+                "`inventory-arena logs -f` to follow the logs, or `inventory-arena stop` to stop it."
+                + startup_log.diagnostics()
+            )
+        if now >= next_update:
+            click.echo(f"  {phase}… ({now - started:.0f}s elapsed)", err=True)
+            next_update = now + _START_PROGRESS_INTERVAL_SECONDS
         report = _build_status_report()
         if report.healthy and report.ready and process.poll() is None:
-            click.echo(f"Started Arena with PID {process.pid} in {working_directory}; ready: yes.", err=True)
+            click.echo(
+                f"Started Arena with PID {process.pid} in {working_directory}; ready: yes.\n"
+                f"Arena ready in {time.monotonic() - started:.1f}s. Dashboard: {report.dashboard_url}",
+                err=True,
+            )
             return
         time.sleep(0.1)
-    raise click.ClickException(
-        f"Arena with PID {process.pid} did not become ready within {_START_TIMEOUT_SECONDS} seconds; "
-        "the process is still recorded. Run `inventory-arena status` to check readiness "
-        "and `inventory-arena logs -f` to follow the logs."
-    )
 
 
 @click.command("stop")
