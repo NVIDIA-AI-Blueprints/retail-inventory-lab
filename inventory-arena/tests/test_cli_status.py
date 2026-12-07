@@ -37,6 +37,18 @@ def test_status_shows_coloured_sandbox_health(monkeypatch: pytest.MonkeyPatch) -
     assert "\x1b[31mother refused (sandbox is stopped)" in result.output
 
 
+def test_status_always_reports_agent_locations() -> None:
+    """Host-only, empty, and unavailable execution summaries all produce an agents line."""
+    import click
+
+    assert click.unstyle(status._agents_line({"agents": [
+        {"name": "developer", "state": "host", "reason": None},
+        {"name": "judge", "state": "host", "reason": None},
+    ]})) == "agents: developer host, judge host"
+    assert status._agents_line({"agents": []}) == "agents: none"
+    assert status._agents_line(None) == "agents: unknown"
+
+
 class _FakeResponse:
     """Minimal urllib response for status tests."""
 

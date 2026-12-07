@@ -71,9 +71,7 @@ def status_command(json_output: bool) -> None:
         click.echo(f"dashboard: {report.dashboard_url}")
         click.secho(f"health: {'healthy' if report.healthy else 'unhealthy'}", fg="green" if report.healthy else "red")
         click.secho(f"ready: {'yes' if report.ready else 'no'}", fg="green" if report.ready else "red")
-        agents = _agents_line(report.execution)
-        if agents is not None:
-            click.echo(agents)
+        click.echo(_agents_line(report.execution))
         click.echo(f"logs: {report.log_directory}")
     if not report.healthy or not report.ready:
         raise click.exceptions.Exit(1)
@@ -102,14 +100,14 @@ def _read_execution(url: str) -> dict[str, object] | None:
     return cast(dict[str, object], decoded) if isinstance(decoded, dict) else None
 
 
-def _agents_line(summary: dict[str, object] | None) -> str | None:
+def _agents_line(summary: dict[str, object] | None) -> str:
     """Return the compact execution summary, colouring each agent's state."""
     agents = summary.get("agents") if summary is not None else None
     if not isinstance(agents, list):
-        return None
+        return "agents: unknown"
     rows = [cast(dict[str, object], row) for row in cast(list[object], agents) if isinstance(row, dict)]
-    if all(row.get("state") == "host" and not row.get("reason") for row in rows):
-        return None
+    if not rows:
+        return "agents: none"
     described = []
     for row in rows:
         state = row.get("state")

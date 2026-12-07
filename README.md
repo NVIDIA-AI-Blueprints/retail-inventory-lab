@@ -84,28 +84,27 @@ and copyright attributions.
     install missing evaluation files. See [manager setup files](docs/arena/getting-started.md#manager-setup-files)
     for both agents' configuration paths.
 
-3. **Authenticate the subagents from `examples/`**
-
-    Before starting Arena, authenticate the subagents. If they run in OpenShell
-    sandboxes, sign them in once for this project:
-
-    ```bash
-    inventory-arena sandbox login
-    ```
-
-    > **NOTE:** You may instead authenticate the agents with environment variables or OpenShell providers. See [Getting Started](docs/arena/getting-started.md#sign-in-the-agents) for more information.
-
-4. **Start Arena from `examples/`**
+3. **Start Arena from `examples/`**
 
     ```bash
     inventory-arena start
     inventory-arena status
     ```
 
-    The status command reports API health and readiness and shows agent locations
-    when sandboxes are used or unavailable.
+    The status command reports API health, readiness, and where agents run.
 
     Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
+
+4. **Sign in the subagents, if needed**
+
+    If status shows agents in sandboxes and you are not using API keys or
+    OpenShell providers, sign them in once for this project while Arena runs:
+
+    ```bash
+    inventory-arena sandbox login
+    ```
+
+    Agents on the host use your host logins. See [Getting Started](docs/arena/getting-started.md#sign-in-the-agents) for credential options.
 
 5. **Start your manager from `examples/`**, choosing one:
 
