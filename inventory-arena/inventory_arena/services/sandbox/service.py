@@ -209,7 +209,13 @@ class SandboxService(ApplicationService):
             return
         root = work_tree(self._project_root)
         self._read_only = (root, *interpreter_paths(self._project_root, root))
-        self._gpus = available_gpus(self._settings.gpus, self._device_dir)
+        try:
+            self._gpus = await asyncio.to_thread(available_gpus, self._settings.gpus, self._device_dir)
+        except ValueError as exc:
+            for name in self._agents:
+                self._states[name] = ("refused", str(exc))
+                _LOGGER.warning("The %s agent's GPU request cannot be satisfied (%s); its runs are refused.", name, exc)
+            return
         await asyncio.gather(*(self._start_agent(name, agent) for name, agent in self._agents.items()))
 
     async def stop_all(self) -> None:

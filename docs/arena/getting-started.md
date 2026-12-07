@@ -403,7 +403,9 @@ health and readiness, including any OpenShell sandboxes. If startup fails or
 times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
 
-`inventory-arena status` shows where the agents run. If they run in sandboxes
+`inventory-arena status` reports API health and readiness and shows agent
+locations when sandboxes are used or unavailable. These locations reflect
+Arena's startup decision. If the agents run in sandboxes
 and you use neither API keys nor providers, sign them in now with
 `inventory-arena sandbox login`.
 

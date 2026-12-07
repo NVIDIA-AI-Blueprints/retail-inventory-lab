@@ -7,8 +7,18 @@ from __future__ import annotations
 
 import pytest
 
+from inventory_arena.services.sandbox import gpus
 from inventory_arena.services.sandbox.gpus import gpu_flags
 from inventory_arena.services.sandbox.models import GpuFlags
+
+
+@pytest.mark.parametrize(("output", "expected"), [('["/etc/cdi"]', True), ("[]", False), ("null", None), ("bad", None)])
+def test_docker_cdi_status(monkeypatch: pytest.MonkeyPatch, output: str, expected: bool | None) -> None:
+    """Use the daemon's reported CDI directories, and treat unrecognised output as unknown."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(gpus.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
+    assert gpus.docker_cdi_status() is expected
 
 
 def test_all_maps_to_a_bare_gpu_flag_and_the_cdi_all_device() -> None:

@@ -99,7 +99,11 @@ and copyright attributions.
 
     ```bash
     inventory-arena start
+    inventory-arena status
     ```
+
+    The status command reports API health and readiness and shows agent locations
+    when sandboxes are used or unavailable.
 
     Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
