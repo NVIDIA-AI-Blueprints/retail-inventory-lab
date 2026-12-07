@@ -27,8 +27,9 @@ proposals, duplicates, and ranking:
 ## Seeds
 
 Generate fresh screening, validation, and diagnostic seeds for this campaign. They must be disjoint from each other and
-from the 1,000 reserved evaluation seeds in [`evaluation/protocol.yaml`](../evaluation/protocol.yaml), which only the
-official Arena evaluation uses. Check the disjointness before screening and record it.
+from the 1,000 reserved evaluation seeds in the private
+[`evaluation/secrets/protocol.yaml`](../evaluation/secrets/protocol.yaml), which only the official Arena evaluation
+uses. Check the disjointness before screening and record it.
 
 ## Evidence
 

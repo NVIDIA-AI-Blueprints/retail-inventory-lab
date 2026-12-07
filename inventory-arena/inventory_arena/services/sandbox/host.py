@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
@@ -28,6 +29,50 @@ def work_tree(project_root: Path) -> Path:
         if _is_git_directory(candidate / ".git"):
             return candidate
     return project_root
+
+
+def work_tree_mounts(mounted: Path, *, excluded_paths: Sequence[Path] = ()) -> tuple[Path, ...]:
+    """Return read-only bind roots for a worktree, omitting excluded paths entirely.
+
+    A parent bind mount would expose every descendant, so split only the directory
+    branches that contain exclusions and mount their siblings instead.
+    """
+    root = mounted.resolve()
+    excluded: list[Path] = []
+    for path in excluded_paths:
+        candidate = path.absolute()
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            continue
+        excluded.append(candidate)
+    excluded_targets = tuple(path.resolve() for path in excluded)
+
+    def contains_exclusion(path: Path) -> bool:
+        return any(candidate == path or candidate.is_relative_to(path) for candidate in excluded)
+
+    def split(path: Path) -> list[Path]:
+        if path in excluded:
+            return []
+        if path.is_symlink():
+            target = path.resolve()
+            if any(
+                target == excluded_target
+                or target.is_relative_to(excluded_target)
+                or excluded_target.is_relative_to(target)
+                for excluded_target in excluded_targets
+            ):
+                return []
+        if not contains_exclusion(path):
+            return [path]
+        if not path.is_dir():
+            return []
+        mounts: list[Path] = []
+        for child in sorted(path.iterdir(), key=lambda item: item.name):
+            mounts.extend(split(child))
+        return mounts
+
+    return tuple(split(root))
 
 
 def _is_git_directory(marker: Path) -> bool:

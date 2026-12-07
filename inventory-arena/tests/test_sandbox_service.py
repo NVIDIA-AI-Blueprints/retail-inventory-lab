@@ -171,7 +171,13 @@ def _sandboxes(
     hosts: tuple[str, ...] = (), developer_hosts: tuple[str, ...] = (),
 ) -> SandboxService:
     project = tmp_path / "project"
-    (project / "evaluation").mkdir(parents=True, exist_ok=True)
+    (project / "evaluation" / "secrets").mkdir(parents=True, exist_ok=True)
+    (project / "evaluation" / "secrets" / "protocol.yaml").write_text("episode_seeds: [9]\n")
+    for directory in ("src", "configs", "runs"):
+        (project / directory).mkdir(exist_ok=True)
+    (project / ".git").mkdir(exist_ok=True)
+    (project / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    (project / "README.md").write_text("public project file\n")
     return SandboxService(
         settings=SandboxConfig(
             enable=enable, image=image or DEFAULT_SANDBOX_IMAGE, providers=list(providers), gpus="none",
@@ -270,7 +276,7 @@ def test_startup_creates_each_sandbox_and_every_run_starts_its_own_adapter_there
     assert not _calls(fakes, "docker", "pull")
     driver = json.loads(create[create.index("--driver-config-json") + 1])
     assert {(mount["target"], mount["type"], mount["read_only"]) for mount in driver["docker"]["mounts"]} == {
-        (project, "bind", True),
+        (f"{project}/README.md", "bind", True),
         (f"{project}/src", "bind", False),
         (f"{project}/configs", "bind", False),
         (f"{project}/runs", "bind", False),
@@ -294,7 +300,9 @@ def test_startup_creates_each_sandbox_and_every_run_starts_its_own_adapter_there
     # A custom acp agent has no known model service; providers add theirs.
     assert set(policy["network_policies"]) == {"package_registries"}
     assert f"{project}/src" in policy["filesystem_policy"]["read_write"]
-    assert project in policy["filesystem_policy"]["read_only"]
+    assert f"{project}/README.md" in policy["filesystem_policy"]["read_only"]
+    assert f"{project}/evaluation/secrets" not in policy["filesystem_policy"]["read_only"]
+    assert f"{project}/.git" not in policy["filesystem_policy"]["read_only"]
 
 
 def test_the_judge_sandbox_is_read_only_reaches_only_its_endpoint_and_stops_its_adapter(
@@ -327,8 +335,14 @@ def test_the_judge_sandbox_is_read_only_reaches_only_its_endpoint_and_stops_its_
     driver = json.loads(create[create.index("--driver-config-json") + 1])
     sessions_root = str(tmp_path / _SESSIONS / "judge")
     assert {(mount["target"], mount["read_only"]) for mount in driver["docker"]["mounts"]} == {
-        (str(tmp_path / "project"), True), (sessions_root, False), ("/sandbox/.arena-home", False),
+        (str(tmp_path / "project" / "README.md"), True),
+        (str(tmp_path / "project" / "src"), True),
+        (str(tmp_path / "project" / "configs"), True),
+        (str(tmp_path / "project" / "runs"), True),
+        (sessions_root, False), ("/sandbox/.arena-home", False),
     }
+    assert not any("evaluation/secrets" in mount["target"] for mount in driver["docker"]["mounts"])
+    assert not any(mount["target"].endswith("/.git") for mount in driver["docker"]["mounts"])
     policy = yaml.safe_load((tmp_path / "agent-root/projects/p/sandbox-policies/judge.yaml").read_text())
     endpoint = policy["network_policies"]["arena_judge_endpoint"]["endpoints"][0]
     assert (endpoint["host"], endpoint["port"]) == ("host.openshell.internal", 57341)

@@ -4324,12 +4324,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.115.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.115.0 sha256=fb66fafccfedd13bc484fbeb4982ed6cc19ccca80378ecaefdbe7a506fb9cda1 -->
-## @agentclientprotocol/claude-agent-acp latest -> 0.115.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.115.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.115.1 sha256=518a33f38f915d9f9b6eee67d61433e7c9a130946193b948aa7f31d46b721b31 -->
+## @agentclientprotocol/claude-agent-acp latest -> 0.115.1 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.115.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.115.1
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.115.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.115.1
 
 ### Attribution Statements
 
@@ -4345,7 +4345,7 @@ Copyright 2025 Zed Industries, Inc. and contributors
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.1.tgz#package/LICENSE
 
 ````text
 

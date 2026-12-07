@@ -26,7 +26,7 @@ readonly DEVICE=cuda
 readonly NUM_ENVS=32
 # Match the research helper's fixed seed for policy-side randomness.
 readonly POLICY_SEED=42
-readonly PROTOCOL='evaluation/protocol.yaml'
+readonly PROTOCOL="${PROTOCOL:-evaluation/secrets/protocol.yaml}"
 
 exec uv run python evaluation/evaluate_inventory_lab.py \
     --scenario "$SCENARIO" \

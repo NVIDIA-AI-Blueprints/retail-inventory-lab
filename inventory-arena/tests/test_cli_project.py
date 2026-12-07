@@ -333,7 +333,10 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
         Path("evaluation/run.sh"),
         Path("evaluation/evaluate_inventory_lab.py"),
         Path("evaluation/evaluation_contract.py"),
-        Path("evaluation/protocol.yaml"),
+        Path("evaluation/protocol.sample.yaml"),
+        Path("evaluation/secrets"),
+        Path("evaluation/secrets/.gitkeep"),
+        Path("evaluation/secrets/protocol.yaml"),
         Path("src"),
         Path("src/.gitkeep"),
         Path("AGENTS.md"),
@@ -404,6 +407,9 @@ def test_project_init_creates_and_commits_project(tmp_path: Path) -> None:
     activity_log = ".arena/subagents/activity/subagent-run-1.jsonl"
     assert _git(project, "check-ignore", activity_log) == activity_log
     assert _git(project, "ls-files", "evaluation/run.sh") == "evaluation/run.sh"
+    assert _git(project, "ls-files", "evaluation/secrets/.gitkeep") == "evaluation/secrets/.gitkeep"
+    assert _git(project, "ls-files", "evaluation/secrets/protocol.yaml") == "evaluation/secrets/protocol.yaml"
+    assert _git(project, "ls-files", "evaluation/protocol.sample.yaml") == "evaluation/protocol.sample.yaml"
     assert _git(project, "ls-files", ".gitattributes") == ".gitattributes"
     assert not (project / "configs" / "evaluation.yaml").exists()
     assert not (project / ".arena" / "project.json").exists()
@@ -609,7 +615,9 @@ def test_project_update_adds_evaluation_folder_without_removing_legacy_files(
     assert legacy_config.read_text() == "site_setting: preserve\n"
     assert os.access(project / "evaluation" / "run.sh", os.X_OK)
     assert (project / "evaluation" / "evaluation_contract.py").is_file()
-    assert (project / "evaluation" / "protocol.yaml").is_file()
+    assert (project / "evaluation" / "protocol.sample.yaml").is_file()
+    assert (project / "evaluation" / "secrets" / ".gitkeep").is_file()
+    assert (project / "evaluation" / "secrets" / "protocol.yaml").is_file()
     assert (project / "evaluation" / "evaluate_inventory_lab.py").is_file()
     assert marker.read_text(encoding="utf-8") == legacy_marker
 
@@ -735,7 +743,9 @@ def test_project_setup_preserves_custom_execution_and_ignores_legacy_marker(
     assert marker.read_text(encoding="utf-8") == legacy_marker
     assert (project / "evaluation" / "evaluate_inventory_lab.py").is_file()
     assert (project / "evaluation" / "evaluation_contract.py").is_file()
-    assert (project / "evaluation" / "protocol.yaml").is_file()
+    assert (project / "evaluation" / "protocol.sample.yaml").is_file()
+    assert (project / "evaluation" / "secrets" / ".gitkeep").is_file()
+    assert (project / "evaluation" / "secrets" / "protocol.yaml").is_file()
     assert (project / ".agents" / "skills" / "inventory-policy-development" / "SKILL.md").is_file()
     if operation == "init":
         assert [json.loads(line)[0] for line in fake_uv.read_text().splitlines()] == ["init", "add"]

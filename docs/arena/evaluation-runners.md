@@ -9,15 +9,23 @@ and preserves existing scripts and settings.
 | File | Purpose |
 | --- | --- |
 | `evaluation/run.sh` | Launches evaluation and holds shared settings such as scenario, horizon, device, environment count, policy seed, and protocol path. |
-| `evaluation/protocol.yaml` | Defines the Inventory Lab evaluation protocol, including warmup, measurement, episodes, seeds, and metrics. |
+| `evaluation/secrets/protocol.yaml` | Installed default private protocol, including warmup, measurement, episodes, seeds, and metrics. |
+| `evaluation/protocol.sample.yaml` | Public setup example. Copy it to `evaluation/secrets/protocol.yaml` and replace its example seeds. |
 | `evaluation/evaluate_inventory_lab.py` | Runs Inventory Lab, validates its results, and records metrics and effective settings. |
 | `evaluation/evaluation_contract.py` | Provides helpers to locate the candidate, verify inputs, and save and print the result JSON. |
 
 ## Customize Evaluation
 
 - Edit constants in `evaluation/run.sh` to change shared evaluation settings.
-  Edit `evaluation/protocol.yaml` to change the protocol. Keep the horizon
+  Edit `evaluation/secrets/protocol.yaml` to change the protocol. Keep the horizon
   consistent with the warmup and measurement periods.
+- Project initialization installs a default private protocol. Replace its
+  example seed list with the project's evaluation seeds.
+- Set the `PROTOCOL` environment variable when invoking the runner to select a
+  different file under `evaluation/` for a particular run.
+- OpenShell worker sandboxes do not mount `evaluation/secrets/`; the host
+  evaluator reads it when the evaluation runner starts. The protocol may be
+  committed, because those sandboxes also omit the worktree's `.git` entry.
 - Edit `evaluation/run.sh` to use SSH, file transfers, or Slurm. The launcher
   must wait for completion, collect results locally, and handle remote
   cancellation. The contract helper verifies files and writes receipts.
