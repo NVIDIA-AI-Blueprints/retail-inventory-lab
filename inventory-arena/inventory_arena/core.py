@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import signal
 from dataclasses import dataclass, field
 from typing import Self
@@ -24,6 +25,11 @@ from .services import (
 
 _SHUTDOWN_TIMEOUT_SECONDS = 30.0
 _LOGGER = logging.getLogger(__name__)
+
+
+def _startup_phase(message: str) -> None:
+    """Publish a process-tagged milestone for detached CLI startup progress."""
+    _LOGGER.info("Startup [%s]: %s", os.getpid(), message)
 
 
 @dataclass(frozen=True)
@@ -45,7 +51,7 @@ class Application:
         The subagents' OpenShell sandboxes come up first, since whether a
         subagent runs in one decides how its backend starts processes.
         """
-        _LOGGER.info("Bootstrapping application.")
+        _startup_phase("Loading configuration")
 
         # The project's root folder where the .arena configuration is found.
         project_root = config.require_project_root()
@@ -80,7 +86,9 @@ class Application:
         # Initialize the subagent, experiment, and API services.
         try:
             # Inside the try, so that an interrupted start deletes the sandboxes it already created.
+            _startup_phase("Preparing agent sandboxes (first startup may download an image)")
             await sandbox_service.start()
+            _startup_phase("Building application services")
             subagent_service = SubagentService.from_config(
                 runtime_config.subagents,
                 event_bus=event_bus,
@@ -124,14 +132,16 @@ class Application:
         """
         if self._started:
             return
-        _LOGGER.info("Starting services.")
+        _startup_phase("Starting subagent and experiment services")
         await self.subagent_service.start()
         await self.experiment_service.start()
+        _startup_phase("Starting API")
         await self.api_service.start()
+        _startup_phase("Enabling experiment progression")
         self.experiment_service.start_progression()
         self.experiment_service.scan()
         object.__setattr__(self, "_started", True)
-        _LOGGER.info("Services started.")
+        _startup_phase("Waiting for API health and readiness")
 
     async def close(self) -> None:
         """Stop progression, then publish shutdown and wait for every service to stop."""

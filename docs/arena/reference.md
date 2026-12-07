@@ -5,8 +5,8 @@
 | Command | Purpose |
 | --- | --- |
 | `inventory-arena run` | Start services, the stage pipeline, Dashboard, and MCP in the foreground. |
-| `inventory-arena start` | Start Arena as a detached process for the current project. |
-| `inventory-arena restart` | Stop and replace the project's detached Arena process, or start it when stopped. |
+| `inventory-arena start` | Start Arena as a detached process, reporting startup phases and elapsed time until ready. |
+| `inventory-arena restart` | Stop and replace the project's detached Arena process, or start it when stopped; report startup progress until ready. |
 | `inventory-arena stop` | Stop the project's detached Arena process. |
 | `inventory-arena logs [--tail N] [-f]` | Show recent Arena entries from `arena.log`, or follow new entries. |
 | `inventory-arena edit config` | Create, edit, and validate the active YAML configuration. |
