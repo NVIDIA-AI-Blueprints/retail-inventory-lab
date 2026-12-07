@@ -72,6 +72,9 @@ def build_policy(
     """Return the policy YAML for one sandbox.
 
     ``read_only`` and ``read_write`` are the sandbox paths beyond the system defaults.
+    Keep these path roots aligned with the sandbox's bind mounts: allowing a parent
+    directory also allows its descendants, so excluded project paths must not sit
+    beneath any listed read-only path.
     Processes run as ``uid`` and ``gid``, the host user, so files written to mounted
     project directories keep the user's ownership. ``judge_port`` is the API's port,
     given only to a sandbox whose stage uses the judge endpoint. ``endpoints`` are the

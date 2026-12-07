@@ -251,7 +251,10 @@ This uses the saved `policy-bundle` without repeating training or search. Ask:
 The checked-in `evaluation/run.sh` uses CUDA, 32 environments, and a 545-day
 horizon: 180 warmup days plus 365 measured days over 1,000 reserved episodes.
 This is a full official evaluation, not the short smoke command in each report.
-Read the actual runner and protocol with your manager before approving a run;
+The seed protocol is in `evaluation/secrets/protocol.yaml`; the
+public `evaluation/protocol.sample.yaml` is only an example. OpenShell worker
+sandbox mounts exclude both the secrets directory and `.git`. Read the actual runner and
+protocol with your manager before approving a run;
 see [evaluation runners](../docs/arena/evaluation-runners.md) for execution setup.
 
 When ready, tell your manager to move that experiment to **Evaluate**, or move

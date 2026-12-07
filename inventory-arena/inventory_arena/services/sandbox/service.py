@@ -13,10 +13,12 @@ whose sandbox is ready gets an executor, a stand-in for
 on the host under ``auto``, with a warning, and every start is refused under
 ``true``. Shutdown deletes the sandboxes; the agents' home volumes stay.
 
-Mounts keep their host paths: the project's git work tree (or the project) and
-the venv's interpreter installation read-only, so evaluation code cannot be
-written; ``src/``, ``configs/`` and ``runs/`` read-write for a writing stage; the
-isolated session directory for an isolating stage; and a home volume at
+Mounts keep their host paths: the project's git work tree (or the project),
+except ``.git`` and ``evaluation/secrets/``, and the venv's interpreter
+installation read-only, so evaluation code cannot be written and private
+evaluation inputs or Git history are not present; ``src/``, ``configs/`` and
+``runs/`` read-write for a writing stage; the isolated session directory for
+an isolating stage; and a home volume at
 ``/sandbox/.arena-home``. A writing stage may also change the project's
 environment: ``pyproject.toml``, ``uv.lock`` and ``.venv``. A stage with the
 judge endpoint may reach only ``/mcp-judge/`` on Arena's API, which OpenShell's
@@ -44,7 +46,7 @@ from ..subagents.backends import ProcessExecutor
 from ..subagents.models import SessionOptions
 from .errors import CliError, SandboxRefusedError, SandboxUnavailable, VolumeError
 from .gpus import available_gpus, gpu_flags
-from .host import interpreter_paths, work_tree
+from .host import interpreter_paths, work_tree, work_tree_mounts
 from .models import AgentState, GpuRequest, Mount, SandboxCreateSpec, SandboxedAgent, SandboxInfo
 from .openshell import (
     ENV_KEY_PATTERN,
@@ -138,6 +140,7 @@ class SandboxService(ApplicationService):
         # API that listens there.
         self._api_port = api_port
         self._api_on_loopback = api_host in _LOOPBACK_HOSTS
+        self._work_tree = work_tree(project_root)
 
     @classmethod
     def from_config(
@@ -207,8 +210,8 @@ class SandboxService(ApplicationService):
             for name in self._agents:
                 self._unavailable(name, "the openshell CLI is not on PATH")
             return
-        root = work_tree(self._project_root)
-        self._read_only = (root, *interpreter_paths(self._project_root, root))
+        root = self._work_tree
+        self._read_only = interpreter_paths(self._project_root, root)
         try:
             self._gpus = await asyncio.to_thread(available_gpus, self._settings.gpus, self._device_dir)
         except ValueError as exc:
@@ -282,7 +285,7 @@ class SandboxService(ApplicationService):
     async def _prepare(self, name: str, agent: SandboxedAgent, sandbox: str) -> SandboxCreateSpec:
         """Prepare the directories, policy file, and home volume for one sandbox, and return its create spec."""
         home = Path.home().resolve()
-        root = self._read_only[0].resolve()
+        root = self._work_tree.resolve()
         if root == home or home.is_relative_to(root):
             raise SandboxUnavailable("the project contains the home directory, which a sandbox must not see")
         if agent.judge_endpoint and not self._api_on_loopback:
@@ -296,10 +299,23 @@ class SandboxService(ApplicationService):
         if agent.session_root is not None:
             agent.session_root.mkdir(mode=0o700, parents=True, exist_ok=True)
             writable.append(agent.session_root)
+        secrets_path = self._project_root / "evaluation" / "secrets"
+        protected_targets = ((root / ".git").resolve(), secrets_path.resolve())
+        for path in writable:
+            target = path.resolve()
+            if any(
+                target == protected
+                or target.is_relative_to(protected)
+                or protected.is_relative_to(target)
+                for protected in protected_targets
+            ):
+                raise SandboxUnavailable("a writable sandbox mount overlaps a sandbox-excluded path")
+        excluded = [root / ".git", secrets_path, *writable]
+        read_only = (*work_tree_mounts(root, excluded_paths=excluded), *self._read_only)
         read_write = [AGENT_HOME, *(str(path) for path in writable)]
         # Built before the volume, so that a refusal such as running as root leaves nothing behind.
         policy = build_policy(
-            read_only=[str(path) for path in self._read_only],
+            read_only=[str(path) for path in read_only],
             read_write=read_write,
             model_hosts=MODEL_HOSTS.get(agent.type, ()),
             endpoints=[sandbox_endpoint(spec) for spec in dict.fromkeys((*agent.model_hosts, *self._settings.hosts))],
@@ -313,7 +329,7 @@ class SandboxService(ApplicationService):
         volume = volume_name(self._project, name)
         labels = {PROJECT_LABEL: self._project, SUBAGENT_LABEL: name}
         await ensure_volume(volume, self._home(name), labels)
-        mounts = [Mount("bind", str(path), str(path), read_only=True) for path in self._read_only]
+        mounts = [Mount("bind", str(path), str(path), read_only=True) for path in read_only]
         mounts += [Mount("bind", str(path), str(path), read_only=False) for path in writable]
         mounts.append(Mount("volume", volume, AGENT_HOME, read_only=False))
         return SandboxCreateSpec(

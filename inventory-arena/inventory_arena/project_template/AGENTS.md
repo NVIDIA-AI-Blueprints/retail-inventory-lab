@@ -57,9 +57,18 @@ evaluation, follow the manager skill's delegation boundary for that work.
   Export or copy the final files, including nested assets, into this portable
   folder and stage them with the project's Git LFS rules where applicable.
 - The project's root `evaluation/` directory owns shared settings and protocol.
+  Project initialization installs its default at
+  `evaluation/secrets/protocol.yaml`; replace its seeds for the project. The
+  public `evaluation/protocol.sample.yaml` is an example for creating another
+  protocol. The secrets directory may be committed with the project, but it is
+  not mounted in OpenShell worker sandboxes. Those sandboxes also omit `.git`, so agents
+  cannot recover the protocol from repository history; the host evaluator can
+  read it.
   Keep `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL`
   as constants in `evaluation/run.sh`; it passes them to the adapter as CLI flags.
-  Read the actual script and protocol for project settings. Arena runs
+  `PROTOCOL` defaults to `evaluation/secrets/protocol.yaml` and may be overridden
+  through the runner's environment.
+  Read the actual script and private protocol for project settings. Arena runs
   evaluation when development finishes, or when the experiment is moved to
   `EVALUATE`. Workers and the judge receive the shared experiment conversation;
   evaluation ignores its prose. Do not select input paths or pass scenario,
@@ -90,7 +99,8 @@ boundaries.
 - `plans/`: user-approved experiment plans.
 - `src/`: experiment implementations.
 - `evaluation/run.sh`: execution entry point and shared evaluation constants.
-- `evaluation/protocol.yaml`: shared warmup, measurement, and episode settings.
+- `evaluation/protocol.sample.yaml`: public example protocol; it is not the reserved evaluation protocol.
+- `evaluation/secrets/protocol.yaml`: private warmup, measurement, and episode settings used by the host evaluator.
 - `evaluation/evaluate_inventory_lab.py`: default tool adapter and native results.
 - `evaluation/evaluation_contract.py`: fixed handoff resolution, input hashing, and result publishing.
 - `runs/`: generated training and evaluation artifacts.

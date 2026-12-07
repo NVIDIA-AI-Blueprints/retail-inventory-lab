@@ -44,12 +44,14 @@ def evaluator_project(tmp_path: Path, request: pytest.FixtureRequest) -> str:
     return variant
 
 
-def test_default_runner_owns_all_native_settings_and_protocol(
+@pytest.mark.parametrize("protocol_override", [None, "evaluation/secrets/alternate.yaml"])
+def test_default_runner_owns_native_settings_and_accepts_a_protocol_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     evaluator_project: str,
+    protocol_override: str | None,
 ) -> None:
-    """Both runners supply fixed settings without reading a separate runtime config file."""
+    """Both runners supply fixed settings and honor an environment protocol override."""
     binary_directory = tmp_path / "bin"
     binary_directory.mkdir()
     executable = binary_directory / "uv"
@@ -62,6 +64,10 @@ def test_default_runner_owns_all_native_settings_and_protocol(
     )
     executable.chmod(0o755)
     monkeypatch.setenv("PATH", f"{binary_directory}{os.pathsep}{os.environ['PATH']}")
+    if protocol_override is None:
+        monkeypatch.delenv("PROTOCOL", raising=False)
+    else:
+        monkeypatch.setenv("PROTOCOL", protocol_override)
 
     subprocess.run(
         ["bash", "evaluation/run.sh", str(tmp_path / "runs/attempt"), str(tmp_path / "src/attempt")],
@@ -77,10 +83,10 @@ def test_default_runner_owns_all_native_settings_and_protocol(
         "--device": "cuda" if evaluator_project == "examples" else "cpu",
         "--num-envs": "32" if evaluator_project == "examples" else "1",
         "--policy-seed": "42" if evaluator_project == "examples" else "0",
-        "--protocol": "evaluation/protocol.yaml",
+        "--protocol": protocol_override or "evaluation/secrets/protocol.yaml",
     }
     assert not (tmp_path / "configs" / "evaluation.yaml").exists()
-    protocol = yaml.safe_load((tmp_path / "evaluation" / "protocol.yaml").read_text())
+    protocol = yaml.safe_load((tmp_path / "evaluation" / "secrets" / "protocol.yaml").read_text())
     assert protocol["warmup_steps"] == (180 if evaluator_project == "examples" else 90)
     assert protocol["measurement_steps"] == 365
     episodes = 1000 if evaluator_project == "examples" else 16
@@ -119,7 +125,9 @@ def adapter_project(
     bundle = tmp_path / "runs" / "attempt" / "policy-bundle"
     bundle.mkdir(parents=True)
     (bundle / "policy.py").write_text("def load_policy(bundle_dir): pass\n", encoding="utf-8")
-    (tmp_path / "evaluation" / "protocol.yaml").write_text("episode_seeds: [11]\n", encoding="utf-8")
+    private_protocol = tmp_path / "evaluation" / "secrets" / "protocol.yaml"
+    private_protocol.parent.mkdir(parents=True, exist_ok=True)
+    private_protocol.write_text("episode_seeds: [11]\n", encoding="utf-8")
     monkeypatch.setenv("ARENA_EVALUATION_REQUEST_ID", "adapter-test")
     request = contract.load_run(tmp_path / "runs/attempt")
     return adapter, contract, request
@@ -170,7 +178,9 @@ def _install_native_evaluator(
         elif mutation == "missing-artifact":
             (output / "summary.json").unlink()
         elif mutation == "changed-input":
-            (root / "evaluation" / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
+            (root / "evaluation" / "secrets" / "protocol.yaml").write_text(
+                "episode_seeds: [99]\n", encoding="utf-8",
+            )
         (output / "evaluation.json").write_text(json.dumps(receipt), encoding="utf-8")
         if mutation == "nonzero":
             raise subprocess.CalledProcessError(7, command)
@@ -183,7 +193,7 @@ def _run_adapter(adapter: ModuleType, root: Path, request: EvaluationRequest) ->
     """Invoke the adapter with the same explicit settings boundary as run.sh."""
     adapter.evaluate(
         request.run_directory,
-        protocol_path=root / "evaluation" / "protocol.yaml",
+        protocol_path=root / "evaluation" / "secrets" / "protocol.yaml",
         settings={"scenario": "example", "horizon": 3, "device": "cpu", "num_envs": 1, "policy_seed": 0},
     )
 
@@ -222,8 +232,10 @@ def test_inventory_lab_adapter_publishes_generic_result(
         "device": "cpu",
         "num_envs": 1,
         "policy_seed": 0,
-        "protocol": "evaluation/protocol.yaml",
-        "protocol_sha256": hashlib.sha256((tmp_path / "evaluation/protocol.yaml").read_bytes()).hexdigest(),
+        "protocol": "evaluation/secrets/protocol.yaml",
+        "protocol_sha256": hashlib.sha256(
+            (tmp_path / "evaluation/secrets/protocol.yaml").read_bytes()
+        ).hexdigest(),
     }
     assert not (output / "evaluator").exists()
     assert not (tmp_path / "request.json").exists()
@@ -267,7 +279,7 @@ def test_adapter_snapshots_inputs_when_execution_starts(
     """The project script owns the snapshot; dispatch does not freeze its inputs."""
     adapter, contract, request = adapter_project
     commands = _install_native_evaluator(adapter, tmp_path, monkeypatch)
-    (tmp_path / "evaluation/protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
+    (tmp_path / "evaluation" / "secrets" / "protocol.yaml").write_text("episode_seeds: [99]\n", encoding="utf-8")
 
     _run_adapter(adapter, tmp_path, request)
 

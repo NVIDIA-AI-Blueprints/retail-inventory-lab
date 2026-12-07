@@ -1,0 +1,14 @@
+# Copy this file to evaluation/secrets/protocol.yaml and replace the example seeds.
+# These public sample seeds are for setup checks only, not official evaluation.
+num_episodes: 4
+episode_seeds: [101, 202, 303, 404]
+warmup_steps: 180
+measurement_steps: 365
+metrics:
+  - total_cost
+  - fill_rate
+  - service_level
+  - cvar_95
+aggregation:
+  compute_mean: true
+  compute_std: true

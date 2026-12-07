@@ -24,7 +24,7 @@ readonly HORIZON=455
 readonly DEVICE=cpu
 readonly NUM_ENVS=1
 readonly POLICY_SEED=0
-readonly PROTOCOL='evaluation/protocol.yaml'
+readonly PROTOCOL="${PROTOCOL:-evaluation/secrets/protocol.yaml}"
 
 exec uv run python evaluation/evaluate_inventory_lab.py \
     --scenario "$SCENARIO" \

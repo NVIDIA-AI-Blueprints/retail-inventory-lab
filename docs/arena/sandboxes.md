@@ -14,10 +14,11 @@ They can read and change any file you can, use your credentials, and reach any
 network address. With OpenShell, each agent runs in its own long-lived sandbox,
 and only Arena, the evaluator, and the stage pipeline stay on your machine:
 
-- **Files.** The project is read-only. The developer may write only the
+- **Files.** Project files are read-only. The developer may write only the
   experiment's `src/`, `configs/`, and `runs/` folders and the project's uv
-  environment, so it can add dependencies. The judge may write nothing in the
-  project.
+  environment, so it can add dependencies. Neither agent's sandbox mounts the
+  project's `.git` entry or `evaluation/secrets/`. The judge may write nothing
+  in the project.
 - **Network.** An agent reaches npm, PyPI, its model service, and, for the
   judge, only the `/mcp-judge/` path on Arena's API.
 - **Credentials.** Your logins, such as `~/.codex`, and your other environment

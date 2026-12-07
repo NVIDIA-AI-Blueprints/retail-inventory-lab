@@ -266,7 +266,7 @@ Arena runs, that agent's runs fail until Arena restarts.
 
 | | Developer | Judge |
 | --- | --- | --- |
-| The project's git work tree, or the project | read-only | read-only |
+| The project's worktree files, except `.git` and `evaluation/secrets/` | read-only | read-only |
 | `src/`, `configs/`, and `runs/` | read and write | read-only |
 | `pyproject.toml`, `uv.lock`, and `.venv` | read and write | read-only |
 | The venv's interpreter installation under your home directory | read-only | read-only |
@@ -281,12 +281,14 @@ which an OpenShell sandbox does not allow. A read-only stage, such as Judge,
 stays read-only because its sandbox mounts the project read-only and lets it
 write only its session directory, `/tmp`, and its home.
 
-Directories keep their host paths. The search for the work tree stops below
-your home directory, a project that is or contains your home directory is never
-mounted, and only a real Python installation is mounted for the interpreter,
-never your home directory or `~/.local`. The developer can change the project's
-dependencies with `uv add`, which evaluation on the host then uses. Agent
-processes run as your user.
+Directories keep their host paths. Arena splits mounts around `.git` and
+`evaluation/secrets/`, so neither the private protocol nor repository history
+is visible inside the sandbox, even when the protocol is committed. The search
+for the work tree stops below your home directory, a project that is or contains
+your home directory is never mounted, and only a real Python installation is
+mounted for the interpreter, never your home directory or `~/.local`. The
+developer can change the project's dependencies with `uv add`, which evaluation
+on the host then uses. Agent processes run as your user.
 
 Each home is a Docker volume, `arena-<project digest>-<subagent>`, backed by
 `~/.inventory-agent/projects/<project>/homes/<subagent>`. Arena creates it on
@@ -428,9 +430,11 @@ always-loaded guidance.
 
 Initialization installs `evaluation/run.sh`, the Inventory Lab adapter,
 and `evaluation/evaluation_contract.py`. The adapter is
-`evaluation/evaluate_inventory_lab.py`, with a shared `evaluation/protocol.yaml`.
-Its default protocol has 90 warmup days and 365 measurement days, for a 455-day
-horizon. To use another tool, edit the installed `evaluation/` files and
+`evaluation/evaluate_inventory_lab.py`, with a private
+`evaluation/secrets/protocol.yaml` and a public `evaluation/protocol.sample.yaml`.
+The installed private default has 90 warmup days and 365 measurement days, for
+a 455-day horizon. Replace its seeds for the project; the public sample is an
+example for creating another protocol. To use another tool, edit the installed `evaluation/` files and
 configure an appropriate metric catalog afterward.
 See [evaluation runners](evaluation-runners.md) for the installed files and customization guidance.
 Customize the runner for your execution environment, or configure
@@ -682,8 +686,10 @@ a fresh evaluation.
 ### Evaluation runner
 
 Project initialization installs `evaluation/run.sh` and its project adapter.
-The root `evaluation/` directory owns shared settings, protocol, commands, and
-conversion into Arena's generic receipt. The Inventory Lab script keeps
+The root `evaluation/` directory owns shared settings, private protocol,
+commands, and conversion into Arena's generic receipt. OpenShell worker
+sandboxes omit `evaluation/secrets/`; the host evaluator reads the protocol.
+The Inventory Lab script keeps
 `SCENARIO`, `HORIZON`, `DEVICE`, `NUM_ENVS`, `POLICY_SEED`, and `PROTOCOL` as
 constants passed to its adapter as CLI flags. There is no separate evaluator
 config file. Preserve a project's existing settings when changing its execution

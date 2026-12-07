@@ -77,6 +77,39 @@ def test_policy_refuses_root_relative_paths_and_bad_ports(kwargs: dict[str, obje
         build_policy(**(values | kwargs))
 
 
+def test_work_tree_mounts_omit_private_subtrees(tmp_path: Path) -> None:
+    """Mount sibling worktree paths while leaving excluded evaluator inputs absent."""
+    root = tmp_path / "repo"
+    public = root / "examples" / "evaluation" / "run.sh"
+    secret = root / "examples" / "evaluation" / "secrets" / "protocol.yaml"
+    public.parent.mkdir(parents=True)
+    public.write_text("echo evaluate\n")
+    secret.parent.mkdir()
+    secret.write_text("episode_seeds: [7]\n")
+    secret_alias = root / "examples" / "private-protocols"
+    secret_alias.symlink_to(secret.parent, target_is_directory=True)
+    git_metadata = root / ".git"
+    git_metadata.mkdir()
+    (git_metadata / "HEAD").write_text("ref: refs/heads/main\n")
+    git_alias = root / "git-history"
+    git_alias.symlink_to(git_metadata, target_is_directory=True)
+    (root / "README.md").write_text("public\n")
+
+    mounts = host.work_tree_mounts(
+        root,
+        excluded_paths=(root / ".git", root / "examples" / "evaluation" / "secrets"),
+    )
+
+    assert root / "README.md" in mounts
+    assert public in mounts
+    assert secret_alias not in mounts
+    assert git_alias not in mounts
+    assert root not in mounts
+    assert root / ".git" not in mounts
+    assert not any(path == root / ".git" or (root / ".git").is_relative_to(path) for path in mounts)
+    assert not any(path == secret or secret.is_relative_to(path) for path in mounts)
+
+
 # Volume
 
 

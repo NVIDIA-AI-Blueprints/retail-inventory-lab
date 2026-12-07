@@ -55,7 +55,7 @@ fixed handoff; Arena does not search training directories for the latest model.
 The project's root `evaluation/` directory owns settings shared across its
 experiments. For the Inventory Lab adapter, `evaluation/run.sh` defines
 the scenario, horizon, device, environment count, policy seed, and protocol.
-Read that project's script and protocol for its actual settings.
+Read that project's script and private protocol for its actual settings.
 
 For the Inventory Lab adapter, the final policy folder contains `policy.py`
 exposing `load_policy(bundle_dir)` and all code, weights, and data needed to load
@@ -155,11 +155,12 @@ Project initialization installs shared evaluation files. Arena creates an
 experiment's paths beneath the same project:
 
 ```text
-evaluation/run.sh        # Shared settings and execution entry point
-evaluation/protocol.yaml # Shared Inventory Lab protocol
-plans/<slug>.md           # Goal, constraints, approach, and evaluation criteria
-src/<slug>/              # Policy code and reproduction scripts
-src/<slug>/README.md     # Final experiment report
+evaluation/run.sh                 # Shared settings and execution entry point
+evaluation/secrets/protocol.yaml # Private Inventory Lab protocol
+evaluation/protocol.sample.yaml  # Public setup example
+plans/<slug>.md                  # Goal, constraints, approach, and evaluation criteria
+src/<slug>/                      # Policy code and reproduction scripts
+src/<slug>/README.md             # Final experiment report
 runs/<slug>/
   evaluation-<request-id>.log          # Runner stderr
   evaluation-<request-id>.response.txt # Final JSON from stdout
