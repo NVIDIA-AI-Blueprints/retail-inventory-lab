@@ -1,6 +1,6 @@
 # Run Policy Discovery Experiments
 
-An external manager agent turns your inventory strategy into an experiment plan
+The manager (the coding agent you use directly) turns your inventory strategy into an experiment plan
 and starts a developer through Arena’s MCP tools. Developers implement policy
 code, validate it, and train models when needed. Arena then runs the frozen
 policy through the project's official evaluation and has a read-only judge

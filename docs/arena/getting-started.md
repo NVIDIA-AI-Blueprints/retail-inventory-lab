@@ -1,9 +1,36 @@
 # Get Started With Arena
 
 Arena coordinates AI agents that design, implement, and evaluate inventory
-policies. An external manager works with you on a plan; Arena moves each
+policies. The manager works with you on a plan; Arena moves each
 experiment through development, official evaluation, and a read-only judge
 review, and records results in the Dashboard.
+
+## Agent Roles
+
+The **manager** is the coding agent you use directly, such as Codex or Claude
+Code. You launch it in your project and work with it to plan experiments and
+control Arena through MCP. Arena does not launch the manager.
+
+Arena launches the **developer** agent to implement and validate a candidate
+and the **judge** agent to review its evidence. These are separate agents,
+configured under `subagents.developer` and `subagents.judge`. Official
+evaluation runs a script, without an AI agent. Your manager choice does not
+change the developer or judge configuration.
+
+## Choose Your Project
+
+Choose one path after installing Arena:
+
+| Goal | Project directory | Setup |
+| --- | --- | --- |
+| Explore included policies and recorded experiments | `retail-inventory-lab/examples/` | [Use the examples](#option-a-use-the-examples) |
+| Start your own experiments in a standalone project | For example, `~/inventory-discovery/` | [Create a new project](#option-b-create-a-new-project) |
+
+Run Arena commands and launch your manager from that project directory, not
+the blueprint repository root. With the default configuration, only one Arena
+instance can use port `57341` at a time. Before switching projects, run
+`inventory-arena stop` from the old project, then start Arena from the new one.
+For concurrent instances, [configure separate ports and MCP URLs](operations.md#change-the-port).
 
 For a hosted development environment with Slurm compute, start with
 [Deploy on Nebius](../../deploy/nebius/README.md).
@@ -14,7 +41,7 @@ For a hosted development environment with Slurm compute, start with
 - Git, `curl`, and access to GitHub.
 - Python 3.11–3.13 and `uv` for the Python environment.
 - Node.js/npm with `npx` for Inventory Lab initialization and the developer and judge agents.
-- A supported external manager and its credentials, plus credentials for the
+- A supported manager and its credentials, plus credentials for the
   developer and judge agents; see [Sign in the agents](#sign-in-the-agents).
 - Optional: [NVIDIA OpenShell](sandboxes.md), on Linux with Docker, to run the
   developer and judge in sandboxes.
@@ -96,7 +123,23 @@ content. They use `$EDITOR`, defaulting to `vim`. Default paths are
 ### Choose the agents
 
 Each agent stage runs one `subagents` entry. The developer and the judge default
-to Codex. To use Claude Code instead, set their `type` in the configuration:
+to Codex. Choose their configuration independently of your manager.
+
+**Codex developer and judge (the default):**
+
+```yaml
+subagents:
+  developer:
+    type: codex
+  evaluator:
+    type: process
+    runner: [bash, evaluation/run.sh]
+  judge:
+    type: codex
+    permission_policy: deny
+```
+
+**Claude Code developer and judge:**
 
 ```yaml
 subagents:
@@ -137,6 +180,74 @@ only a preset's model service, so a custom agent names its own in
 [Arena reference](reference.md) for [configuration fields](reference.md#configuration-fields)
 and the [judge subagent](reference.md#judge-subagent).
 
+### Choose models for each role
+
+Start with the following suggested configurations, subject to account and
+adapter availability. These are recommendations, not a blueprint benchmark
+or a certification of every model/adapter combination.
+
+| Role | Codex starting point | Claude Code starting point | Selection guidance |
+| --- | --- | --- | --- |
+| Manager | `gpt-6.2-sol` | `opus` | Use a model that can plan experiments and discuss tradeoffs with you. |
+| Developer | `gpt-6.2-sol` | `sonnet` | Start with a coding model; use a stronger reasoning model for difficult policy development. |
+| Judge | `gpt-6.2-sol` | `opus` | Prioritize careful evidence review; retain `permission_policy: deny`. |
+
+The role choices above are project guidance informed by the vendors' model
+positioning; see [OpenAI's model guidance](https://learn.chatgpt.com/docs/models)
+and [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
+Check available models in your installed agent before selecting one. API-key
+and subscription logins can expose different model sets. Claude aliases change
+over time; use a full model ID when you need reproducible comparisons.
+
+Select the manager model when launching it from your project:
+
+```bash
+# Codex manager
+codex --model gpt-6.2-sol
+```
+
+```bash
+# Claude Code manager
+claude --model opus
+```
+
+Select developer and judge models in `inventory-arena edit config`, adding
+`model` to the corresponding entries above. For Codex:
+
+```yaml
+subagents:
+  developer:
+    type: codex
+    model: gpt-6.2-sol
+  judge:
+    type: codex
+    model: gpt-6.2-sol
+    permission_policy: deny
+```
+
+For Claude Code:
+
+```yaml
+subagents:
+  developer:
+    type: claude-code
+    model: sonnet
+  judge:
+    type: claude-code
+    model: opus
+    permission_policy: deny
+```
+
+Keep the existing `evaluator` entry. Omitted or `null` model values use the
+agent's own default; Arena does not inherit the manager's selected model.
+Restart Arena after changing subagent configuration.
+
+**Validation coverage:** automated tests exercise configuration and ACP session
+model selection with fake adapters. They do not establish live model quality
+or account access. Before a large campaign, run one small experiment through
+Develop, Evaluate, and Judge and inspect its logs and results. Record the agent
+and adapter versions, actual model IDs, and outcome with the campaign evidence.
+
 ### Sign in the agents
 
 Each agent needs credentials for its model service, in one of these ways:
@@ -158,14 +269,62 @@ Each agent needs credentials for its model service, in one of these ways:
 
 ## Initialize a Project
 
-For a Codex manager, run:
+Choose **one** option. Both configure the manager you use directly; neither
+changes the developer or judge settings selected above.
+
+### Option A: Use the examples
+
+Clone the blueprint and enter its examples project:
 
 ```bash
+git clone https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab.git
+cd retail-inventory-lab/examples
+uv sync --python 3.13 --frozen
+```
+
+The checkout includes guidance, Codex MCP setup, and four recorded experiments.
+Refresh the project from `retail-inventory-lab/examples/`:
+
+```bash
+# Both managers: refresh the included project
+inventory-arena project update
+```
+
+```bash
+# Claude Code manager only: add the Arena connection and shared skill discovery
+claude mcp add --transport http arena --scope project http://127.0.0.1:57341/mcp
+mkdir -p .claude
+ln -s ../.agents/skills .claude/skills
+```
+
+Codex already has its connection configured. For Claude Code, run the additional
+commands once on a fresh checkout; if `.claude/skills` already links to the shared
+skills directory, skip `ln -s`. Review and approve the project MCP server when
+Claude Code first prompts; see [Claude Code's MCP setup](https://code.claude.com/docs/en/mcp).
+
+`project update` preserves existing scripts and evaluator settings while adding
+missing evaluation files and refreshing guidance and skills. Stay in `examples/`
+for the remaining steps. Use `project init` only for the standalone path below;
+it installs the remote library and can change the examples' local dependency setup.
+
+### Option B: Create a new project
+
+Run one of these alternatives from any directory:
+
+```bash
+# Codex manager
 inventory-arena project init codex ~/inventory-discovery
 cd ~/inventory-discovery
 ```
 
-Replace `codex` with your supported manager type, or select several types.
+```bash
+# Claude Code manager
+inventory-arena project init claude-code ~/inventory-discovery
+cd ~/inventory-discovery
+```
+
+To configure both managers in one project, use
+`inventory-arena project init codex claude-code ~/inventory-discovery`.
 Initialization creates a standalone uv project, installs `inventory-lab` from
 GitHub, and adds manager MCP configuration and shared project skills. It also
 creates `evaluation/` with an Inventory Lab runner and protocol. Edit shared
@@ -173,36 +332,72 @@ evaluation settings in `evaluation/run.sh`; they apply to every experiment in
 the project. See [evaluation runners](evaluation-runners.md) to customize the
 tool or configure SSH, file transfers, or Slurm.
 
-Initialization also installs NVIDIA cuOpt workflow skills from the upstream repository through
-`npx`; network access to GitHub and npm is required. It does not install the
-cuOpt solver itself. Bundled and cuOpt skills live in `.agents/skills/` for every
-manager; selecting `claude-code` also creates a `.claude/skills` link to that
-shared directory. Run project Python commands with `uv run`.
+Initialization also installs NVIDIA cuOpt workflow skills through `npx`,
+requiring GitHub and npm access. It does not install the cuOpt solver itself.
+Run project Python commands with `uv run`. Existing files and conflicting
+configuration values are preserved; see [project initialization](reference.md#project-initialization).
 
-Existing files and conflicting configuration values are preserved during init.
-For details, see [project initialization](reference.md#project-initialization).
+### Manager setup files
 
-The repository example checkout includes its guidance, MCP setup, and `.arena/`
-with four recorded experiments. From `retail-inventory-lab/examples/`, run
-`uv sync --python 3.13 --frozen` to set up its Python environment and local
-Inventory Lab dependency. Then run `inventory-arena project update` to install
-missing `evaluation/` files and refresh bundled project guidance, including
-`AGENTS.md` and bundled skills. Start Arena and your manager as shown below.
-Standalone project initialization above installs the remote library for a new
-project. Existing scripts and evaluator settings are preserved during update.
+Paths below are relative to the selected project directory:
+
+| Setup | Codex manager | Claude Code manager |
+| --- | --- | --- |
+| Arena MCP connection | `.codex/config.toml` | `.mcp.json` |
+| Tool permissions | Arena policy in `.codex/config.toml` | `.claude/settings.json` |
+| Project guidance | `AGENTS.md` | `AGENTS.md`; ask the manager to read it in your first message |
+| Shared skills | `.agents/skills/` | `.claude/skills` links to `.agents/skills/` |
+
+Project initialization writes the connection and permission settings for you.
+For manual inspection, the equivalent Arena connections are:
+
+**Codex — `.codex/config.toml`:**
+
+```toml
+[mcp_servers.arena]
+url = "http://127.0.0.1:57341/mcp"
+default_tools_approval_mode = "writes"
+```
+
+**Claude Code — `.mcp.json`:**
+
+```json
+{
+  "mcpServers": {
+    "arena": {
+      "type": "http",
+      "url": "http://127.0.0.1:57341/mcp"
+    }
+  }
+}
+```
 
 ## Start Arena and Your Manager
 
-From the initialized project, run:
+From the selected project directory (`examples/` or `~/inventory-discovery/`), run:
 
 ```bash
 inventory-arena start
 inventory-arena status
+```
+
+Then launch **one** manager from that same directory:
+
+```bash
+# Codex manager
 codex
 ```
 
-Launch your chosen manager normally if you selected another client. Arena
-serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
+```bash
+# Claude Code manager
+claude
+```
+
+In your first manager message, ask it to read `AGENTS.md` and follow the
+`inventory-agent-manager` skill. This also makes the shared guidance explicit
+for managers that do not automatically load `AGENTS.md`.
+
+Arena serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
 `http://127.0.0.1:57341/mcp` by default. `start` waits up to 15 minutes for API
 health and readiness, including any OpenShell sandboxes. If startup fails or
 times out, follow the
@@ -215,8 +410,24 @@ and you use neither API keys nor providers, sign them in now with
 Continue with [run experiments](experiments.md) to draft and start your first
 policy experiment.
 
+## Stop, Restart, and Inspect Arena
+
+Run these commands from the project whose Arena process you want to manage:
+
+| Command | Purpose |
+| --- | --- |
+| `inventory-arena status` | Check health, readiness, and where subagents run. |
+| `inventory-arena logs --tail 100` | Inspect recent logs after a failed or slow start. |
+| `inventory-arena logs -f` | Follow new log entries; use another terminal while startup waits. |
+| `inventory-arena restart` | Reload configuration or secrets by restarting Arena. |
+| `inventory-arena stop` | Stop Arena before switching projects or ending your session. |
+
+Stopping the manager does not stop Arena. Use `stop` rather than killing the
+process manually. See [startup and diagnostics](operations.md#startup-and-diagnostics)
+for recovery details.
+
 ## Optional: Set Up Slurm
 
 To run training or evaluation on a Slurm cluster, follow
 [Configure Slurm connections](slurm.md) for requirements and a setup prompt
-to give your manager agent.
+to give your manager.

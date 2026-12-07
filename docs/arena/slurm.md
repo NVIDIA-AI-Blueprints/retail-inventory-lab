@@ -39,7 +39,7 @@ For Nebius user creation and SSH-key registration, see [Deploy on Nebius](../../
 
 ## Prompt Your Manager
 
-Replace the placeholders, then give this prompt to your manager agent:
+Replace the placeholders, then give this prompt to your manager:
 
 ```text
 Set up this project's Slurm connection yourself with the installed

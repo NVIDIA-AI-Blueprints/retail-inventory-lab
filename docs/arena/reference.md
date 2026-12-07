@@ -470,12 +470,12 @@ warning includes project-scoped commands for setting the missing values and
 creating the commit. In a populated directory without `.git`, it preserves and
 leaves all files unstaged for review. With an existing `.git`, it merges the
 project files but runs no Git commands. Open the project with the selected
-external manager; the generated repository configuration points that manager
+manager; the generated repository configuration points that manager
 at Arena's MCP endpoint.
 
 ## MCP Tools
 
-External managers connect through the project-installed MCP configuration.
+Managers connect through the project-installed MCP configuration.
 Arena must be running before the manager calls its tools. A typical client
 entry is:
 
