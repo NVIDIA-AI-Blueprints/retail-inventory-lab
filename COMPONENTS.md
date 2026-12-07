@@ -118,8 +118,7 @@
 - [fastapi](https://pypi.org/project/fastapi/0.165.0/) ([MIT](https://pypi.org/pypi/fastapi/0.165.0/json))
 - [fastmcp](https://pypi.org/project/fastmcp/4.2.6/) ([Apache-2.0](https://pypi.org/pypi/fastmcp/4.2.6/json))
 - [fastmcp-slim](https://pypi.org/project/fastmcp-slim/4.2.6/) ([Apache-2.0](https://pypi.org/pypi/fastmcp-slim/4.2.6/json))
-- [filelock](https://pypi.org/project/filelock/4.2.1/) ([MIT](https://pypi.org/pypi/filelock/4.2.1/json))
-- [filelock](https://pypi.org/project/filelock/4.2.4/) ([MIT](https://pypi.org/pypi/filelock/4.2.4/json))
+- [filelock](https://pypi.org/project/filelock/4.3.0/) ([MIT](https://pypi.org/pypi/filelock/4.3.0/json))
 - [frozenlist](https://pypi.org/project/frozenlist/1.8.0/) ([Apache-2.0](https://pypi.org/pypi/frozenlist/1.8.0/json))
 - [fsspec](https://pypi.org/project/fsspec/2026.9.0/) ([BSD-3-Clause](https://pypi.org/pypi/fsspec/2026.9.0/json))
 - [griffelib](https://pypi.org/project/griffelib/2.4.0/) ([ISC](https://pypi.org/pypi/griffelib/2.4.0/json))
@@ -222,7 +221,7 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.114.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.114.0))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.115.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.115.0))
 - [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.13.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.13.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))

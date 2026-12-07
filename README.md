@@ -28,6 +28,16 @@ three economic SKU classes. Its complete inputs ship with the library.
 
 ## Quick Start
 
+Your **manager** is the coding agent you use directly, such as Codex or Claude
+Code. Arena launches separate **developer** and **judge** agents; their settings
+are independent of your manager choice.
+
+Choose a project: follow this quick start to explore `examples/`, or
+[create a standalone project](docs/arena/getting-started.md#option-b-create-a-new-project)
+for your own experiments. Run Arena and your manager from that project directory.
+The default port supports one running Arena instance at a time. Before switching
+projects, run `inventory-arena stop` from the old project.
+
 > **NOTICE AND DISCLAIMER:** This software automatically retrieves, accesses or interacts with external materials. Those retrieved materials are not distributed with this software and are governed solely by separate terms, conditions and licenses. You are solely responsible for finding, reviewing and complying with all applicable terms, conditions, and licenses, and for verifying the security, integrity and suitability of any retrieved materials for your specific use case. This software is provided "AS IS", without warranty of any kind. The author makes no representations or warranties regarding any retrieved materials, and assumes no liability for any losses, damages, liabilities or legal consequences from your use or inability to use this software or any retrieved materials. Use this software and the retrieved materials at your own risk.
 
 See [Third-Party Notices](THIRD-PARTY.md) for package-specific license texts
@@ -55,6 +65,25 @@ and copyright attributions.
     uv sync --python 3.13 --frozen
     ```
 
+    Refresh the example project from `examples/`:
+
+    ```bash
+    # Both managers
+    inventory-arena project update
+    ```
+
+    ```bash
+    # Claude Code manager only (once on a fresh checkout)
+    claude mcp add --transport http arena --scope project http://127.0.0.1:57341/mcp
+    mkdir -p .claude
+    ln -s ../.agents/skills .claude/skills
+    ```
+
+    Codex already has its MCP connection configured. Skip `ln -s` if the skills
+    link already exists. These commands refresh project guidance and skills and
+    install missing evaluation files. See [manager setup files](docs/arena/getting-started.md#manager-setup-files)
+    for both agents' configuration paths.
+
 3. **Authenticate the subagents from `examples/`**
 
     Before starting Arena, authenticate the subagents. If they run in OpenShell
@@ -74,11 +103,25 @@ and copyright attributions.
 
     Open [http://localhost:57341](http://localhost:57341) to monitor projects with Arena.
 
-5. **Start Codex from `examples/`**
+5. **Start your manager from `examples/`**, choosing one:
 
     ```bash
+    # Codex manager
     codex
     ```
+
+    ```bash
+    # Claude Code manager
+    claude
+    ```
+
+    In your first manager message, ask it to read `AGENTS.md` and follow the
+    `inventory-agent-manager` skill. See [model recommendations](docs/arena/getting-started.md#choose-models-for-each-role)
+    to select manager, developer, and judge models explicitly.
+
+From `examples/`, use `inventory-arena logs --tail 100` to diagnose startup,
+`inventory-arena restart` after configuration changes, and `inventory-arena stop`
+to stop the service. Closing your manager does not stop Arena.
 
 See [Arena getting started](docs/arena/getting-started.md) for configuration details and the
 [examples guide](examples/README.md) for the included experiments.
@@ -120,7 +163,7 @@ Exact replay also requires a fixed execution topology and runtime; see
 
 ![A manager plans an inventory policy experiment, developer agents build candidate policies, a judge reviews results, and Monte Carlo evaluation measures performance in the supply chain simulator.](docs/assets/agent-architecture.png)
 
-An external manager agent turns your inventory strategy into an experiment plan
+The manager turns your inventory strategy into an experiment plan
 and starts a developer through Arena’s Model Context Protocol (MCP) tools.
 Developer agents implement policy code, validate it, and train models when
 needed. Official evaluation runs the project's `evaluation/run.sh` against the

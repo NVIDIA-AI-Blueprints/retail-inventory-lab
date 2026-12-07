@@ -4324,12 +4324,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.114.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.114.0 sha256=8e2eecb38e77d9fe8b8b1d788af307374eca08128b752399844d37794b9eb79c -->
-## @agentclientprotocol/claude-agent-acp latest -> 0.114.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.115.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.115.0 sha256=fb66fafccfedd13bc484fbeb4982ed6cc19ccca80378ecaefdbe7a506fb9cda1 -->
+## @agentclientprotocol/claude-agent-acp latest -> 0.115.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.114.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.115.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.114.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.115.0
 
 ### Attribution Statements
 
@@ -4345,7 +4345,7 @@ Copyright 2025 Zed Industries, Inc. and contributors
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.114.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.115.0.tgz#package/LICENSE
 
 ````text
 
@@ -10477,61 +10477,12 @@ Source: https://raw.githubusercontent.com/PrefectHQ/fastmcp/v4.2.6/LICENSE
 
 <!-- notice:end -->
 
-<!-- notice:start Python%7Cfilelock%7C4.2.1%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffilelock%2F4.2.1%2F sha256=ac1755df5e90dbfaff93510d7730c88ea699fe1d2dc4942c1673e39a23b083f8 -->
-## filelock 4.2.1 (MIT)
+<!-- notice:start Python%7Cfilelock%7C4.3.0%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffilelock%2F4.3.0%2F sha256=7f1acd416ae9d52fa74b707f3e33bdcecc900691bbfcf1584d1aa8418ce1b6b7 -->
+## filelock 4.3.0 (MIT)
 
-Package: https://pypi.org/project/filelock/4.2.1/
+Package: https://pypi.org/project/filelock/4.3.0/
 
-License reference: https://pypi.org/pypi/filelock/4.2.1/json
-
-### Attribution Statements
-
-Registry author/contact: Bernát Gábor <gaborjbernat@gmail.com>
-
-### Copyright Statements
-
-````text
-Copyright (c) 2025 Bernát Gábor and contributors
-````
-
-### License Text
-
-#### filelock-4.2.1.dist-info/licenses/LICENSE
-
-Source: https://files.pythonhosted.org/packages/28/00/db89d339bc4ecdc8087fa7b8607ba22ffc27bf96286f340c9620bea428b3/filelock-4.2.1-py3-none-any.whl#filelock-4.2.1.dist-info/licenses/LICENSE
-
-````text
-MIT License
-
-Copyright (c) 2025 Bernát Gábor and contributors
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-````
-
-<!-- notice:end -->
-
-<!-- notice:start Python%7Cfilelock%7C4.2.4%7Chttps%3A%2F%2Fpypi.org%2Fproject%2Ffilelock%2F4.2.4%2F sha256=ce2b4a34b7f9814717737d393fa965c05d86b0b9ff91755c67a52a6b6d50d93f -->
-## filelock 4.2.4 (MIT)
-
-Package: https://pypi.org/project/filelock/4.2.4/
-
-License reference: https://pypi.org/pypi/filelock/4.2.4/json
+License reference: https://pypi.org/pypi/filelock/4.3.0/json
 
 ### Attribution Statements
 
@@ -10545,9 +10496,9 @@ Copyright (c) 2025 Bernát Gábor and contributors
 
 ### License Text
 
-#### filelock-4.2.4.dist-info/licenses/LICENSE
+#### filelock-4.3.0.dist-info/licenses/LICENSE
 
-Source: https://pypi.org/project/filelock/4.2.4/ (filelock-4.2.4.dist-info/licenses/LICENSE)
+Source: https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl#filelock-4.3.0.dist-info/licenses/LICENSE
 
 ````text
 MIT License

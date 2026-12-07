@@ -1,7 +1,7 @@
 # Operate Arena
 
 Run service commands from the initialized project. One Arena process owns one
-project. External managers connect to that process through MCP.
+project. Your manager (the coding agent you use directly) connects through MCP.
 
 ## Startup and Diagnostics
 
