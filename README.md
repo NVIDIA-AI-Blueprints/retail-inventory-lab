@@ -7,11 +7,17 @@ for algorithmic discovery under uncertainty. AI agents propose solutions, test
 them under controlled simulation conditions, and use the results to refine
 their approach.
 
-Retail inventory optimization provides the example, with a multi-echelon,
-multi-SKU supply chain simulator capturing uncertain demand, lead times, and
-operational constraints. The goal is to show how coordinated agents and
-reproducible simulation can work together to discover and evaluate solutions
-before real-world deployment.
+The example asks a practical question: how much of each product should move
+from suppliers through distribution centers to stores when customer demand and
+delivery times are uncertain? Keeping more stock can prevent lost sales, but
+holding and shipping it costs money, and dispatch capacity is limited.
+
+The simulator models several supply-chain stages (**multi-echelon**) and many
+distinct products (**multi-SKU**, where SKU means stock-keeping unit). See the
+[inventory concepts guide](docs/lab/getting-started.md#inventory-concepts) for
+the terms used throughout the examples. The goal is to show how coordinated
+agents and reproducible simulation can work together to discover and evaluate
+solutions before real-world deployment.
 
 The blueprint consists of two components:
 
@@ -25,6 +31,10 @@ The repository packages one ready-to-run scenario,
 [`constrained_economic_sku_classes`](inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md):
 10 nodes, 2,000 SKUs, shared dispatch limits, a weekly capacity calendar, and
 three economic SKU classes. Its complete inputs ship with the library.
+The name means that dispatch is **constrained**, costs differ by product
+**economics**, and products fall into three cost **classes**. See the
+[scenario introduction](inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md#the-problem-in-plain-language)
+for what those choices mean for a policy.
 
 ## Quick Start
 

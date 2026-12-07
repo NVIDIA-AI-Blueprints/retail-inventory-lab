@@ -1,11 +1,31 @@
 # Inventory Lab examples
 
+These examples explore how to keep stores supplied without paying too much to
+hold and move stock. Each policy decides daily shipment quantities; the
+simulator applies available stock and dispatch limits, advances shipments, and
+measures costs and customer demand served.
+
+Goods move through suppliers → distribution centers → stores. Multiple stages
+make the network **multi-echelon**; tracking many distinct products makes it
+**multi-SKU** (stock-keeping unit). Start with the
+[inventory concepts guide](../docs/lab/getting-started.md#inventory-concepts)
+for lead times, lost sales, capacity, and `(s, S)` reorder rules.
+
 These research workflows use the sole packaged scenario,
 `constrained_economic_sku_classes`:
 10 nodes, 2,000 SKUs, 24,000 replenishment actions, six shared dispatch pools,
 a seven-day capacity calendar, and three SKU economic classes. The complete
 bundle ships inside Inventory Lab; onboarding requires no generation or overlay.
 See the [scenario assumptions](../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md).
+Its name means shared shipment limits (`constrained`) and different holding
+and shortage costs by product class (`economic_sku_classes`); see the
+[plain-language scenario introduction](../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md#the-problem-in-plain-language).
+
+Start with the [(s,S) first run](#first-run), which needs no model training or
+solver setup. The [maintained workflows](#supported-workflows) teach policy
+implementation and training. The [recorded research experiments](#recorded-research-experiments)
+retain selected policies and historical evidence; they are a separate set of
+experiments, rather than scores for the maintained workflows.
 
 ## First run
 
@@ -21,6 +41,34 @@ The smoke protocol runs two CPU episodes with seven warmup days and fourteen
 measured days, covering two complete capacity cycles after warmup. It checks
 execution and artifact generation; it does not establish policy quality.
 `runs/.gitkeep` preserves the output directory; generated runs remain ignored by Git.
+
+## Read the Results
+
+After the first run, open `runs/ss-smoke/metrics.json` for a compact scorecard
+and `completion.json` for completion checks. `provenance.json` records the run's
+inputs and software identity. Native results below the output directory include
+`summary.json` for aggregate statistics and `episodes.parquet` for individual
+episodes. Use a fresh output path for each run.
+
+| Field in `metrics.json` | Plain-language interpretation | Direction |
+| --- | --- | --- |
+| `mean_total_cost` | Average cost per episode over the measured days: holding, ordering, shipping, and lost-sale penalties. Costs use synthetic currency units (CU). | Lower |
+| `mean_fill_rate_percentage` | Percentage of demanded units that stores supplied, averaged across episodes. | Higher |
+| `mean_service_level_percentage` | Percentage of store/product/day combinations without any unfilled demand, averaged across episodes. Zero-demand combinations count as fully served. | Higher |
+| `total_cost_std` | Standard deviation of episode total cost: how much outcomes vary across simulated futures. | Lower variability |
+| `cvar_95_total_cost` | Average cost in the most expensive 5% of simulated outcomes, with fractional weighting at the boundary. This measures costly tail outcomes. | Lower |
+
+Fill rate and service level answer different questions. If a store supplies
+9 of 10 units demanded for one product on one day, that event has 90% fill but
+still has a stockout. Good service can also cost more, so inspect cost and
+service together rather than selecting a policy from one percentage alone.
+
+The smoke run's two episodes check execution, not the reliability of an average
+or tail-risk estimate. For comparisons, use the same scenario, objective,
+evaluation protocol, and execution grouping, with separate development and
+confirmation seeds. A 14-day measured cost is not comparable to a 365-day cost.
+See [evaluation and reproducibility](../docs/lab/evaluation.md) for the full
+contract and the [comparison commands](#optional-diagnostics) below for tools.
 
 ## Train and reload a policy
 
@@ -51,6 +99,14 @@ and `confirmation.yaml` protocols for policy comparisons.
 This is the maintained list of example entry points. The packaged scenario
 catalog contains only `constrained_economic_sku_classes`. Custom workspace
 bundles and generated economic variants are separate research inputs.
+
+| Approach | What you learn |
+| --- | --- |
+| [(s,S)](src/s-s/README.md) | Run a forecast- and cost-based reorder rule as a baseline, without training. It uses primary routes only. |
+| [MLP imitation](src/imitation/README.md) | Train a multilayer perceptron (a feed-forward neural network) to copy the baseline's requested shipments, then save and reload it. |
+| [MLP PPO](src/ppo/README.md) | Start from imitation weights and use Proximal Policy Optimization, a reinforcement-learning method, to update decisions from simulated rewards. Rewards are negative cost. |
+| [GNN imitation/PPO](src/gnn/README.md) | Use a graph neural network to combine information along shipment routes, with the same imitation and PPO training paths. |
+| [cuOpt LP](src/cuopt-lp/README.md) | Formulate replenishment as a deterministic linear program that coordinates products under shared constraints. It uses a separate GPU solver; simulation still measures outcomes under uncertainty. |
 
 | Workflow | Entry points under `src/` | Configs under `configs/` | Outputs |
 | --- | --- | --- | --- |
@@ -130,12 +186,12 @@ physical constraints.
 
 These four experiments preserve the historical Arena lineage and metrics while providing runnable selected policies. They complement the workflows above; their historical measurements do not describe the existing MLP/GNN or deterministic LP examples.
 
-| Experiment | Plan | Runnable scope |
-|---|---|---|
-| [Native baseline (s,S)](src/baseline-ss-policy/README.md) | [Plan](plans/baseline-ss-policy.md) | Native evaluation/reload |
-| [Tuned (s,S) thresholds](src/tuned-ss-thresholds/README.md) | [Plan](plans/tuned-ss-thresholds.md) | Frozen thresholds, bounded candidate search, evaluation/reload |
-| [cuOpt multi-echelon optimization](src/cuopt-multiechelon-optimization/README.md) | [Plan](plans/cuopt-multiechelon-optimization.md) | Selected a1-15 formulation, evaluation/reload; optional GPU solver |
-| [PPO cohort/refill refinement](src/ppo-graph-cuopt-refinement/README.md) | [Plan](plans/ppo-graph-cuopt-refinement.md) | Selected cohort/refill actor, PPO continuation, evaluation/reload |
+| Experiment | What it explores | Plan | Runnable scope |
+| --- | --- | --- | --- |
+| [Native baseline (s,S)](src/baseline-ss-policy/README.md) | Starting performance of the native reorder rule. | [Plan](plans/baseline-ss-policy.md) | Native evaluation/reload |
+| [Tuned (s,S) thresholds](src/tuned-ss-thresholds/README.md) | Adjusting reorder levels while retaining primary routing. | [Plan](plans/tuned-ss-thresholds.md) | Frozen thresholds, bounded candidate search, evaluation/reload |
+| [cuOpt multi-echelon optimization](src/cuopt-multiechelon-optimization/README.md) | Coordinating stock and route decisions across supply-chain stages with an optimization model. | [Plan](plans/cuopt-multiechelon-optimization.md) | Selected a1-15 formulation, evaluation/reload; optional GPU solver |
+| [PPO cohort/refill refinement](src/ppo-graph-cuopt-refinement/README.md) | Learning shipment controls for product groups, followed by a fixed refill allocator. This selected policy uses an MLP, despite the historical graph/cuOpt name. | [Plan](plans/ppo-graph-cuopt-refinement.md) | Selected cohort/refill actor, PPO continuation, evaluation/reload |
 
 The historical cuOpt entry reports validation-only early closure. The PPO result missed its 5% improvement target. Reports distinguish recorded lifecycle status from research success criteria and identify unmatched comparisons.
 
