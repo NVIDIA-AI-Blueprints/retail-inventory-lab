@@ -1,4 +1,4 @@
-# Inventory Lab examples
+# Inventory Lab guided lab
 
 These examples explore how to keep stores supplied without paying too much to
 hold and move stock. Each policy decides daily shipment quantities; the
@@ -21,34 +21,85 @@ Its name means shared shipment limits (`constrained`) and different holding
 and shortage costs by product class (`economic_sku_classes`); see the
 [plain-language scenario introduction](../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md#the-problem-in-plain-language).
 
-Start with the [(s,S) first run](#first-run), which needs no model training or
-solver setup. The [maintained workflows](#supported-workflows) teach policy
-implementation and training. The [recorded research experiments](#recorded-research-experiments)
-retain selected policies and historical evidence; they are a separate set of
-experiments, rather than scores for the maintained workflows.
+By the end of this lab, you will have run a baseline policy, read its cost and
+service results, and checked that you can reproduce them. The optional learning
+steps teach you to copy that policy with a neural network, refine it with
+reinforcement learning, and test one controlled change.
+
+| Route | Activities | What you finish with |
+| --- | --- | --- |
+| Core lab, CPU | [1–2: first run](#first-run), [3–4: inspect and replay](#read-the-results) | A baseline scorecard and verified replay. No training or solver required. |
+| Learning extension, CPU | [5–7: train, reload, and compare](#train-and-reload-a-policy) | Evaluated imitation and PPO checkpoints. |
+| Experiment exercise, CPU | [8: make one change](#make-one-change) | A matched comparison of two training budgets. |
+| Research follow-up | [9: wrap up](#wrap-up) | A question and evaluation plan for a larger experiment. |
+
+Work through the activities in order. Each **Checkpoint** tells you what to
+verify before moving on; **Think about it** questions turn the outputs into an
+experiment. Stop after activity 4 if you only want to learn evaluation.
+The [workflow reference](#supported-workflows) and [recorded experiments](#recorded-research-experiments)
+remain available below the walkthrough.
 
 ## First run
 
-From the repository root:
+### 1. Prepare your workspace
+
+Use a checkout of this repository, Python 3.13, and `uv`. Start from the
+repository root:
 
 ```bash
 cd examples
+uv python install 3.13
 uv sync --frozen
-uv run --frozen python src/s-s/evaluate.py --evaluation configs/evaluation/smoke.yaml --output runs/ss-smoke
+mkdir -p runs/lab
+```
+
+Stay in `examples/` for every command below. Arena is optional; these scripts
+run directly. The lab uses CPU smoke recipes with all 2,000 SKUs. Training
+needs more memory and time than the baseline; GNN and GPU solver work are
+separate extensions.
+
+**Checkpoint:** `uv sync` finishes successfully. Use the fresh `runs/lab/`
+namespace for this walkthrough. Evaluation and training commands preserve
+existing outputs by refusing to overwrite them; if you repeat the lab, choose
+a new parent such as `runs/lab-2/` in every command, including comparison paths.
+
+### 2. Run the baseline policy
+
+The native `(s, S)` policy requests replenishment when stock plus inbound goods
+falls to its reorder point, using primary routes. The simulator decides which
+requests can actually ship under stock and capacity constraints.
+
+```bash
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/smoke.yaml \
+  --output runs/lab/ss
 ```
 
 The smoke protocol runs two CPU episodes with seven warmup days and fourteen
-measured days, covering two complete capacity cycles after warmup. It checks
-execution and artifact generation; it does not establish policy quality.
-`runs/.gitkeep` preserves the output directory; generated runs remain ignored by Git.
+measured days, covering two complete capacity cycles after warmup. You should
+see a JSON scorecard printed at the end. The command also saves evidence for
+later inspection and comparison.
+
+**Checkpoint:** the command exits successfully and `runs/lab/ss/` contains
+`metrics.json`, `completion.json`, and `handoff.json`. This confirms that the
+policy and simulator run together; it does not establish policy quality.
+Generated lab outputs remain ignored by Git.
 
 ## Read the Results
 
-After the first run, open `runs/ss-smoke/metrics.json` for a compact scorecard
-and `completion.json` for completion checks. `provenance.json` records the run's
-inputs and software identity. Native results below the output directory include
-`summary.json` for aggregate statistics and `episodes.parquet` for individual
-episodes. Use a fresh output path for each run.
+### 3. Read a scorecard before changing anything
+
+Inspect the baseline's metrics and completion checks:
+
+```bash
+uv run --frozen python -m json.tool runs/lab/ss/metrics.json
+uv run --frozen python -m json.tool runs/lab/ss/completion.json
+```
+
+`metrics.json` is the compact scorecard; `completion.json` records completion
+checks. `provenance.json` records inputs and software identity. `handoff.json`
+points to native results below the output directory, including `summary.json`
+for aggregate statistics and `episodes.parquet` for individual episodes.
 
 | Field in `metrics.json` | Plain-language interpretation | Direction |
 | --- | --- | --- |
@@ -70,21 +121,118 @@ confirmation seeds. A 14-day measured cost is not comparable to a 365-day cost.
 See [evaluation and reproducibility](../docs/lab/evaluation.md) for the full
 contract and the [comparison commands](#optional-diagnostics) below for tools.
 
-## Train and reload a policy
+**Checkpoint:** identify the baseline's mean total cost, fill rate, and service
+level. `completion.json` should report `exit_status: 0`. Record these values in
+your own notes; there is no target score to match across software versions.
 
-Run these commands from `examples/`, after installation:
+**Think about it:** why can fill rate be high while service level is lower?
+Which cost terms might rise if you try to prevent every shortage? Why are two
+episodes insufficient to make a reliable claim about rare expensive outcomes?
+
+### 4. Verify an exact baseline replay
+
+Run the same policy and protocol again, writing to a different directory:
 
 ```bash
-uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --prepare-data --output runs/teacher-smoke
-uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --dataset runs/teacher-smoke --output runs/imitation-smoke
-uv run --frozen python src/imitation/evaluate.py --checkpoint runs/imitation-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/imitation-eval
-uv run --frozen python src/ppo/train.py --config configs/training/ppo_smoke.yaml --checkpoint runs/imitation-smoke/policy.pt --output runs/ppo-smoke
-uv run --frozen python src/ppo/evaluate.py --checkpoint runs/ppo-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/ppo-eval
+uv run --frozen python src/s-s/evaluate.py \
+  --evaluation configs/evaluation/smoke.yaml \
+  --output runs/lab/ss-replay
+uv run --frozen python -m common.verify runs/lab/ss runs/lab/ss-replay \
+  --identical --output runs/lab/ss-replay-check.json
 ```
+
+**Checkpoint:** verification exits successfully and writes a report. It checks
+saved counters against trajectories and requires the replay's saved trajectory
+tensors to match. This is stronger than observing equal rounded scorecards.
+Keep the same device, number of environments, software, and protocol; seed
+labels alone do not guarantee matching random streams after those settings change.
+
+You can stop here with a working evaluation/replay workflow. Continue to build
+and evaluate learned policies; the baseline results remain your reference.
+
+## Train and reload a policy
+
+### 5. Generate demonstrations for imitation learning
+
+The teacher is the native `(s, S)` policy from the first run. Collect a small
+training/validation dataset with the supplied smoke configuration:
+
+```bash
+uv run --frozen python src/imitation/train.py \
+  --config configs/training/imitation_smoke.yaml --prepare-data \
+  --output runs/lab/teacher
+```
+
+**Checkpoint:** `runs/lab/teacher/dataset.json` and the training/validation
+shards exist. This step collects demonstrations; it has not trained a model.
+Keep this dataset for the one-change exercise so that only training budget varies.
+
+### 6. Train, reload, and compare an imitation policy
+
+Fit a multilayer perceptron (MLP) to the teacher's requested shipments, then
+load its saved checkpoint in a separate evaluation process:
+
+```bash
+uv run --frozen python src/imitation/train.py \
+  --config configs/training/imitation_smoke.yaml --dataset runs/lab/teacher \
+  --output runs/lab/imitation
+uv run --frozen python src/imitation/evaluate.py \
+  --checkpoint runs/lab/imitation/policy.pt \
+  --evaluation configs/evaluation/smoke.yaml --output runs/lab/imitation-eval
+uv run --frozen python -m common.verify runs/lab/ss runs/lab/imitation-eval \
+  --output runs/lab/imitation-check.json
+uv run --frozen python -m common.comparison runs/lab/ss runs/lab/imitation-eval \
+  --output runs/lab/imitation-comparison
+```
+
+**Checkpoint:** training writes `policy.pt` and `completed.json`; evaluation
+writes a scorecard. Verification must succeed before interpreting
+`runs/lab/imitation-comparison/comparison.json`. Here, verification checks
+matching demand and lead-time streams, while allowing the policies' actions to
+differ; do not pass `--identical` for different policies.
+
+In the comparison report, `paired_cost_difference_mean` is candidate minus
+reference cost: negative favors the candidate. `fill_delta_pp` and
+`service_delta_pp` are changes in percentage points, so positive means better
+service. The approximate confidence interval from two smoke episodes is a
+mechanics demonstration, not enough evidence to select a policy.
+
+**Think about it:** does a model trained to imitate a policy necessarily beat
+that policy? If prediction loss improves, must native inventory cost improve?
+Use the evaluation scorecard, rather than training loss alone, to answer.
+
+### 7. Refine the learned policy with PPO
+
+Proximal Policy Optimization (PPO) starts from the imitation checkpoint and
+updates the policy using simulator rewards. Reward is negative cost. The smoke
+recipe makes only a small number of updates; it is not a search for a good policy.
+
+```bash
+uv run --frozen python src/ppo/train.py \
+  --config configs/training/ppo_smoke.yaml \
+  --checkpoint runs/lab/imitation/policy.pt --output runs/lab/ppo
+uv run --frozen python src/ppo/evaluate.py \
+  --checkpoint runs/lab/ppo/policy.pt \
+  --evaluation configs/evaluation/smoke.yaml --output runs/lab/ppo-eval
+uv run --frozen python -m common.verify runs/lab/imitation-eval runs/lab/ppo-eval \
+  --output runs/lab/ppo-check.json
+uv run --frozen python -m common.comparison runs/lab/imitation-eval runs/lab/ppo-eval \
+  --output runs/lab/ppo-comparison
+```
+
+**Checkpoint:** `runs/lab/ppo/policy.pt` reloads successfully, and verification
+and comparison complete. In this comparison the reference is imitation, not
+the original baseline. Record whether cost, fill rate, and service level moved
+in the same direction. An unchanged or worse score is a valid observation.
+
+**Think about it:** can lower cost come from accepting more lost sales? What
+would you inspect before calling that change an improvement?
 
 Training smoke configurations use short eight-day rollouts and two optimizer
 updates/epochs as appropriate. They retain all 2,000 SKUs; they are larger than
 small unit-test fixtures.
+
+### Budgets for longer runs
 
 Non-smoke recipes use 91-day episodes, two CPU environments, eight training/two
 validation episodes and 20 imitation epochs. PPO uses 28-step rollouts and 20
@@ -93,6 +241,66 @@ PPO with a matching imitation checkpoint; their episode horizons must match.
 One-epoch CPU validation peaked at about 6.3 GiB. Allow more time for GNN training
 and reassess memory when increasing datasets. Use the annual `development.yaml`
 and `confirmation.yaml` protocols for policy comparisons.
+
+## Make one change
+
+### 8. Test whether more imitation training changes the outcome
+
+Predict the result before running: will four imitation epochs instead of two
+produce lower native cost, better service, both, or neither?
+
+Copy the configuration into your lab outputs:
+
+```bash
+cp configs/training/imitation_smoke.yaml runs/lab/imitation-four-epochs.yaml
+```
+
+In that copy, change only `imitation.epochs` from `2` to `4`. Keep the scenario,
+seed, model, runtime, and dataset unchanged. Reuse the dataset from activity 5,
+then evaluate with the same smoke protocol:
+
+```bash
+uv run --frozen python src/imitation/train.py \
+  --config runs/lab/imitation-four-epochs.yaml --dataset runs/lab/teacher \
+  --output runs/lab/imitation-four-epochs
+uv run --frozen python src/imitation/evaluate.py \
+  --checkpoint runs/lab/imitation-four-epochs/policy.pt \
+  --evaluation configs/evaluation/smoke.yaml \
+  --output runs/lab/imitation-four-epochs-eval
+uv run --frozen python -m common.verify \
+  runs/lab/imitation-eval runs/lab/imitation-four-epochs-eval \
+  --output runs/lab/four-epochs-check.json
+uv run --frozen python -m common.comparison \
+  runs/lab/imitation-eval runs/lab/imitation-four-epochs-eval \
+  --output runs/lab/four-epochs-comparison
+```
+
+**Checkpoint:** the new training run's `completed.json` records four epochs.
+Both policies evaluate against the same random streams. Compare the new report
+with your prediction, and retain an unchanged or worse result honestly. The
+trainer selects a checkpoint during training, so more epochs can still select
+the same policy. Reusing the smoke evaluation for this exercise makes it
+exploratory; these outcomes are not held-out confirmation evidence.
+
+## Wrap up
+
+### 9. Turn an observation into a research question
+
+Write a short lab note with the configuration you changed, the reference and
+candidate paths, cost and service differences, and whether the result matched
+your prediction. Separate what you observed from what you have not established.
+
+For a larger experiment, state a hypothesis and compute budget, choose an
+appropriate development protocol, and evaluate both reference and candidate
+under it. Use development seeds for tuning and reserve confirmation seeds until
+selection is complete. Keep scenario, objective, runtime, measurement window,
+and rollout grouping matched. See [evaluation](../docs/lab/evaluation.md) before
+scaling up; the smoke lab makes no policy-quality or speedup claim.
+
+Choose a next direction from the [workflow reference](#supported-workflows):
+try graph features with GNN imitation/PPO, explore the separately provisioned
+cuOpt solver, or study the [recorded research experiments](#recorded-research-experiments).
+For an agent-led experiment, follow [Arena's experiment guide](../docs/arena/experiments.md).
 
 ## Supported workflows
 
@@ -154,11 +362,11 @@ installation commands.
 Workflow READMEs list the retained correctness, calibration, profiling, replay,
 and numerical tools. They consume current bundles and evaluation artifacts;
 they are not additional policy workflows. From `examples/`, compare or verify
-two evaluations that used the same protocol, environment grouping, and streams:
+two lab evaluations that used the same protocol, environment grouping, and streams:
 
 ```bash
-uv run --frozen python -m common.verify runs/ss-smoke runs/ppo-eval --output runs/verify.json
-uv run --frozen python -m common.comparison runs/ss-smoke runs/ppo-eval --output runs/comparison
+uv run --frozen python -m common.verify runs/lab/ss runs/lab/ppo-eval --output runs/lab/verify.json
+uv run --frozen python -m common.comparison runs/lab/ss runs/lab/ppo-eval --output runs/lab/comparison
 ```
 
 CPU CI runs the packaged scenario and both MLP/GNN smoke chains. GPU solver and
