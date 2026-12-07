@@ -1,5 +1,37 @@
 # Constrained retail with economic SKU classes
 
+## The Problem in Plain Language
+
+Decide how much of each product to send along **suppliers → distribution
+centers (DCs) → stores** each day. The network has four suppliers, two DCs, and
+four stores carrying 2,000 distinct products, or **SKUs**. These stages make it
+a **multi-echelon** problem: a store's next replenishment depends on stock and
+shipments further upstream. Customer demand and delivery times vary, so an
+order placed today does not guarantee stock will be available when needed.
+
+The scenario name describes the tradeoffs:
+
+| Part of the name | What it means for a policy |
+| --- | --- |
+| `constrained` | Suppliers and DCs have shared daily dispatch limits across products and destinations. DCs have lower limits on two days of each repeating seven-day cycle, so a policy may need to build stock ahead of those days. The limits constrain shipments, not storage. |
+| `economic` | Performance includes the cost of holding stock, ordering and transport, and a penalty for unfilled customer demand. More stock can prevent shortages but also increase cost. |
+| `sku_classes` | Products have three different cost profiles: availability-sensitive products have higher shortage penalties and lower holding rates; inventory-sensitive products have lower shortage penalties and higher holding rates; standard products fall between them. These cost classes are separate from fast/medium/slow demand groups. |
+
+For example, when two products compete for the same dispatch allowance, an
+extra unit is not equally valuable for both: their expected demand, stock on
+hand, arrival times, and shortage and holding costs differ. A policy must
+balance those effects across locations and products. There is no hard spending
+budget in this bundle; costs contribute to the objective, while stock and
+dispatch constraints limit what can ship.
+
+This is a synthetic, nonperishable retail setting. It does not model spoilage,
+promotions, or customer backorders: unmet demand is recorded as lost sales.
+See the [inventory glossary](../../../../docs/lab/getting-started.md#inventory-concepts)
+for terminology and the [example workflows](../../../../examples/README.md#supported-workflows)
+for approaches to try. The detailed assumptions below define the actual inputs.
+
+## Load the Scenario
+
 `constrained_economic_sku_classes` is the only packaged scenario. Load it
 without generating or downloading any inputs:
 

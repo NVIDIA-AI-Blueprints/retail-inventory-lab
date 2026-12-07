@@ -1,146 +1,372 @@
-# Inventory Lab examples
+# Explore inventory experiments with Arena
 
-These research workflows use the sole packaged scenario,
-`constrained_economic_sku_classes`:
-10 nodes, 2,000 SKUs, 24,000 replenishment actions, six shared dispatch pools,
-a seven-day capacity calendar, and three SKU economic classes. The complete
-bundle ships inside Inventory Lab; onboarding requires no generation or overlay.
-See the [scenario assumptions](../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md).
+This walkthrough uses the four recorded experiments in this project to show
+how you work with agents through Arena: understand an existing policy, inspect
+its evidence, and ask your manager to plan and run a reproduction or a new idea.
+Start by reading the experiments; running them again is a separate step.
+
+The inventory problem is to keep stores supplied without paying too much to
+hold and move stock. Goods travel through suppliers → distribution centers
+(DCs) → stores. Those stages make the problem **multi-echelon**. Each distinct
+product is a **SKU** (stock-keeping unit); tracking many products makes it
+**multi-SKU**. Deliveries take time, customer demand varies, and products compete
+for shared shipment capacity.
+
+All four experiments use the packaged `constrained_economic_sku_classes`
+scenario: four suppliers, two DCs, four stores, and 2,000 SKUs. **Constrained**
+means that daily dispatch is limited, with a repeating weekly schedule.
+**Economic SKU classes** means products have different holding costs and
+penalties for unfilled demand. See the [scenario introduction](../inventory-lab/inventory_lab/scenarios/constrained_economic_sku_classes/README.md#the-problem-in-plain-language)
+and [inventory glossary](../docs/lab/getting-started.md#inventory-concepts) as
+new terms come up.
 
 ## First run
 
-From the repository root:
+### Open this project in Arena
+
+[Install Arena and configure your manager and subagents](../docs/arena/getting-started.md#option-a-use-the-examples)
+using the **examples** path. Complete the agent configuration and sign-in steps
+in that guide. Use this existing project; do not initialize a new project over
+it.
+
+From the repository root, enter `examples/` and prepare its Python environment:
 
 ```bash
 cd examples
-uv sync --frozen
-uv run --frozen python src/s-s/evaluate.py --evaluation configs/evaluation/smoke.yaml --output runs/ss-smoke
+uv sync --python 3.13 --frozen
 ```
 
-The smoke protocol runs two CPU episodes with seven warmup days and fourteen
-measured days, covering two complete capacity cycles after warmup. It checks
-execution and artifact generation; it does not establish policy quality.
-`runs/.gitkeep` preserves the output directory; generated runs remain ignored by Git.
-
-## Train and reload a policy
-
-Run these commands from `examples/`, after installation:
+Stay in `examples/` for Arena commands and your manager session. If Arena is
+not already running for this project:
 
 ```bash
-uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --prepare-data --output runs/teacher-smoke
-uv run --frozen python src/imitation/train.py --config configs/training/imitation_smoke.yaml --dataset runs/teacher-smoke --output runs/imitation-smoke
-uv run --frozen python src/imitation/evaluate.py --checkpoint runs/imitation-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/imitation-eval
-uv run --frozen python src/ppo/train.py --config configs/training/ppo_smoke.yaml --checkpoint runs/imitation-smoke/policy.pt --output runs/ppo-smoke
-uv run --frozen python src/ppo/evaluate.py --checkpoint runs/ppo-smoke/policy.pt --evaluation configs/evaluation/smoke.yaml --output runs/ppo-eval
+inventory-arena start
+inventory-arena status
 ```
 
-Training smoke configurations use short eight-day rollouts and two optimizer
-updates/epochs as appropriate. They retain all 2,000 SKUs; they are larger than
-small unit-test fixtures.
+Open the Dashboard URL reported by `status`. Launch your configured manager
+from the same directory, choosing one:
 
-Non-smoke recipes use 91-day episodes, two CPU environments, eight training/two
-validation episodes and 20 imitation epochs. PPO uses 28-step rollouts and 20
-updates after two critic warmups. Both use 8,000-SKU minibatches. Pair non-smoke
-PPO with a matching imitation checkpoint; their episode horizons must match.
-One-epoch CPU validation peaked at about 6.3 GiB. Allow more time for GNN training
-and reassess memory when increasing datasets. Use the annual `development.yaml`
-and `confirmation.yaml` protocols for policy comparisons.
+```bash
+# Codex manager
+codex
+```
+
+```bash
+# Claude Code manager
+claude
+```
+
+Your **manager** is the agent you talk to. It uses Arena's MCP tools to inspect
+and organize experiments. A **developer** agent implements or reproduces a
+policy; Arena then runs official evaluation as a script, and a **judge** agent
+reviews the candidate and its evidence. You can browse retained reports without
+starting any simulation or training.
+
+Start the conversation with:
+
+> Read AGENTS.md and follow the inventory-agent-manager skill. Give me a tour
+> of the four recorded experiments in this project. Show their parent/child
+> relationships, explain what each tried, and identify its plan, report, and
+> latest evaluation receipt. Don't start or rerun any work yet.
+
+### Follow the experiment lineage
+
+In the Dashboard, open **Lineage**, then use the **Board** to open each
+experiment's conversation, plan, and report. Follow this order:
+
+| Experiment | Question it explores | Plan | Report |
+| --- | --- | --- | --- |
+| Native baseline `(s,S)` | How does the built-in reorder rule perform? | [Plan](plans/baseline-ss-policy.md) | [Report](src/baseline-ss-policy/README.md) |
+| Tuned `(s,S)` thresholds | Can different reorder settings improve the same rule? | [Plan](plans/tuned-ss-thresholds.md) | [Report](src/tuned-ss-thresholds/README.md) |
+| cuOpt multi-echelon optimization | Can coordinating routes and products improve on the tuned rule? | [Plan](plans/cuopt-multiechelon-optimization.md) | [Report](src/cuopt-multiechelon-optimization/README.md) |
+| PPO cohort/refill refinement | Can a learned controller improve on the reported optimization result? | [Plan](plans/ppo-graph-cuopt-refinement.md) | [Report](src/ppo-graph-cuopt-refinement/README.md) |
+
+A **parent** is the experiment a new experiment builds on or compares against.
+Lineage records that relationship; it does not by itself prove that two results
+used matching evaluation conditions. The historical conversations are curated;
+private worker logs are not included, so some old messages have no run details.
+
+## Walk through the experiments
+
+### 1. Native baseline: learn the reorder rule
+
+Open the baseline's plan and report. A **baseline** is the reference policy
+against which later ideas are compared. This one uses the native `(s,S)` rule:
+when a location's **inventory position** falls to or below `s`, it requests
+enough stock to bring it toward `S`. Inventory position here is stock on hand
+plus goods already in transit. The thresholds come from forecasts and costs;
+there are no trained model weights.
+
+The rule uses **primary routes**, the preferred supplier or DC for a product.
+It does not automatically switch to an alternate source. A request is not a
+guaranteed shipment: the simulator still applies source-stock and shared
+capacity limits. **Lead time** is the delay from dispatch to arrival.
+
+Ask your manager:
+
+> Walk me through the native baseline experiment. Explain how forecasts and
+> costs determine its reorder levels, what it can observe, and why a store can
+> still lose sales. Show me the evidence that the saved policy reloads and
+> reproduces its behavior. Distinguish the historical report from the latest
+> official evaluation receipt.
+
+For a rerun, start with the selected baseline unchanged. Ask the manager to
+[draft a reproduction child](#rerun-an-experiment-through-arena), with no
+threshold tuning or alternate routing. This establishes a current reference
+before testing a new policy.
+
+### 2. Tuned thresholds: change when and how much to order
+
+Open the tuned experiment and compare its plan with the baseline's. **Tuning**
+means searching policy settings rather than changing the simulator. This
+policy adjusts reorder levels using six offsets and six lot-size multipliers,
+organized by supply-chain stage and product economic class. A **lot size** is
+an order quantity. It retains the baseline's primary routing.
+
+The tradeoff is concrete: ordering earlier or in larger amounts can prevent
+**stockouts**, when a store cannot meet all demand, but it can increase holding
+cost. Unfilled demand is **lost sales** in this scenario, rather than a customer
+backorder waiting to be fulfilled later.
+
+Ask your manager:
+
+> Compare the tuned-threshold experiment with its baseline parent. Explain
+> the twelve parameters in plain language, how candidates were screened and
+> selected, and which results are comparable. Show the selected settings and
+> separate search evidence from official evaluation evidence.
+
+For a rerun, specify whether you want to **evaluate the selected settings again**
+or **repeat the search**. The former reuses the saved policy; the latter needs
+a new child experiment, fresh development seeds, and an agreed search budget.
+**Seeds** label simulation randomness. Development seeds support tuning;
+reserved official seeds are kept separate for final evaluation.
+
+### 3. cuOpt: coordinate competing shipments
+
+Open the cuOpt experiment and its tuned parent. A **linear program (LP)** is an
+optimization model that chooses quantities subject to constraints. Here it
+considers shipment routes and products together, rather than treating each
+reorder decision independently. **Shared dispatch pools** limit total units
+shipped across several products and routes in a day; they are not storage limits.
+
+The selected policy solves an LP, applies its retained rounding and allocation
+rules, and falls back to the tuned parent when the solution does not meet its
+acceptance checks. The model's approximate objective is distinct from the
+actual costs charged by Inventory Lab. The retained formulation is also
+different from the standalone `cuopt-lp` starter workflow.
+
+Ask your manager:
+
+> Explain what the selected a1-15 cuOpt policy adds to the tuned parent. Show
+> how it handles alternate routes, shared dispatch capacity, and solver
+> failures. Identify which costs the optimization approximates and which
+> native simulator metrics evaluate it. Explain the historical early closure
+> and which evidence was waived.
+
+The historical report used validation results to close early; that lifecycle
+outcome does not imply the originally planned final test was completed. Check
+whether a later official receipt exists before interpreting Dashboard numbers.
+A **validation** result supports development and selection; it is not a
+substitute for an independent final evaluation.
+
+For a rerun, name the **selected a1-15 policy**, not the generic LP example.
+Have the manager verify the separate cuOpt solver environment and a compatible
+NVIDIA GPU before proposing execution. The solver needs a GPU even when the
+simulator runs on CPU. Follow the [report's prerequisites](src/cuopt-multiechelon-optimization/README.md#method).
+
+### 4. PPO: learn replenishment controls from simulation
+
+Open the PPO refinement experiment. **Reinforcement learning** updates a policy
+from outcomes of its actions. **PPO** (Proximal Policy Optimization) is the
+training method used here. A **cohort** groups products for the controller's
+decisions; a fixed refill allocator turns its controls into shipment requests.
+
+The selected policy is a multilayer perceptron (**MLP**, a feed-forward neural
+network). Despite its historical `ppo-graph-cuopt-refinement` directory name,
+it is not a graph neural network and does not call cuOpt during deployment.
+Evaluating a saved checkpoint, continuing training, and repeating the historical
+research campaign are three different scopes.
+
+Ask your manager:
+
+> Walk me through the selected PPO controller, its observation features, and
+> the refill allocator. Explain how its training reward relates to native
+> cost. Did it meet the plan's 5% improvement target? Check whether the parent
+> and child results form a matched comparison, and distinguish recorded
+> Success status from achievement of the research goal.
+
+The historical result missed the 5% target, and the parent comparison used
+different evaluation conditions. Preserve those findings rather than reading a
+lower headline cost or **Success** card as proof that the target was met.
+
+For a first rerun, ask to **evaluate the saved controller**, without retraining.
+If you want PPO continuation, ask for a new child plan naming the starting
+checkpoint, training budget, development comparison, and final handoff. The
+[report](src/ppo-graph-cuopt-refinement/README.md) describes the supported
+continuation; it does not preserve every historical exploration branch.
+
+## Read the Results
+
+Use **Leaderboard** to find results, then inspect each experiment's report and
+receipt with your manager. **Monte Carlo evaluation** runs multiple simulated
+operating periods, or **episodes**, with varying demand and shipment delays.
+**Warmup** evolves stock before the measured period; its costs are excluded
+from the reported measurement window.
+
+| Arena metric | What it tells you |
+| --- | --- |
+| Mean total cost | Average measured cost per episode: holding, ordering, shipping, and lost-sale penalties, in synthetic currency units (CU). Lower is better for the configured objective. |
+| Fill rate | Percentage of demanded units supplied. Higher means more demand was fulfilled. |
+| Service level | Percentage of store/product/day combinations with no unfilled demand, including zero-demand combinations. Supplying 9 of 10 demanded units has 90% fill but still has a stockout. |
+| Cost standard deviation | How much episode costs vary across simulated futures. |
+| CVaR95 | Average cost in the most expensive 5% of simulated outcomes, with fractional weighting at the boundary: a measure of costly tail outcomes. |
+
+Ask your manager to check the scenario, objective, warmup/measurement window,
+seeds, device, and rollout grouping before comparing two policies. Matching
+**random streams** means using the same actual demand and lead-time draws;
+matching seed labels alone does not guarantee that after runtime changes.
+A short **smoke check** verifies execution and artifacts, not policy quality.
+
+Each selected policy lives in `runs/<slug>/policy-bundle/`. Its official
+attempts retain `evaluation.json`, `settings.json`, and native results under
+`policy-bundle/eval/<request-id>/`. A **receipt** records the evaluated inputs,
+settings, and metrics. The report can contain older historical measurements;
+the Dashboard uses the experiment's recorded evaluation metrics. Have the
+manager identify which evidence supports each claim. Only successful
+experiments with recorded metrics appear on the leaderboard.
+
+## Rerun an experiment through Arena
+
+### Re-evaluate an existing selected policy
+
+This uses the saved `policy-bundle` without repeating training or search. Ask:
+
+> I want to re-evaluate the selected policy for <experiment>. Inspect its
+> bundle and the shared evaluation runner. Explain the required hardware,
+> protocol, compute scope, and what will change in the Dashboard. Check that
+> the inputs are available, then wait for me to confirm before moving it to
+> Evaluate.
+
+The checked-in `evaluation/run.sh` uses CUDA, 32 environments, and a 545-day
+horizon: 180 warmup days plus 365 measured days over 1,000 reserved episodes.
+This is a full official evaluation, not the short smoke command in each report.
+Read the actual runner and protocol with your manager before approving a run;
+see [evaluation runners](../docs/arena/evaluation-runners.md) for execution setup.
+
+When ready, tell your manager to move that experiment to **Evaluate**, or move
+its card in the Dashboard. The move clears its recorded metrics while the new
+attempt runs. Previous attempt files remain, but the original leaderboard
+values are replaced by the new result. Arena then runs the judge; the entry
+returns to the leaderboard after **Success**. A failed evaluation returns to
+**Develop**, where a developer may act on the failure.
+
+### Reproduce or extend the work in a new child
+
+Use a child when you want to preserve the existing experiment's metrics,
+rebuild a policy, repeat a search, continue training, or test a new idea. For
+example:
+
+> Draft a reproduction child of <experiment> with a fresh slug and new source
+> and run directories. Preserve the original experiment and artifacts. Use
+> the selected policy as the starting point, and state whether we are only
+> reproducing it or changing the method. Plan native development smoke and
+> matched reference checks on separate development seeds, a portable final
+> policy bundle, and the official evaluation. Explain the hardware and compute
+> budget. Keep the child in Draft until we agree on the plan.
+
+For the four examples, name the unchanged baseline, selected tuned settings,
+selected a1-15 cuOpt formulation, or saved PPO controller explicitly. A request
+to repeat a search or training run should name that larger scope instead.
+
+Review the plan with your manager, then say:
+
+> Proceed with the approved plan. Move the child experiment to Develop.
+
+The manager dispatches the developer through Arena and returns control to you.
+The developer performs its development checks, writes the report, and publishes
+the candidate in the new experiment's `policy-bundle`. Arena automatically
+continues through **Evaluate → Judge**. Completing Develop starts official
+evaluation; include its full budget in the plan even if development checks are
+small. The evaluation script measures the frozen candidate; it does not train
+or tune it. See the [experiment lifecycle](../docs/arena/experiments.md).
+
+### Follow the agents and discuss the result
+
+Open the experiment conversation to follow developer replies, evaluation
+results, and judge feedback. **WAITING** can mean an agent needs a tool
+permission decision. A blocked card gives the reason; ask your manager to
+explain it before requesting a retry. Use **Save message** for clarifications;
+when the active agent supports steering it can receive the message live,
+otherwise it sees it on a later run. Prose in a message does not change the
+official evaluation settings.
+
+After the experiment finishes, ask:
+
+> Compare this result with its parent using the reports and receipts. Did it
+> meet the approved criteria? Separate measured findings from explanations
+> we have not tested, and suggest one next experiment without starting it.
+
+Use `inventory-arena logs --tail 100` for service diagnostics,
+`inventory-arena restart` after runtime configuration changes, and
+`inventory-arena stop` to stop the service. Closing the manager does not stop
+Arena. See [operations and recovery](../docs/arena/operations.md).
 
 ## Supported workflows
 
-This is the maintained list of example entry points. The packaged scenario
-catalog contains only `constrained_economic_sku_classes`. Custom workspace
-bundles and generated economic variants are separate research inputs.
+The four experiments above are the Arena walkthrough. These additional
+standalone workflows are implementation references if you or your developer
+need to build a new policy; their results are separate from the recorded
+experiments.
 
-| Workflow | Entry points under `src/` | Configs under `configs/` | Outputs |
-| --- | --- | --- | --- |
-| [(s,S)](src/s-s/README.md) | `s-s/evaluate.py` | `policies/baseline_ss.yaml`, `evaluation/smoke.yaml` | Native evaluation and comparison evidence |
-| [MLP imitation](src/imitation/README.md) | `imitation/train.py`, `imitation/evaluate.py` | `training/imitation{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
-| [MLP PPO](src/ppo/README.md) | `ppo/train.py`, `ppo/evaluate.py` | `training/ppo{,_smoke}.yaml` | Updated `policy.pt`, training curve, evaluation |
-| [GNN imitation/PPO](src/gnn/README.md) | Shared imitation and PPO entry points | `training/gnn_imitation{,_smoke}.yaml`, `training/gnn_ppo{,_smoke}.yaml` | Teacher shards, `policy.pt`, evaluation |
-| [cuOpt LP](src/cuopt-lp/README.md) | `cuopt-lp/evaluate.py` | `policies/cuopt_lp.yaml`; alternative `cuopt_lp_barrier.yaml` | Portable JSON bundle, evaluation, solver diagnostics |
-
-Imitation and PPO evaluation commands share one implementation and accept both
-MLP and GNN bundles. Their existing command paths and flags remain supported.
-
-All evaluation commands accept an explicit protocol. `smoke.yaml` checks
-execution; `development.yaml`, `confirmation.yaml`, and
-`constrained_economic_sku_classes.yaml` provide longer research evaluations.
-The learning workflows require a teacher dataset before imitation and an
-imitation checkpoint before PPO. cuOpt requires the optional numerical extra
-and a separately provisioned GPU solver interpreter; see its workflow guide.
-
-The simulator enforces shared capacity for every policy. Per-SKU learning models
-currently omit shared-pool state and calendar phase from their features; running
-on this bundle does not make them capacity-aware or demonstrate optimal allocation.
-Solver dependencies are optional and are unnecessary for the first run.
-
-## Library integrations
-
-The examples reuse training and optimization libraries for their core algorithms:
-
-| Capability | Library API | Example-owned code |
+| Workflow | What it demonstrates | Guide |
 | --- | --- | --- |
-| PPO rollouts | TorchRL `Collector`, `TensorDictModule`, `ProbabilisticActor` | Native per-SKU environment view and gated action decoder |
-| PPO updates | TorchRL `ClipPPOLoss` and `generalized_advantage_estimate` | Joint per-SKU action distribution, gate entropy, distributed advantage RMS and imitation anchor |
-| Graph aggregation | PyG `MessagePassing(aggr="mean")` | Directed inventory graph features and policy architecture |
-| LP optimization | cuOpt `DataModel` and `solver.Solve` | Inventory LP formulation and solution acceptance checks |
-| Imitation | PyTorch losses, AdamW and distributed training | Native teacher requests and trajectory-level dataset splits |
+| Native `(s,S)` | Evaluate the built-in reorder rule. | [Commands](src/s-s/README.md) |
+| MLP imitation | Train a feed-forward model to copy teacher requests. | [Commands](src/imitation/README.md) |
+| MLP PPO | Refine an imitation checkpoint through simulation. | [Commands](src/ppo/README.md) |
+| GNN imitation/PPO | Combine information along shipment routes with a graph neural network. | [Commands](src/gnn/README.md) |
+| Deterministic cuOpt LP | Coordinate products in an optimization model using a separate GPU solver. | [Commands](src/cuopt-lp/README.md) |
 
-TorchRL and PyG are installed by `uv sync --frozen`. Both MLP and GNN PPO use
-the same TorchRL training path. The optional `cuopt` extra supplies SciPy for
-sparse model construction and CPU reference checks; the cuOpt GPU solver is
-installed in its separate `solver-runtime` project. See the [solver guide](src/cuopt-lp/README.md) for
-installation commands.
+## Train and reload a policy
+
+For direct script work outside the Arena workflow, follow the guides above.
+Run commands from `examples/`, use fresh output paths, and start with each
+guide's smoke recipe. The learning workflows need teacher data before
+imitation and a matching imitation checkpoint before PPO. Smoke training uses
+short eight-day rollouts and two optimizer updates/epochs as appropriate,
+while retaining all 2,000 SKUs. It establishes execution, not policy quality.
+
+Non-smoke recipes use 91-day episodes, two CPU environments, eight training/two
+validation episodes, and 20 imitation epochs. PPO uses 28-step rollouts and 20
+updates after two critic warmups. Both use 8,000-SKU minibatches. Match the
+imitation and PPO episode horizons. One-epoch CPU validation peaked at about
+6.3 GiB; reassess memory and time for larger budgets or GNNs. The simulator
+enforces capacity, but the per-SKU learning examples omit shared-pool state
+and calendar phase from their features.
 
 ## Optional diagnostics
 
-Workflow READMEs list the retained correctness, calibration, profiling, replay,
-and numerical tools. They consume current bundles and evaluation artifacts;
-they are not additional policy workflows. From `examples/`, compare or verify
-two evaluations that used the same protocol, environment grouping, and streams:
+Each recorded experiment's report has bounded evaluation/reload commands.
+For example, to smoke-test the selected recorded baseline directly, outside
+Arena, run from `examples/`:
 
 ```bash
-uv run --frozen python -m common.verify runs/ss-smoke runs/ppo-eval --output runs/verify.json
-uv run --frozen python -m common.comparison runs/ss-smoke runs/ppo-eval --output runs/comparison
+uv run --frozen python src/baseline-ss-policy/evaluate.py \
+  --evaluation configs/evaluation/research_smoke.yaml \
+  --output runs/arena-tour/baseline-smoke
 ```
 
-CPU CI runs the packaged scenario and both MLP/GNN smoke chains. GPU solver and
-performance diagnostics remain explicit manual runs. Smoke results make no
-policy-quality or speedup claim.
+That protocol uses two CPU episodes, two warmup days, and two measured days.
+It writes new artifacts to a fresh path; it does not update Arena's metrics.
+The other reports give the selected tuned, cuOpt, and PPO rerun commands and
+prerequisites. Such direct checks are an alternative for users doing script
+work; an Arena manager delegates policy testing and artifact production through
+Arena rather than running those commands itself.
 
 ## Custom scenarios
 
-Evaluation entry points default to the packaged scenario. Training configurations
-name it explicitly. For a custom scenario, create a catalog directory with a
-`catalog.yaml` containing `schema_version: 1` and a `scenarios` mapping from an ID
-to its bundle's relative directory. Pass `--catalog /path/to/catalog` and
-`--scenario my-scenario` to evaluation; for training, pass the catalog and set
-`scenario: my-scenario` in the training configuration. The Python API also accepts
-`ScenarioReference(path=...)` with an explicit `workspace_root`; see
-[scenario authoring](../docs/lab/scenarios.md). Runtime, policy, training and
-evaluation inputs remain separate from simulator truth.
-
-To explore alternate cost structures, follow the optional
-[economic variant generator](../docs/lab/constrained-retail-benchmark.md).
-It derives standalone bundles from the packaged scenario and preserves its
-physical constraints.
-
-## Recorded research experiments
-
-These four experiments preserve the historical Arena lineage and metrics while providing runnable selected policies. They complement the workflows above; their historical measurements do not describe the existing MLP/GNN or deterministic LP examples.
-
-| Experiment | Plan | Runnable scope |
-|---|---|---|
-| [Native baseline (s,S)](src/baseline-ss-policy/README.md) | [Plan](plans/baseline-ss-policy.md) | Native evaluation/reload |
-| [Tuned (s,S) thresholds](src/tuned-ss-thresholds/README.md) | [Plan](plans/tuned-ss-thresholds.md) | Frozen thresholds, bounded candidate search, evaluation/reload |
-| [cuOpt multi-echelon optimization](src/cuopt-multiechelon-optimization/README.md) | [Plan](plans/cuopt-multiechelon-optimization.md) | Selected a1-15 formulation, evaluation/reload; optional GPU solver |
-| [PPO cohort/refill refinement](src/ppo-graph-cuopt-refinement/README.md) | [Plan](plans/ppo-graph-cuopt-refinement.md) | Selected cohort/refill actor, PPO continuation, evaluation/reload |
-
-The historical cuOpt entry reports validation-only early closure. The PPO result missed its 5% improvement target. Reports distinguish recorded lifecycle status from research success criteria and identify unmatched comparisons.
-
-To view the four entries, use an already configured Arena installation, change into `examples/`, and run `inventory-arena start` (or `inventory-arena run` in the foreground). Open the Dashboard URL reported by `inventory-arena status`. The checked-in `.arena/experiments/` records include curated final conversations with portable paths. Private run logs are omitted, so these historical messages do not link to run details. New local runtime state is ignored. Do not initialize another project over this populated directory.
-
-Each selected policy is ready to evaluate in `runs/<slug>/policy-bundle/`, with regular files and all inference assets. Its latest official evaluation receipts and settings are retained under `policy-bundle/eval/<request-id>/`. Receipts preserve their original hashes and artifact references; bulky native result tables and archived evaluator copies are omitted. The Dashboard metrics come from these receipts. Reports under `src/` retain the original historical measurements, which can differ from the later evaluations. To run a new official evaluation, move the experiment to Evaluate in the Dashboard; shared settings live in `evaluation/run.sh`. The move clears the experiment's recorded metrics. A valid result goes to the judge, and the experiment returns to the leaderboard only when it finishes in Success again; a failed evaluation returns it to a developer agent.
-
-Selected policy assets and compact historical evidence are under each experiment's `assets/`. Large trial archives are omitted. No external archive is needed for the documented bounded commands. Full campaigns are optional and may produce different results under the current runtime; use new output paths. Re-evaluating a recorded experiment replaces its historical leaderboard metrics, so leave experiments whose metrics you want to keep where they are.
+The examples default to the packaged scenario; custom scenarios are a separate
+research input. See [scenario authoring](../docs/lab/scenarios.md) and the
+optional [economic variant generator](../docs/lab/constrained-retail-benchmark.md).
+Keep scenario, policy, runtime, and evaluation protocol separate. A different
+scenario or objective needs its own comparison evidence.
