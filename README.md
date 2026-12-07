@@ -142,7 +142,7 @@ See [Arena getting started](docs/arena/getting-started.md) for configuration det
 | --- | --- |
 | 🤖 Coordinate policy discovery with AI agents | [Get started with Arena](docs/arena/getting-started.md) |
 | 🧪 Use the simulator and evaluation library directly | [Get started with Inventory Lab](docs/lab/getting-started.md) |
-| 📈 Run policy examples and browse recorded Arena experiments (baseline, tuned (s,S), cuOpt, PPO) | [Explore policy examples](examples/README.md) |
+| 📈 Explore recorded experiments and rerun them with agents | [Arena experiment walkthrough](examples/README.md) |
 | 📚 Explore Documentation | [Documentation](docs/README.md) |
 | 🚀 Deploy a preconfigured environment | [Nebius](deploy/nebius/README.md) |
 | 🛠️ Develop this project | [Contributing](CONTRIBUTING.md) |

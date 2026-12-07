@@ -1,6 +1,7 @@
 # Train Inventory Policies
 
-The [examples project](../../examples/README.md) shows a three-stage path:
+The [standalone example workflows](../../examples/README.md#supported-workflows)
+support a three-stage path:
 evaluate an untuned `(s, S)` reference, train an imitation policy from native
 requested actions, then optimize it with proximal policy optimization (PPO).
 The scripts keep policy code, training settings, evaluation protocols, and
@@ -19,7 +20,7 @@ uv run --frozen python src/imitation/train.py \
   --prepare-data --output runs/teacher-data
 ```
 
-Follow the [CPU smoke workflow](../../examples/README.md#train-and-reload-a-policy)
+Follow the [imitation smoke workflow](../../examples/src/imitation/README.md#method)
 to train, evaluate, and hand an imitation bundle to PPO. Smoke settings check
 execution; see the [development budgets](../../examples/README.md#train-and-reload-a-policy)
 and use development/confirmation protocols for policy comparisons. The example [imitation](../../examples/src/imitation/README.md)

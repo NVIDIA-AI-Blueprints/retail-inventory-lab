@@ -77,8 +77,11 @@ the native simulator. The examples environment installs TorchRL and PyG for the
 learning workflows; this heuristic does not use them. `smoke.yaml` runs two
 episodes with seven warm-up and fourteen measured days. It checks execution and
 artifact generation; it does not establish policy quality. Run example commands
-from `examples/` so their relative paths resolve correctly. See the [examples guide](../../examples/README.md)
-for imitation learning and PPO workflows.
+from `examples/` so their relative paths resolve correctly. See the standalone
+[imitation learning](../../examples/src/imitation/README.md) and
+[PPO](../../examples/src/ppo/README.md) guides for training workflows, or the
+[Arena walkthrough](../../examples/README.md) to explore recorded experiments
+with your manager agent.
 
 ## Inspect the Results
 

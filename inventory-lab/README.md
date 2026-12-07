@@ -18,7 +18,7 @@ for terms such as SKU, multi-echelon, lead time, and dispatch capacity.
 - [Use the environment](../docs/lab/environment.md)
 - [Implement a policy](../docs/lab/policies.md)
 - [Train a policy](../docs/lab/training.md)
-- [Explore policy examples](../examples/README.md)
+- [Walk through recorded experiments with Arena](../examples/README.md)
 - [Evaluate policies](../docs/lab/evaluation.md)
 - [Create a scenario](../docs/lab/scenarios.md)
 - [API reference](../docs/lab/reference.md) and [simulator mathematics](../docs/lab/mathematics.md)
