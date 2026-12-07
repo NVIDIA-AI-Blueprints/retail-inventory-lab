@@ -17,27 +17,9 @@ from pydantic import ValidationError
 
 from inventory_arena import config
 from inventory_arena.cli import editors
-from inventory_arena.cli import status as status_cli
 from inventory_arena.services.sandbox import gpus, host, image, volume
 from inventory_arena.services.sandbox.models import CommandResult
 from inventory_arena.services.sandbox.policy import build_policy
-
-
-def test_status_line_names_where_agents_run_only_when_openshell_is_involved() -> None:
-    """The status command prints one line when an agent is sandboxed, refused, or fell back to the host."""
-    host_only = {"agents": [{"name": "developer", "state": "host", "reason": None}]}
-    assert status_cli._agents_line(host_only) is None
-    assert status_cli._agents_line(None) is None
-    assert status_cli._agents_line({"agents": "x"}) is None
-    summary = {
-        "agents": [
-            {"name": "developer", "state": "sandbox", "reason": None},
-            {"name": "judge", "state": "host", "reason": "the API does not listen on 127.0.0.1"},
-        ]
-    }
-    line = status_cli._agents_line(summary)
-    assert line == "agents: developer sandbox, judge host (the API does not listen on 127.0.0.1)"
-
 
 # Policy
 
@@ -286,12 +268,28 @@ def test_the_work_tree_search_stops_below_the_home_directory(tmp_path: Path, mon
     assert host.work_tree(project) == project
 
 
-def test_gpus_are_none_on_a_host_without_nvidia_devices(tmp_path: Path) -> None:
-    """``all`` becomes ``none`` without NVIDIA device nodes; explicit settings are kept."""
+def test_gpu_availability(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """Defaults fall back with a warning, but explicit GPU counts must be satisfied."""
+    monkeypatch.setattr(gpus, "docker_cdi_status", lambda: True)
     assert gpus.available_gpus("all", tmp_path) == "none"
+    assert "no NVIDIA GPU devices" in caplog.text
+    with pytest.raises(ValueError, match="no NVIDIA GPU"):
+        gpus.available_gpus(2, tmp_path)
     (tmp_path / "nvidiactl").touch()
+    (tmp_path / "nvidia0").touch()
     assert gpus.available_gpus("all", tmp_path) == "all"
-    assert gpus.available_gpus(2, tmp_path) == 2
+    assert gpus.available_gpus(1, tmp_path) == 1
+    with pytest.raises(ValueError, match="only 1"):
+        gpus.available_gpus(2, tmp_path)
+    monkeypatch.setattr(gpus, "docker_cdi_status", lambda: False)
+    assert gpus.available_gpus("all", tmp_path) == "none"
+    assert "Docker CDI support is disabled" in caplog.text
+    with pytest.raises(ValueError, match="CDI support is disabled"):
+        gpus.available_gpus(1, tmp_path)
+    assert gpus.available_gpus("none", tmp_path) == "none"
+    monkeypatch.setattr(gpus, "docker_cdi_status", lambda: None)
+    assert gpus.available_gpus("all", tmp_path) == "all"
+    assert "Could not check Docker CDI" in caplog.text
 
 
 def test_a_permission_choice_for_an_unknown_session_is_a_permission_error() -> None:

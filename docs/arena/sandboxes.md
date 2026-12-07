@@ -58,6 +58,9 @@ checks as the only guard. Add these settings to the gateway's configuration,
 `~/.config/openshell/gateway.toml`:
 
 ```toml
+[openshell]
+version = 2
+
 [openshell.drivers.docker]
 allow_driver_config = true
 enable_bind_mounts = true
@@ -117,13 +120,24 @@ sandbox:
 - `providers`: [OpenShell providers](https://docs.nvidia.com/openshell/latest/)
   to attach to each sandbox, which supply model credentials without Arena or the
   agent seeing them.
-- `gpus`: the GPUs each sandbox gets. `all` becomes `none` on a machine without
-  NVIDIA devices.
+- `gpus`: the GPUs each sandbox gets. `all` becomes `none`, with a warning, if
+  no NVIDIA devices are found or Docker reports CDI disabled. An explicit count
+  refuses agent runs if there are too few devices or CDI is disabled. If Docker's
+  CDI status cannot be checked, OpenShell validates the request when creating
+  the sandbox. The check uses the local Docker CLI and local device nodes, so it
+  assumes they correspond to the gateway's Docker daemon.
 - `gateway`: the OpenShell gateway to use, by name.
 - `hosts`: endpoints every sandbox may reach; see [Network access](#network-access).
 
 Arena decides where each agent runs once, when it starts. After changing these
 settings, restart Arena.
+
+GPU sandboxes require Docker CDI support and an NVIDIA CDI specification on the
+Docker host. Check the daemon's CDI directories with `docker info`. Follow the
+[Docker CDI documentation](https://docs.docker.com/reference/cli/dockerd/#configure-cdi-devices)
+and the [NVIDIA CDI setup guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/cdi-support.html)
+to enable CDI and generate the specification. Set `gpus: none` if sandboxed
+agents do not need GPUs.
 
 ### Network access
 

@@ -381,6 +381,17 @@ inventory-arena start
 inventory-arena status
 ```
 
+Arena serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
+`http://127.0.0.1:57341/mcp` by default. `start` waits up to 15 minutes for API
+health and readiness, including any OpenShell sandboxes. If startup fails or
+times out, follow the
+[operations guide](operations.md#startup-and-diagnostics).
+
+`inventory-arena status` reports API health and readiness and shows where the
+agents run. These locations reflect Arena's startup decision. If the agents run
+in sandboxes and you use neither API keys nor providers, sign them in now with
+`inventory-arena sandbox login`.
+
 Then launch **one** manager from that same directory:
 
 ```bash
@@ -396,16 +407,6 @@ claude
 In your first manager message, ask it to read `AGENTS.md` and follow the
 `inventory-agent-manager` skill. This also makes the shared guidance explicit
 for managers that do not automatically load `AGENTS.md`.
-
-Arena serves the [Dashboard](http://127.0.0.1:57341/) and MCP tools at
-`http://127.0.0.1:57341/mcp` by default. `start` waits up to 15 minutes for API
-health and readiness, including any OpenShell sandboxes. If startup fails or
-times out, follow the
-[operations guide](operations.md#startup-and-diagnostics).
-
-`inventory-arena status` shows where the agents run. If they run in sandboxes
-and you use neither API keys nor providers, sign them in now with
-`inventory-arena sandbox login`.
 
 Continue with [run experiments](experiments.md) to draft and start your first
 policy experiment.

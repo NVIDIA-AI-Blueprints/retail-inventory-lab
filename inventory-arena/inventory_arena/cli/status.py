@@ -69,11 +69,9 @@ def status_command(json_output: bool) -> None:
         click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
         click.echo(f"dashboard: {report.dashboard_url}")
-        click.echo(f"health: {'healthy' if report.healthy else 'unhealthy'}")
-        click.echo(f"ready: {'yes' if report.ready else 'no'}")
-        agents = _agents_line(report.execution)
-        if agents is not None:
-            click.echo(agents)
+        click.secho(f"health: {'healthy' if report.healthy else 'unhealthy'}", fg="green" if report.healthy else "red")
+        click.secho(f"ready: {'yes' if report.ready else 'no'}", fg="green" if report.ready else "red")
+        click.echo(_agents_line(report.execution))
         click.echo(f"logs: {report.log_directory}")
     if not report.healthy or not report.ready:
         raise click.exceptions.Exit(1)
@@ -102,17 +100,20 @@ def _read_execution(url: str) -> dict[str, object] | None:
     return cast(dict[str, object], decoded) if isinstance(decoded, dict) else None
 
 
-def _agents_line(summary: dict[str, object] | None) -> str | None:
-    """Return one line naming where each agent runs, unless every agent runs on the host as configured."""
+def _agents_line(summary: dict[str, object] | None) -> str:
+    """Return the compact execution summary, colouring each agent's state."""
     agents = summary.get("agents") if summary is not None else None
     if not isinstance(agents, list):
-        return None
+        return "agents: unknown"
     rows = [cast(dict[str, object], row) for row in cast(list[object], agents) if isinstance(row, dict)]
-    if all(row.get("state") == "host" and not row.get("reason") for row in rows):
-        return None
-    described = [
-        f"{row.get('name')} {row.get('state')}" + (f" ({row['reason']})" if row.get("reason") else "") for row in rows
-    ]
+    if not rows:
+        return "agents: none"
+    described = []
+    for row in rows:
+        state = row.get("state")
+        label = f"{row.get('name')} {state}" + (f" ({row['reason']})" if row.get("reason") else "")
+        colour = "green" if state == "sandbox" else "red" if state == "refused" else "yellow"
+        described.append(click.style(label, fg=colour))
     return f"agents: {', '.join(described)}"
 
 

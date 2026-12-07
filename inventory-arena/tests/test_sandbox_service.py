@@ -189,6 +189,26 @@ def _sandboxes(
     )
 
 
+def test_explicit_gpu_failure_refuses_agents_before_sandbox_creation(tmp_path: Path, fakes: Path) -> None:
+    """An unsatisfied explicit GPU request cannot silently run the agent on the host."""
+    project = tmp_path / "project"
+    project.mkdir()
+    sandboxes = SandboxService(
+        settings=SandboxConfig(enable="auto", gpus=1),
+        agents={"developer": SandboxedAgent(type="acp")},
+        project_root=project,
+        state_dir=tmp_path / "state",
+        device_dir=tmp_path,
+    )
+    asyncio.run(sandboxes.start_all())
+    agents = sandboxes.summary()["agents"]
+    assert agents == [{
+        "name": "developer", "state": "refused",
+        "reason": "no NVIDIA GPU devices were found; See the OpenShell sandbox documentation for GPU and CDI setup.",
+    }]
+    assert not _calls(fakes, "openshell", "sandbox", "create")
+
+
 def _subagents(tmp_path: Path, sandboxes: SandboxService) -> SubagentService:
     """Build a subagent service whose backends start processes through the sandboxes' executors."""
     agent = tmp_path / "agent.py"

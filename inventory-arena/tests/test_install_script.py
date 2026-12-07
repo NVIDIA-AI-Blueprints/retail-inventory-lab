@@ -8,15 +8,20 @@ from __future__ import annotations
 import os
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import time
+import tomllib
 from pathlib import Path
 
 import pytest
 
 _INSTALL_SCRIPT = Path(__file__).parents[2] / "install.sh"
-_CONFIGURED_GATEWAY = """[openshell.drivers.docker]
+_CONFIGURED_GATEWAY = """[openshell]
+version = 2
+
+[openshell.drivers.docker]
 allow_driver_config = true
 enable_bind_mounts = true
 
@@ -28,6 +33,15 @@ enabled = false
 def _write_executable(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
     path.chmod(0o755)
+
+
+def _isolate_system_tools(bin_dir: Path, env: dict[str, str]) -> None:
+    """Expose required system tools without finding the host's Node.js or npx."""
+    for tool in ("bash", "sh", "env", "cat", "cp", "chmod", "mkdir", "python3"):
+        found = shutil.which(tool, path="/usr/bin:/bin")
+        assert found is not None, tool
+        (bin_dir / tool).symlink_to(found)
+    env["PATH"] = str(bin_dir)
 
 
 def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
@@ -248,6 +262,7 @@ def test_declining_prerequisite_does_not_download(tmp_path: Path, missing: str, 
     bin_dir, env, uv_calls = _base_env(tmp_path)
     if missing == "npx":
         (bin_dir / "npx").unlink()
+        _isolate_system_tools(bin_dir, env)
         _fake_uv(bin_dir / "uv")
     downloads = tmp_path / "downloads"
     env["DOWNLOADS"] = str(downloads)
@@ -264,6 +279,7 @@ def test_installs_npx_after_confirmation(tmp_path: Path, broken_tool: str | None
     """Bootstrap nvm and make the installed npx available without a shell restart."""
     bin_dir, env, uv_calls = _base_env(tmp_path)
     (bin_dir / "npx").unlink()
+    _isolate_system_tools(bin_dir, env)
     _fake_uv(bin_dir / "uv")
     fake_nvm = tmp_path / "nvm.sh"
     fake_nvm.write_text(
@@ -319,6 +335,21 @@ def _openshell_env(tmp_path: Path, gateway_text: str) -> tuple[dict[str, str], P
 
 
 _PARTIAL_GATEWAY = "[openshell]\nversion = 2\n\n[openshell.drivers.docker]\nenable_bind_mounts = false\n"
+
+
+@pytest.mark.parametrize("version", [None, 1])
+def test_openshell_gateway_version_is_set(tmp_path: Path, version: int | None) -> None:
+    """A missing or outdated gateway version is corrected while other settings are preserved."""
+    gateway_text = _CONFIGURED_GATEWAY.replace("version = 2\n", "" if version is None else f"version = {version}\n")
+    gateway_text = gateway_text.replace("[openshell]\n", '[openshell]\ncustom = "keep"\n')
+    env, gateway, _ = _openshell_env(tmp_path, gateway_text)
+
+    status, output = _run_with_terminal(env, ["y\n", "n\n"])
+
+    assert status == 0, output
+    config = tomllib.loads(gateway.read_text(encoding="utf-8"))
+    assert config["openshell"]["version"] == 2
+    assert config["openshell"]["custom"] == "keep"
 
 
 @pytest.mark.parametrize("restart", [True, False])
@@ -414,6 +445,7 @@ def test_offers_to_install_openshell_then_configures_it(tmp_path: Path) -> None:
     assert "installing OpenShell" in output and "sudo" in output
     gateway = Path(env["HOME"]) / ".config" / "openshell" / "gateway.toml"
     assert "allow_driver_config = true" in gateway.read_text(encoding="utf-8")
+    assert tomllib.loads(gateway.read_text(encoding="utf-8"))["openshell"]["version"] == 2
     assert "systemctl --user restart openshell-gateway" in output
     assert "restart" not in calls.read_text(encoding="utf-8")
     assert "installation complete" in output

@@ -155,6 +155,7 @@ import pathlib, re, sys
 mode, path = sys.argv[1], pathlib.Path(sys.argv[2])
 text = path.read_text() if path.exists() else ""
 wanted = {
+    "openshell": {"version": "2"},
     "openshell.drivers.docker": {"allow_driver_config": "true", "enable_bind_mounts": "true"},
     "openshell.drivers.docker.resource_admission": {"enabled": "false"},
 }
@@ -196,7 +197,7 @@ configure_openshell() {
         info "the OpenShell gateway already allows Arena's sandboxes"
         return 0
     fi
-    info "OpenShell is installed. Arena runs its agents in OpenShell sandboxes, which need the gateway's Docker driver"
+    info "OpenShell is installed. Arena needs gateway configuration version 2 and the gateway's Docker driver"
     info "to allow driver configuration and bind mounts, with resource admission off; Arena's own mount checks then"
     info "guard the mounts. This changes ${OPENSHELL_GATEWAY_CONFIG} and keeps its other settings."
     ask "Update the OpenShell gateway configuration for Arena?" || status=$?

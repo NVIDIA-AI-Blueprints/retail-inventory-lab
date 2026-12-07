@@ -10,9 +10,43 @@ from pathlib import Path
 from urllib.error import URLError
 
 import pytest
+from click.testing import CliRunner
 
 from inventory_arena import config
 from inventory_arena.cli import status
+
+
+def test_status_shows_coloured_sandbox_health(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Status distinguishes a ready sandbox from host fallback and unavailable sandboxes."""
+    health = status.EndpointStatus("/health", True, 200, "healthy", None)
+    ready = status.EndpointStatus("/ready", True, 200, "ready", None)
+    execution = {"agents": [
+        {"name": "developer", "state": "sandbox"},
+        {"name": "judge", "state": "host", "reason": "gateway unavailable"},
+        {"name": "other", "state": "refused", "reason": "sandbox is stopped"},
+    ]}
+    monkeypatch.setattr(status, "require_project_root", lambda: None)
+    report = status.StatusReport("/", health, ready, "/logs", execution)
+    monkeypatch.setattr(status, "_build_status_report", lambda: report)
+    result = CliRunner().invoke(status.status_command, [], color=True)
+    assert result.exit_code == 0
+    assert "\x1b[32mhealth: healthy" in result.output
+    assert "\x1b[32mready: yes" in result.output
+    assert "\x1b[32mdeveloper sandbox" in result.output
+    assert "\x1b[33mjudge host (gateway unavailable)" in result.output
+    assert "\x1b[31mother refused (sandbox is stopped)" in result.output
+
+
+def test_status_always_reports_agent_locations() -> None:
+    """Host-only, empty, and unavailable execution summaries all produce an agents line."""
+    import click
+
+    assert click.unstyle(status._agents_line({"agents": [
+        {"name": "developer", "state": "host", "reason": None},
+        {"name": "judge", "state": "host", "reason": None},
+    ]})) == "agents: developer host, judge host"
+    assert status._agents_line({"agents": []}) == "agents: none"
+    assert status._agents_line(None) == "agents: unknown"
 
 
 class _FakeResponse:
