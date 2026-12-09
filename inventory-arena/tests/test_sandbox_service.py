@@ -67,6 +67,9 @@ elif command == ["sandbox", "get"]:
         print('Error:   x code: NotFound, message: "sandbox not found"', file=sys.stderr)
         sys.exit(1)
     print(json.dumps(sandboxes[name]))
+    if flag("ready-after-get") and sandboxes[name]["phase"] == "Provisioning":
+        sandboxes[name]["phase"] = "Ready"
+        save()
 elif command == ["sandbox", "delete"]:
     sandboxes.pop(args[2], None)
     save()
@@ -464,23 +467,14 @@ def test_a_starting_sandbox_is_awaited_and_a_failed_one_is_unavailable(
 ) -> None:
     """Startup waits while a new sandbox is starting, and gives up on one that failed."""
     (fakes / "phase").write_text(phase)
-    store = fakes / "sandboxes.json"
+    if phase == "Provisioning":
+        (fakes / "ready-after-get").touch()
 
-    def ready() -> None:
-        sandboxes = json.loads(store.read_text())
-        for entry in sandboxes.values():
-            entry["phase"] = "Ready"
-        store.write_text(json.dumps(sandboxes))
-
-    async def scenario() -> SandboxService:
-        sandboxes = _sandboxes(tmp_path)
-        if phase == "Provisioning":
-            asyncio.get_running_loop().call_later(0.3, ready)
-        await sandboxes.start()
-        return sandboxes
-
-    sandboxes = asyncio.run(scenario())
+    sandboxes = _sandboxes(tmp_path)
+    asyncio.run(sandboxes.start())
     assert _states(sandboxes)["developer"][0] == state
+    if phase == "Provisioning":
+        assert len(_calls(fakes, "openshell", "sandbox", "get")) >= 2
 
 
 def test_running_as_root_is_refused_before_anything_is_created(fakes: Path, tmp_path: Path) -> None:
