@@ -15,8 +15,8 @@ dependencies = [
     "fastmcp>=4.2.6,<4.3",
     # FastAPI 0.x reserves compatibility for patch releases.
     "fastapi>=0.165.2,<0.166",
-    # FastAPI 0.165 passes get_logger arguments positionally; 1.46 makes them keyword-only.
-    "opentelemetry-api<1.46",
+    # FastAPI 0.165 passes get_logger arguments positionally; 1.46.0 makes them keyword-only.
+    "opentelemetry-api!=1.46.0,<1.47",
     "agent-client-protocol>=1.1.0,<1.2",
     "click>=8.5.1,<9",
     "python-dotenv>=1.2.4,<2",

@@ -20,6 +20,7 @@ def test_fresh_install_excludes_incompatible_telemetry_api() -> None:
 
     assert "1.45.2" in telemetry.specifier
     assert "1.46.0" not in telemetry.specifier
+    assert "1.46.1" in telemetry.specifier
     assert "1.47.0" not in telemetry.specifier
 
 
