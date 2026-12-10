@@ -63,7 +63,10 @@ class Application:
         # Load the runtime configuration from the project's .arena configuration.
         runtime_config = config.get_config()
         # Each subagent's stage decides what its sandbox may write and whether it reaches the judge endpoint.
-        session_options = {stage.subagent: stage.session for stage in STAGES.values() if stage.subagent is not None}
+        session_options = {
+            name: stage.session
+            for stage in STAGES.values() for name in (stage.subagent, stage.follow_up) if name is not None
+        }
 
         # Initialize the event bus for inter-service communication.
         event_bus = EventBus()

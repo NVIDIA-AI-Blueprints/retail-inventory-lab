@@ -210,8 +210,8 @@ that Arena added to the session. Arena never selects a persistent option.
 ### Stage session requirements
 
 A stage, not an agent's configuration, decides how its runs open their
-sessions, so any agent configured for it meets the same requirements. Only
-Judge sets them, and it sets all three:
+sessions, so any agent configured for it meets the same requirements. Judge
+sets all three, and so do Success and Fail for the run that answers a message:
 
 - Read-only: the session runs in the agent's `read_only_mode`, or in its
   `session_mode` when it has none.
@@ -605,7 +605,10 @@ any ACP run. A message that was not delivered, whose delivery is unconfirmed,
 or that made the agent start a turn Arena does not track adds an Arena notice;
 an accepted or unsent message adds none. Arena checks the advertised
 capability, not the adapter build, so an agent process that answers by starting
-a turn is not steered again; the next run starts a new process.
+a turn is not steered again; the next run starts a new process. On an
+experiment in `SUCCESS` or `FAIL` without a run, the message starts one
+read-only `judge` run, which answers in the conversation and leaves the
+experiment in its column.
 
 The saved conversation contains user messages, worker final responses, judge
 replies, and Arena notices. Each experiment keeps the same thread for the
@@ -683,7 +686,8 @@ an `operation`, `category`, `summary`, `retryable` classification, and
 `GET /api/experiment-statuses` lists the columns in order: Draft, Develop,
 Evaluate, Judge, Success, and Fail. Each
 entry carries its stage's rules for the Dashboard: `subagent` (the entry it
-runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
+runs, or null), `follow_up` (the entry that answers a message there, or null),
+`requires_evaluation`, `clears_results`, `resets_counters`, and
 `terminal`.
 `GET /api/subagent-execution` reports worker readiness. Its `ready` field
 indicates whether all ACP workers can accept work based on their execution
@@ -822,7 +826,8 @@ works only on that experiment:
 
 A judge may move or block only while its run is the experiment's current run,
 so its first move or block ends its authority. Its move to Develop counts as an
-automatic return.
+automatic return. A judge run that answers a message on a finished experiment
+can only move it to `DEVELOP`, and that move uses no return.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including move and recovery

@@ -41,6 +41,9 @@ class Stage:
     agent must move the experiment itself. A failed run moves the experiment to
     ``on_failure``, counted as an automatic return, or blocks the stage without one.
     Entering a stage that ``clears_results`` discards this run's evaluation.
+    ``follow_up`` names the entry that answers a user message sent to a stage
+    that runs no subagent. Its run leaves the experiment where it is and may
+    only send it to Develop.
     ``session`` says how the stage's runs open their sessions, whichever agent
     the configuration names.
     """
@@ -48,6 +51,7 @@ class Stage:
     description: str
     tone: ExperimentStatusTone
     subagent: str | None = None
+    follow_up: str | None = None
     on_success: ExperimentStatus | None = None
     on_failure: ExperimentStatus | None = None
     clears_results: bool = False
@@ -56,6 +60,8 @@ class Stage:
     terminal: bool = False
     session: SessionOptions = field(default_factory=SessionOptions)
 
+
+_JUDGE_SESSION = SessionOptions(read_only=True, isolated=True, arena_mcp="judge")
 
 STAGES: dict[ExperimentStatus, Stage] = {
     ExperimentStatus.DRAFT: Stage(
@@ -73,16 +79,15 @@ STAGES: dict[ExperimentStatus, Stage] = {
     ),
     ExperimentStatus.JUDGE: Stage(
         description="Review the evaluated candidate's integrity and evidence, then move it on or send it back.",
-        tone="info", subagent="judge", requires_evaluation=True,
-        session=SessionOptions(read_only=True, isolated=True, arena_mcp="judge"),
+        tone="info", subagent="judge", requires_evaluation=True, session=_JUDGE_SESSION,
     ),
     ExperimentStatus.SUCCESS: Stage(
         description="Terminal state: the experiment goal was met and the final report is written.",
-        tone="success", terminal=True, requires_evaluation=True,
+        tone="success", terminal=True, requires_evaluation=True, follow_up="judge", session=_JUDGE_SESSION,
     ),
     ExperimentStatus.FAIL: Stage(
         description="Terminal state: the experiment goal was not met and the final report is written.",
-        tone="danger", terminal=True,
+        tone="danger", terminal=True, follow_up="judge", session=_JUDGE_SESSION,
     ),
 }
 
@@ -140,6 +145,7 @@ class ExperimentStatusDetail(BaseModel):
     label: str
     description: str
     subagent: str | None
+    follow_up: str | None
     requires_evaluation: bool
     clears_results: bool
     resets_counters: bool

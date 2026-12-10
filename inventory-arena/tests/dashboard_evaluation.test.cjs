@@ -360,8 +360,8 @@ test("a running judge appears in the conversation like other workers, and a draf
   assert.match(html, />Running<\/span>/);
   assert.match(html, /Review the service level\.<\/textarea>/);
   assert.match(html, /New messages are saved for the next run\. A running agent that supports live steering also receives them now\./);
-  assert.match(html, /data-send-developer[^>]* disabled/);
-  assert.doesNotMatch(html, /data-save-message[^>]* disabled/);
+  assert.match(html, /<button type="submit"[^>]*>Send<\/button>/);
+  assert.doesNotMatch(html, /<button type="submit"[^>]* disabled/);
   assert.doesNotMatch(html, /data-delete-experiment-id/);
 });
 
@@ -490,17 +490,15 @@ function composerHarness(content, { running = false } = {}) {
   const requests = [];
   const field = { value: content, focus() {} };
   const feedback = { textContent: "" };
-  const sendButton = { disabled: running };
   const form = {
     dataset: { experimentConversation: experiment.id },
-    elements: [field, sendButton, {}],
+    elements: [field, {}],
     setAttribute() {},
     removeAttribute() {},
     querySelector(selector) {
       return {
         "[data-experiment-message]": field,
         "[data-conversation-feedback]": feedback,
-        "[data-send-developer]": sendButton,
       }[selector];
     },
   };
@@ -510,10 +508,10 @@ function composerHarness(content, { running = false } = {}) {
   context.crypto = { randomUUID: () => "user-message-1" };
   context.refresh = async () => {};
   context.fetchJson = async (url, options) => requests.push({ url, payload: JSON.parse(options.body) });
-  return { context, form, field, feedback, sendButton, requests };
+  return { context, form, field, feedback, requests };
 }
 
-test("saving during an active run records a message without moving the experiment", async () => {
+test("sending during an active run records a message without moving the experiment", async () => {
   const view = composerHarness("  Check the validation split.  ", { running: true });
 
   await view.context.sendConversationMessage(view.form);
@@ -524,43 +522,41 @@ test("saving during an active run records a message without moving the experimen
   }]);
   assert.equal(view.context.state.conversationDrafts[experiment.id], undefined);
   assert.equal(view.field.disabled, false);
-  assert.equal(view.sendButton.disabled, true);
 });
 
-test("a saved message clears the box and the pending label survives a refresh while the request waits", async () => {
+test("a sent message clears the box and the pending label survives a refresh while the request waits", async () => {
   const view = composerHarness("Use fewer layers.", { running: true });
   let release;
   view.context.fetchJson = async () => { await new Promise((resolve) => { release = resolve; }); };
 
   const pending = view.context.sendConversationMessage(view.form);
-  assert.equal(view.feedback.textContent, "Saving…");
+  assert.equal(view.feedback.textContent, "Sending…");
   // A live message can wait for the agent while a refresh renders the composer from the unchanged draft.
   const html = view.context.renderConversationComposer(view.context.state.selectedActivity.experiment);
-  assert.match(html, /data-conversation-feedback[^>]*>Saving…<\/p>/);
+  assert.match(html, /data-conversation-feedback[^>]*>Sending…<\/p>/);
   assert.match(html, /<textarea[^>]* disabled>Use fewer layers\.<\/textarea>/);
   release();
   await pending;
 
   assert.equal(view.field.value, "");
   assert.equal(view.feedback.textContent, "");
-  assert.equal(view.context.state.submittingMessageLabel, null);
   assert.doesNotMatch(
     view.context.renderConversationComposer(view.context.state.selectedActivity.experiment),
-    /Saving…/,
+    /Sending…/,
   );
 });
 
-test("sending to the developer moves the experiment to Develop with a new message or the saved conversation", async () => {
-  for (const content of ["  Improve the policy.  ", ""]) {
-    const view = composerHarness(content);
+test("the composer says who receives a sent message", () => {
+  const { context } = detailHarness({ experiment, jobs: [], messages: [] });
+  context.state.statuses = statuses.map((stage) => ({ ...stage, follow_up: stage.status === "SUCCESS" ? "judge" : null }));
+  const answered = /The judge answers and leaves the experiment in its column\./;
+  const saved = /No agent is running, so the message is saved for the next run\./;
 
-    await view.context.sendConversationMessage(view.form, true);
-
-    assert.equal(view.requests[0].url, "/proxy/8081/api/experiments/experiment-1/move");
-    assert.deepEqual(view.requests[0].payload, content
-      ? { column: "DEVELOP", message: "  Improve the policy.  ", message_id: "user-message-1" }
-      : { column: "DEVELOP" });
-  }
+  assert.match(context.renderConversationComposer({ ...experiment, status: "SUCCESS" }), answered);
+  assert.match(context.renderConversationComposer({ ...experiment, status: "DRAFT" }), saved);
+  const running = context.renderConversationComposer({ ...experiment, status: "SUCCESS", is_running: true });
+  assert.doesNotMatch(running, answered);
+  assert.doesNotMatch(running, saved);
 });
 
 test("a rejected send retains the draft and reuses its message id on retry", async () => {
@@ -571,21 +567,21 @@ test("a rejected send retains the draft and reuses its message id on retry", asy
     if (payloads.length === 1) throw new Error("Another job is running.");
   };
 
-  await view.context.sendConversationMessage(view.form, true);
+  await view.context.sendConversationMessage(view.form);
 
   assert.equal(view.feedback.textContent, "Another job is running.");
   assert.equal(view.context.state.conversationDrafts[experiment.id].content, view.field.value);
   assert.equal(view.field.disabled, false);
-  await view.context.sendConversationMessage(view.form, true);
+  await view.context.sendConversationMessage(view.form);
   assert.equal(payloads.length, 2);
   assert.deepEqual(payloads[0], payloads[1]);
 });
 
-test("empty saves do not submit and a pending send prevents a second send", async () => {
+test("an empty message is not sent and a pending send prevents a second send", async () => {
   const empty = composerHarness("   ");
   await empty.context.sendConversationMessage(empty.form);
   assert.equal(empty.requests.length, 0);
-  assert.equal(empty.feedback.textContent, "Enter a message to save.");
+  assert.equal(empty.feedback.textContent, "Enter a message to send.");
 
   const view = composerHarness("Train the candidate.");
   let release;
@@ -594,8 +590,8 @@ test("empty saves do not submit and a pending send prevents a second send", asyn
     submissions++;
     await new Promise((resolve) => { release = resolve; });
   };
-  const pending = view.context.sendConversationMessage(view.form, true);
-  await view.context.sendConversationMessage(view.form, true);
+  const pending = view.context.sendConversationMessage(view.form);
+  await view.context.sendConversationMessage(view.form);
   assert.equal(submissions, 1);
   assert.equal(view.form.elements.every((control) => control.disabled), true);
   release();

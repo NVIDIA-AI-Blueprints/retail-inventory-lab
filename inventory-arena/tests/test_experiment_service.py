@@ -33,8 +33,10 @@ from inventory_arena.services.experiments.events import (
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
 from inventory_arena.services.sandbox.errors import SandboxUnavailable
-from inventory_arena.services.subagents import SubagentJobStatus
+from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+from inventory_arena.services.subagents.events import JobEnd
+from inventory_arena.services.subagents.models import SteeringResult, SteeringStatus
 from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
@@ -84,6 +86,7 @@ def test_statuses_follow_the_stage_table(tmp_path: Path) -> None:
     assert [detail.status for detail in statuses] == [DRAFT, DEVELOP, EVALUATE, JUDGE, SUCCESS, FAIL]
     assert [detail.label for detail in statuses][3] == "Judge"
     assert [detail.status for detail in statuses if detail.terminal] == [SUCCESS, FAIL]
+    assert [detail.status for detail in statuses if detail.follow_up == "judge"] == [SUCCESS, FAIL]
     assert {stage.subagent for stage in STAGES.values()} == {None, "developer", "evaluator", "judge"}
 
 
@@ -694,6 +697,185 @@ def test_progression_gates_moves_and_the_scan_resumes_ended_runs(tmp_path: Path)
         await asyncio.gather(*restarted._tasks)
         assert restarted.get(experiment_id).status is EVALUATE
         await restarted.close()
+
+    asyncio.run(run_test())
+
+
+## FOLLOW-UPS
+
+
+async def _follow_up(
+    tmp_path: Path, column: ExperimentStatus = SUCCESS,
+) -> tuple[FakeSubagents, ExperimentService, str, SubagentJob]:
+    """Finish one experiment in a column, send it a question, and return the run that answers."""
+    subagents, service, experiment_id = _pipeline(tmp_path)
+    judge = await reach_judge(service, subagents, experiment_id)
+    await service.move(experiment_id, column, message="Decided.", actor_run_id=judge.run_id)
+    await end_run(service, judge, response="The review is finished.")
+    await service.send_message(experiment_id, "Why does it order early?")
+    return subagents, service, experiment_id, subagents.latest("judge")
+
+
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+def test_a_message_to_a_finished_experiment_is_answered_in_place(tmp_path: Path, column: ExperimentStatus) -> None:
+    """The stage's follow-up runs with the judge's session, and its reply leaves the result untouched."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path, column)
+        asked = service.get(experiment_id)
+
+        assert (asked.status, asked.current_run_id) == (column, answer.run_id)
+        assert answer.session == STAGES[JUDGE].session and answer.session.read_only
+        assert answer.launch_metadata["experiment_stage"] == column.value
+        assert answer.messages[-1].content == "Why does it order early?"
+
+        await end_run(service, answer, response="It covers the lead time.")
+
+        answered = service.get(experiment_id)
+        assert (answered.status, answered.metrics, answered.current_run_id) == (column, {"score": 7}, None)
+        assert (answered.block, answered.returns, answered.reruns) == (None, 0, 0)
+        last = service.get_messages(experiment_id)[-1]
+        assert (last.author, last.content, last.run_id) == ("judge", "It covers the lead time.", answer.run_id)
+        assert [job.subagent for job in subagents.jobs.values()] == ["developer", "evaluator", "judge", "judge"]
+
+    asyncio.run(run_test())
+
+
+def test_a_message_starts_a_follow_up_only_in_a_finished_stage_without_a_run(tmp_path: Path) -> None:
+    """Draft and a blocked stage name no follow-up, and a live follow-up is steered instead of joined."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await service.send_message(experiment_id, "A note on the draft.")
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
+        await end_run(service, developer, SubagentJobStatus.FAIL, "The agent crashed.")
+        await service.send_message(experiment_id, "What went wrong?")
+        blocked = service.get(experiment_id)
+        assert blocked.block is not None and blocked.current_run_id is None
+        assert [job.subagent for job in subagents.jobs.values()] == ["developer"]
+
+    async def run_live() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path / "live")
+        subagents.steering = SteeringResult(SteeringStatus.INJECTED)
+        await service.send_message(experiment_id, "And in week three?")
+        assert subagents.steered == [(answer.run_id, "And in week three?")]
+        assert subagents.latest("judge") is answer
+
+        await end_run(service, answer, response="It covers the lead time.")
+        service.stop_progression()
+        await service.send_message(experiment_id, "Still there?")
+        assert subagents.latest("judge") is answer and service.get(experiment_id).current_run_id is None
+
+    asyncio.run(run_test())
+    (tmp_path / "live").mkdir()
+    asyncio.run(run_live())
+
+
+@pytest.mark.parametrize("ended", [False, True])
+def test_a_message_that_misses_the_follow_up_is_answered_when_it_ends(tmp_path: Path, ended: bool) -> None:
+    """A message that the answering run did not take live starts one more follow-up, which reads it."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+        if ended:
+            answer.status = SubagentJobStatus.DONE
+        await service.send_message(experiment_id, "And in week three?")
+        await end_run(service, answer, response="It covers the lead time.")
+
+        second = subagents.latest("judge")
+        assert second is not answer and service.get(experiment_id).current_run_id == second.run_id
+        assert [message.content for message in second.messages if message.author == "user"][-1] == "And in week three?"
+
+        await end_run(service, second, response="Demand peaks then.")
+        assert subagents.latest("judge") is second and service.get(experiment_id).current_run_id is None
+
+    asyncio.run(run_test())
+
+
+def test_a_follow_up_can_only_send_the_experiment_to_develop(tmp_path: Path) -> None:
+    """Arena rejects a decision or a block from a follow-up; its send-back starts development without a return."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+
+        for column in (FAIL, SUCCESS, JUDGE):
+            with pytest.raises(ExperimentActionRejectedError, match="can only send"):
+                await service.move(experiment_id, column, message="Decide again.", actor_run_id=answer.run_id)
+        with pytest.raises(ExperimentActionRejectedError, match="can be blocked"):
+            await service.block(experiment_id, "Hold it.", actor_run_id=answer.run_id)
+        untouched = service.get(experiment_id)
+        assert (untouched.status, untouched.metrics, untouched.current_run_id) == (SUCCESS, {"score": 7}, answer.run_id)
+
+        moved, developer = await service.move(
+            experiment_id, DEVELOP, message="Add the weekly order plot.", actor_run_id=answer.run_id,
+        )
+
+        assert developer is not None and developer.subagent == "developer"
+        assert (moved.status, moved.metrics, moved.returns) == (DEVELOP, {}, 0)
+        assert answer.run_id not in subagents.stopped
+        assert ("judge", "Add the weekly order plot.") in [(m.author, m.content) for m in developer.messages]
+        assert not any("automatic return" in message.content for message in service.get_messages(experiment_id))
+        await end_run(service, answer, response="Sent to the developer.")
+        assert service.get(experiment_id).current_run_id == developer.run_id
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("status", [SubagentJobStatus.FAIL, SubagentJobStatus.CANCELLED])
+def test_a_follow_up_that_does_not_answer_leaves_the_experiment_finished(
+    tmp_path: Path, status: SubagentJobStatus,
+) -> None:
+    """A failed or stopped follow-up adds an Arena notice; it never blocks or moves the experiment."""
+
+    async def run_test() -> None:
+        _subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+
+        await end_run(service, answer, status, "The agent lost its connection.")
+
+        finished = service.get(experiment_id)
+        assert (finished.status, finished.metrics, finished.current_run_id) == (SUCCESS, {"score": 7}, None)
+        assert finished.block is None
+        last = service.get_messages(experiment_id)[-1]
+        assert last.author == "arena"
+        assert last.content == f"The judge run {answer.run_id} ended with status {status} before it answered."
+
+    asyncio.run(run_test())
+
+
+def test_a_follow_up_interrupted_by_a_restart_is_started_again(tmp_path: Path) -> None:
+    """The question is not lost with the run: Arena notes the restart once and starts another answer."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+
+        await end_run(service, answer, SubagentJobStatus.INTERRUPTED, "Arena restarted.")
+        await service.handle_events(JobEnd({"run_id": answer.run_id, "launch_metadata": answer.launch_metadata}))
+
+        again = subagents.latest("judge")
+        restarted = service.get(experiment_id)
+        assert again is not answer
+        assert [m.content for m in again.messages if m.author == "user"][-1] == "Why does it order early?"
+        assert (restarted.status, restarted.metrics, restarted.current_run_id) == (SUCCESS, {"score": 7}, again.run_id)
+        notes = [m.content for m in service.get_messages(experiment_id) if m.id == f"arena:{answer.run_id}"]
+        assert notes == ["An Arena restart interrupted the judge's answer, so Arena started it again."]
+
+    asyncio.run(run_test())
+
+
+def test_a_follow_up_that_cannot_start_adds_a_notice_without_blocking(tmp_path: Path) -> None:
+    """A finished experiment has no stage to hold, so a refused dispatch is only reported in the conversation."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+        await end_run(service, answer, response="It covers the lead time.")
+        subagents.start_errors["judge"] = ValueError("thread is busy")
+
+        await service.send_message(experiment_id, "And in week three?")
+
+        finished = service.get(experiment_id)
+        assert (finished.status, finished.block, finished.current_run_id) == (SUCCESS, None, None)
+        last = service.get_messages(experiment_id)[-1]
+        assert (last.author, last.content) == ("arena", "The judge run could not start: thread is busy")
 
     asyncio.run(run_test())
 

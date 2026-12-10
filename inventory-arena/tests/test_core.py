@@ -9,12 +9,15 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from inventory_arena import core
 from inventory_arena.services.eventbus import AssistantEvent, EventBus
+from inventory_arena.services.experiments import ExperimentStatus
+from inventory_arena.services.subagents import SessionOptions
 
 
 class _FakeService:
@@ -149,6 +152,20 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
     assert captured["experiment_subagents"] is application.subagent_service
     assert captured["api"] == (application.experiment_service, application.subagent_service, sandboxes)
     assert calls == ["sandboxes.start"]
+
+
+def test_bootstrap_gives_a_follow_up_entry_its_stages_session(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An entry that only answers follow-ups gets its stage's session options, so its sandbox is not writable."""
+    session = SessionOptions(read_only=True, isolated=True)
+    fail = replace(core.STAGES[ExperimentStatus.FAIL], follow_up="auditor", session=session)
+    monkeypatch.setattr(core, "STAGES", {**core.STAGES, ExperimentStatus.FAIL: fail})
+    _sandboxes, captured = _bootstrap_fakes(monkeypatch, tmp_path, [])
+
+    asyncio.run(core.Application.bootstrap())
+
+    prepared = captured["sandboxes"]
+    assert isinstance(prepared, dict)
+    assert prepared["session_options"]["auditor"] == session
 
 
 def test_bootstrap_removes_the_sandboxes_when_a_service_cannot_be_built(

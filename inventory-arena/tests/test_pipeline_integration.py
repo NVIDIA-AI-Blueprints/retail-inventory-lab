@@ -37,6 +37,7 @@ from inventory_arena.services.subagents.models import (
     SubagentReconciliation,
     SubagentReconciliationAction,
 )
+from inventory_arena.services.subagents.prompts import build_subagent_prompt
 from pipeline_test_utils import SCORE_CATALOG, experiment_registry
 
 DEVELOP, JUDGE, SUCCESS = ExperimentStatus.DEVELOP, ExperimentStatus.JUDGE, ExperimentStatus.SUCCESS
@@ -298,6 +299,45 @@ def test_a_judge_send_back_returns_to_develop_and_the_next_review_succeeds(tmp_p
         first, second = arena.jobs("developer")
         assert second.thread_id == first.thread_id
         assert "Decision: DEVELOP." in [message.content for message in second.messages]
+        await arena.stop()
+
+    asyncio.run(scenario())
+
+
+def test_follow_ups_are_answered_in_place_and_work_goes_to_the_developer(tmp_path: Path) -> None:
+    """A question keeps the finished experiment and its metrics; a request for work restarts development."""
+
+    async def scenario() -> None:
+        arena = _Arena(tmp_path)
+        arena.judge.turn = _decide(arena.experiments, SUCCESS)
+        await arena.start()
+        experiment_id = arena.experiments.create(name="Policy", slug="policy").id
+        await arena.experiments.move(experiment_id, DEVELOP, message="Build it.")
+        await _until(lambda: arena.experiments.get(experiment_id).status is SUCCESS)
+        await _until(lambda: all(job.status in TERMINAL_SUBAGENT_JOB_STATUSES for job in arena.jobs()))
+
+        arena.judge.turn = None
+        await arena.experiments.send_message(experiment_id, "Why does it order early?")
+        await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
+
+        answered = arena.experiments.get(experiment_id)
+        assert (answered.status, answered.metrics, answered.returns) == (SUCCESS, {"score": 7}, 0)
+        assert (answered.messages[-1].author, answered.messages[-1].content) == ("judge", "The judge is done.")
+        context = arena.judge.contexts[-1]
+        assert context is not None and [server.url for server in context.mcp_servers] == [_JUDGE_URL]
+        assert build_subagent_prompt(arena.jobs("judge")[-1]).endswith("> Why does it order early?")
+
+        arena.judge.turn = _decide(arena.experiments, DEVELOP, SUCCESS)
+        await arena.experiments.send_message(experiment_id, "Add the weekly order plot.")
+        await _until(lambda: len(arena.jobs("judge")) == 4 and arena.experiments.get(experiment_id).status is SUCCESS)
+
+        finished = arena.experiments.get(experiment_id)
+        assert (finished.metrics, finished.returns) == ({"score": 7}, 0)
+        assert [job.subagent for job in arena.jobs()] == [
+            "developer", "evaluator", "judge", "judge", "judge", "developer", "evaluator", "judge",
+        ]
+        first, second = arena.jobs("developer")
+        assert second.thread_id == first.thread_id
         await arena.stop()
 
     asyncio.run(scenario())
