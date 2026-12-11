@@ -89,12 +89,25 @@ inventory-arena restart
 inventory-arena status
 ```
 
-`inventory-arena status` reports where each agent runs, for example
-`agents: developer sandbox, judge sandbox`. On the Board, a shield before each
-agent column's title shows the same: green when the agent is sandboxed, amber
-or red when its sandbox could not be created, and grey on the host. Arena
-creates the sandboxes when it starts and reports ready only once they are, so
-the first start can take several minutes while the sandbox image downloads.
+`inventory-arena status` reports where each agent runs and whether its sandbox
+can accept new work. `workers ready: no` means at least one agent is
+unavailable. The `agents` line shows the affected agent and the reason. The
+Board shows ready sandboxes in green, host fallback in amber, and unavailable
+sandboxes or refused workers in red.
+
+Arena creates sandboxes at startup. The first start can take several minutes
+while the sandbox image downloads. The API and experiment Board can remain
+available while a worker sandbox is unavailable.
+
+If Docker or the OpenShell gateway is interrupted while Arena is running,
+check `inventory-arena status`. Arena checks the worker again when a stage
+needs it. If the sandbox is missing or reports `Error` or `Stopped`, Arena
+tries to replace it and reuses the agent's home volume. Concurrent requests
+share that attempt. If Arena cannot confirm readiness promptly, the stage is
+held with the reason. Once the worker is ready, move the experiment to the
+same stage to retry. If recovery fails, restore Docker and the OpenShell
+gateway, then retry the stage or restart Arena. Workers that started in a
+sandbox continue to require one for the current Arena process.
 
 ### Settings
 

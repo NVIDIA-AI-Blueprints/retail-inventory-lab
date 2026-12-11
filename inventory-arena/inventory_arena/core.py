@@ -95,6 +95,7 @@ class Application:
                 # A judge in a sandbox reaches the API through OpenShell's name for the host's loopback address.
                 arena_mcp_urls={"judge": sandbox_service.judge_url or runtime_config.api.local_url("/mcp-judge/")},
                 executors=sandbox_service.executors(),
+                ensure_ready=sandbox_service.ensure_ready,
                 session_root=session_root,
             )
             experiment_service = ExperimentService.from_config(

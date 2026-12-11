@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import pytest
@@ -75,6 +76,9 @@ class _FakeSandboxes(_FakeService):
     def executors(self) -> dict[str, object]:
         return self.executor_map
 
+    async def ensure_ready(self, subagent_name: str) -> None:
+        self.calls.append(f"{subagent_name}.check")
+
 
 def _bootstrap_fakes(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, calls: list[str], judge_url: str | None = None,
@@ -91,9 +95,10 @@ def _bootstrap_fakes(
         return sandboxes
 
     def fake_subagents(
-        config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str], executors: object, session_root: Path,
+        config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str], executors: object,
+        ensure_ready: Callable[[str], Awaitable[None]], session_root: Path,
     ) -> _FakeService:
-        captured["subagents"] = (arena_mcp_urls, executors)
+        captured["subagents"] = (arena_mcp_urls, executors, ensure_ready)
         captured["session_root"] = session_root
         return services["subagents"]
 
@@ -120,7 +125,7 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
 ) -> None:
     """The sandboxes come up before the services are built, which bootstrap composes without starting.
 
-    Subagents get the sandboxes' executors, and a sandboxed judge gets the URL it reaches the API by.
+    Subagents get the sandboxes' executors and readiness check, and a sandboxed judge gets its API URL.
     """
     calls: list[str] = []
     sandboxes, captured = _bootstrap_fakes(monkeypatch, tmp_path, calls, judge_url)
@@ -130,6 +135,7 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
     api = core.config.get_config().api
     assert captured["subagents"] == (
         {"judge": judge_url or f"http://{api.host}:{api.port}/mcp-judge/"}, sandboxes.executor_map,
+        sandboxes.ensure_ready,
     )
     prepared = captured["sandboxes"]
     assert isinstance(prepared, dict)

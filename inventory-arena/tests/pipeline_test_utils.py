@@ -40,11 +40,17 @@ class FakeSubagents:
         self.root = root.resolve()
         self.jobs: dict[str, SubagentJob] = {}
         self.stopped: list[str] = []
+        self.readiness_errors: dict[str, Exception] = {}
         self.start_errors: dict[str, Exception] = {}
         self.tokens: dict[str, str] = {}
         self.pending_permissions: list[SubagentActivity] = []
         self.steered: list[tuple[str, str]] = []
         self.steering = SteeringResult(SteeringStatus.UNSUPPORTED)
+
+    async def ensure_ready(self, subagent_name: str) -> None:
+        """Raise the configured readiness error, if any."""
+        if subagent_name in self.readiness_errors:
+            raise self.readiness_errors[subagent_name]
 
     def dispatch(
         self,

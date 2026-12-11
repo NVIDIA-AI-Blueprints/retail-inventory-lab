@@ -51,6 +51,12 @@ class StatusReport:
         """Return whether the readiness endpoint reports ready."""
         return self.readiness.status_code == 200 and self.readiness.service_status == "ready"
 
+    @property
+    def workers_ready(self) -> bool | None:
+        """Return the reported worker readiness, if supplied by the API."""
+        ready = self.execution.get("ready") if self.execution is not None else None
+        return ready if isinstance(ready, bool) else None
+
     def to_dict(self) -> dict[str, object]:
         """Return a stable JSON-safe representation."""
         return {**asdict(self), "healthy": self.healthy, "ready": self.ready}
@@ -65,15 +71,18 @@ def status_command(json_output: bool) -> None:
         report = _build_status_report()
     except (FileNotFoundError, ValueError) as exc:
         raise click.ClickException(f"unable to load Inventory Agent configuration: {exc}") from exc
+    workers_ready = report.workers_ready
     if json_output:
         click.echo(json.dumps(report.to_dict(), sort_keys=True))
     else:
         click.echo(f"dashboard: {report.dashboard_url}")
         click.secho(f"health: {'healthy' if report.healthy else 'unhealthy'}", fg="green" if report.healthy else "red")
         click.secho(f"ready: {'yes' if report.ready else 'no'}", fg="green" if report.ready else "red")
+        label, colour = {True: ("yes", "green"), False: ("no", "red"), None: ("unknown", "yellow")}[workers_ready]
+        click.secho(f"workers ready: {label}", fg=colour)
         click.echo(_agents_line(report.execution))
         click.echo(f"logs: {report.log_directory}")
-    if not report.healthy or not report.ready:
+    if not report.healthy or not report.ready or workers_ready is False:
         raise click.exceptions.Exit(1)
 
 
@@ -91,7 +100,7 @@ def _build_status_report() -> StatusReport:
 
 
 def _read_execution(url: str) -> dict[str, object] | None:
-    """Return where agents run, or None when the API is down or does not report it."""
+    """Return agent locations and readiness, if the API reports them."""
     try:
         with cast(HTTPResponse, urlopen(url, timeout=_HTTP_TIMEOUT_SECONDS)) as response:
             decoded: object = json.loads(response.read().decode("utf-8"))  # pyright: ignore[reportAny]
@@ -111,8 +120,10 @@ def _agents_line(summary: dict[str, object] | None) -> str:
     described = []
     for row in rows:
         state = row.get("state")
-        label = f"{row.get('name')} {state}" + (f" ({row['reason']})" if row.get("reason") else "")
-        colour = "green" if state == "sandbox" else "red" if state == "refused" else "yellow"
+        unavailable = row.get("ready") is False
+        placement = "sandbox unavailable" if state == "sandbox" and unavailable else state
+        label = f"{row.get('name')} {placement}" + (f" ({row['reason']})" if row.get("reason") else "")
+        colour = "red" if unavailable or state == "refused" else "green" if state == "sandbox" else "yellow"
         described.append(click.style(label, fg=colour))
     return f"agents: {', '.join(described)}"
 
