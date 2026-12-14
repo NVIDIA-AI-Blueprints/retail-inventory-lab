@@ -1225,6 +1225,10 @@ async function showJobDetail(runId, { preserveScroll = false } = {}) {
           <div><dt class="text-xs text-slate-400">Started</dt><dd class="mt-1">${job.started_at ? escapeHtml(formatDate(job.started_at)) : "—"}</dd></div>
           <div><dt class="text-xs text-slate-400">Finished</dt><dd class="mt-1">${job.finished_at ? escapeHtml(formatDate(job.finished_at)) : "—"}</dd></div>
         </dl>
+        ${job.session_setup_failures?.length ? `<section>
+          <h3 class="text-sm font-semibold">Session setup failures</h3>
+          ${jsonDetailBlock(job.session_setup_failures)}
+        </section>` : ""}
         ${renderJobActivity(state.selectedJobActivity, job, activityHistory)}
         <section>
           <h3 class="text-sm font-semibold">Input</h3>

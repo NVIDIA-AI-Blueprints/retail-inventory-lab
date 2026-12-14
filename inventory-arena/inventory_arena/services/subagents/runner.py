@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import random
 import secrets
 import shutil
 from collections.abc import Callable, Mapping
@@ -22,12 +23,14 @@ from pathlib import Path
 from typing import TypeAlias
 
 from .backends import SubagentBackend
+from .errors import SubagentSetupError
 from .models import (
     BackendObserved,
     ConversationMessage,
     JobFinished,
     ProcessExited,
     SessionOpened,
+    SessionSetupFailed,
     SubagentJob,
     SubagentJobStatus,
     SubagentLifecycleUpdate,
@@ -40,6 +43,8 @@ ARENA_TOKEN_HEADER = "X-Arena-Token"
 """HTTP header that carries an isolated run's Arena MCP credential."""
 
 _REDACTED = "[redacted]"
+_SESSION_SETUP_ATTEMPTS = 3
+_SESSION_SETUP_RETRY_DELAY_SECONDS = 0.5
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -132,7 +137,7 @@ class SubagentJobRunner:
     ) -> JobFinished | BackendObserved:
         """Open the job's session and invoke its backend; a failure becomes the run's failed ending."""
         try:
-            await self._open_session(job, backend)
+            await self._open_session_with_retries(job, backend)
         except Exception as exc:
             reason = f"The {job.subagent} session could not start: {str(exc) or type(exc).__name__}"
             _LOGGER.warning("Subagent job %s ended before its turn: %s", job.run_id, reason)
@@ -146,6 +151,30 @@ class SubagentJobRunner:
             # Convert backend exceptions into the same persisted failure as a failed turn.
             _LOGGER.exception("Backend execution failed for subagent job %s.", job.run_id)
             return BackendObserved(status=SubagentJobStatus.FAIL, response=str(exc))
+
+    async def _open_session_with_retries(self, job: SubagentJob, backend: SubagentBackend) -> None:
+        """Retry classified setup failures before a session is announced or a turn is submitted."""
+        for attempt in range(1, _SESSION_SETUP_ATTEMPTS + 1):
+            try:
+                await self._open_session(job, backend)
+            except SubagentSetupError as exc:
+                job = self._update_lifecycle(job.run_id, SessionSetupFailed(exc.failure))
+                if (
+                    not exc.failure.retryable
+                    or attempt == _SESSION_SETUP_ATTEMPTS
+                    or job.thread_id is not None
+                    or job.submission_started
+                ):
+                    raise
+                if job.session.isolated and not await self._release(job, backend):
+                    raise RuntimeError(f"{exc} Arena could not clean up the failed session attempt.") from None
+                _LOGGER.info(
+                    "Retrying session setup for subagent job %s after attempt %d: %s", job.run_id, attempt, exc,
+                )
+                delay = _SESSION_SETUP_RETRY_DELAY_SECONDS * 2 ** (attempt - 1)
+                await asyncio.sleep(delay + random.uniform(0, delay / 2))
+            else:
+                return
 
     async def _open_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
         """Open the session the job's turn runs in and record its thread.
@@ -221,18 +250,21 @@ class SubagentJobRunner:
                 raise RuntimeError(str(exc).replace(token, _REDACTED)) from None
             raise
 
-    async def _release(self, job: SubagentJob, backend: SubagentBackend) -> None:
-        """Revoke an isolated run's credential, release its session, and delete its directory."""
+    async def _release(self, job: SubagentJob, backend: SubagentBackend) -> bool:
+        """Revoke an isolated run's credential and report whether its session and directory were removed."""
         for token_key in [key for key, owner in self._credentials.items() if owner == job.run_id]:
             del self._credentials[token_key]
+        released = removed = True
         try:
             if job.thread_id is not None:
                 await backend.release(job.thread_id)
         except Exception:
+            released = False
             _LOGGER.warning("Unable to release session %s of subagent %s.", job.thread_id, job.subagent, exc_info=True)
         finally:
             if self._session_root is not None:
-                remove_session_dir(self._session_root, job.subagent, job.run_id)
+                removed = remove_session_dir(self._session_root, job.subagent, job.run_id)
+        return released and removed
 
 
 def job_event_payload(job: SubagentJob) -> dict[str, object]:
@@ -248,20 +280,22 @@ def job_event_payload(job: SubagentJob) -> dict[str, object]:
     }
 
 
-def remove_session_dir(session_root: Path, subagent_name: str, run_id: str) -> None:
-    """Delete a run's isolated session directory, if it has one."""
+def remove_session_dir(session_root: Path, subagent_name: str, run_id: str) -> bool:
+    """Delete a run's isolated session directory and report whether cleanup succeeded."""
     root = session_root / subagent_name
     path = root / run_id
     if path.parent != root:
         # Run IDs come from job records, which can be edited; never leave the session root.
         _LOGGER.warning("Refusing to remove a session directory outside %s: %s", root, path)
-        return
+        return False
     try:
         shutil.rmtree(path)
     except FileNotFoundError:
-        return
+        pass
     except OSError:
         _LOGGER.warning("Unable to remove session directory %s.", path, exc_info=True)
+        return False
+    return True
 
 
 def _create_session_dir(session_root: Path, subagent_name: str, run_id: str) -> Path:

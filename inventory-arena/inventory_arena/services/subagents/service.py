@@ -33,6 +33,7 @@ from .models import (
     ProcessExited,
     SessionOpened,
     SessionOptions,
+    SessionSetupFailed,
     SteeringResult,
     SteeringStatus,
     SubagentActivity,
@@ -404,6 +405,12 @@ class SubagentService(ApplicationService):
             job.updated_at = datetime.now(UTC)
             self._registry.save(job)
             self._activity.link(job.subagent, update.thread_id, run_id)
+            return job
+
+        if isinstance(update, SessionSetupFailed):
+            job.session_setup_failures.append(update.failure)
+            job.updated_at = datetime.now(UTC)
+            self._registry.save(job)
             return job
 
         # Record the exit of an evaluation's process, so a restart can recover its result.

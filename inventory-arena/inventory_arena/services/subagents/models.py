@@ -96,6 +96,21 @@ class SessionOptions(BaseModel):
         return self
 
 
+class SessionSetupFailure(BaseModel):
+    """Sanitized details of one failed attempt to open an agent session."""
+
+    model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+
+    operation: str
+    category: str
+    summary: str
+    acp_code: int | None = None
+    http_status: int | None = None
+    transport_cause: str | None = None
+    correlation_id: str | None = None
+    retryable: bool = False
+
+
 class SubagentJob(BaseModel):
     """Persisted subagent job state."""
 
@@ -114,6 +129,9 @@ class SubagentJob(BaseModel):
     prompt: str = ""
     messages: list[ConversationMessage] = Field(default_factory=list)
     response: str | None = None
+    session_setup_failures: list[SessionSetupFailure] = Field(
+        default_factory=list, description="Sanitized session setup failures in attempt order."
+    )
     return_code: int | None = Field(
         default=None, description="Exit code of an evaluation process, saved when it exits for restart recovery."
     )
@@ -331,6 +349,13 @@ class SessionOpened:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionSetupFailed:
+    """Persist a failed session-opening attempt, even when the job continues."""
+
+    failure: SessionSetupFailure
+
+
+@dataclass(frozen=True, slots=True)
 class ProcessExited:
     """Record the exit code of the process an evaluation run launched."""
 
@@ -365,5 +390,6 @@ class PermissionStateChanged:
 
 
 SubagentLifecycleUpdate: TypeAlias = (
-    SessionOpened | ProcessExited | SubmissionStarted | BackendObserved | JobFinished | PermissionStateChanged
+    SessionOpened | SessionSetupFailed | ProcessExited | SubmissionStarted
+    | BackendObserved | JobFinished | PermissionStateChanged
 )

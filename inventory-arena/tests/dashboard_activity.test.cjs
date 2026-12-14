@@ -218,6 +218,7 @@ function harness(jobs) {
       created_at: "2026-11-18T00:00:00Z",
       started_at: "started_at" in record ? record.started_at : "2026-11-18T00:00:01Z",
       launch_metadata: {},
+      session_setup_failures: record.session_setup_failures,
     };
     record.resolved = new Set();
   }
@@ -381,6 +382,19 @@ test("permission requests without tool calls are resolved by their permission ID
   assert.equal(merged[0].sequence, 4);
   assert.equal(merged[0].tool_status, "reject_once");
   assert.equal(merged[0].permission_options.length, 0);
+});
+
+test("job details show structured session setup failures", async () => {
+  const view = harness({
+    [RUN_ID]: {
+      status: "FAIL",
+      activity: [],
+      started_at: null,
+      session_setup_failures: [{ operation: "session creation", acp_code: -32603, summary: "Check agent sign-in." }],
+    },
+  });
+  await view.context.showJobDetail(RUN_ID);
+  assertOrder(view.context.jobContent.innerHTML, "Session setup failures", "session creation", "-32603", "Check agent sign-in.");
 });
 
 test("loaded rows are never dropped; only the newest rows are rendered until earlier rows are shown", async () => {
