@@ -49,6 +49,7 @@ from ...models import (
 from ...prompts import build_subagent_prompt
 from .client import _ACPBackendClient
 from .process import ProcessExecutor, spawn_isolated_agent_process
+from .toolchain import NpmToolchain
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
@@ -163,6 +164,7 @@ class ACPSubagentBackend:
     config: ACPBackendConfig
     description: str
     executor: ProcessExecutor | None = None
+    toolchain: NpmToolchain | None = None
     _client: _ACPBackendClient = field(init=False)
     _adapters: dict[str, _Adapter] = field(default_factory=dict)
     # Adapters stopping in the background after their turn, so a turn's result never waits on them.
@@ -469,11 +471,16 @@ class ACPSubagentBackend:
         """Forward a user choice to the pending ACP client request."""
         self._client.resolve_permission(thread_id, permission_id, option_id)
 
+    async def prepare(self) -> None:
+        """Install preset dependencies once, in the same environment as the adapter."""
+        if self.toolchain is not None:
+            await self.toolchain.prepare(executor=self.executor, cwd=self._workspace_root)
+
     async def _start(self) -> _Adapter:
         """Spawn an agent process, initialize it, and keep what it advertises."""
         process_context = spawn_isolated_agent_process(
             self._client,
-            self.config.command,
+            self.toolchain.command if self.toolchain is not None else self.config.command,
             *self.config.args,
             env=self._process_env(),
             cwd=self._workspace_root,

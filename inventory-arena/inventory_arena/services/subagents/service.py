@@ -172,6 +172,12 @@ class SubagentService(ApplicationService):
         _LOGGER.info("Reconciled subagent jobs: %s.", stats)
 
     @override
+    async def start_all(self) -> None:
+        """Prepare backends before the API and experiment progression start."""
+        for backend in self._backends.values():
+            await backend.prepare()
+
+    @override
     async def stop_all(self) -> None:
         """Refuse new work, cancel running tasks, and close all backends.
 

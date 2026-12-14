@@ -267,9 +267,12 @@ Without `sandbox.image`, the sandboxes run OpenShell's community base image,
 runtime to the image, so the image does not depend on the OpenShell version.
 OpenShell pulls the image when a sandbox first needs it and keeps that copy;
 `inventory-arena sandbox pull` fetches the newest one, and Arena uses it after a
-restart. The presets' ACP adapters download with `npx` on first use and stay in
-`npx`'s cache in the agent's home. Arena creates the sandboxes when it starts and
-reports ready only once they are, so the first start can take several minutes
+restart. ACP subagents with `npm_package` install that package and its dependencies
+once during Arena startup, in a private directory in the agent's home. Codex and
+Claude Code enable this by default. Sessions launch the installed `command`
+directly; restart Arena to resolve new package versions. Arena creates the
+sandboxes when it starts and reports ready only once they are, so the first
+start can take several minutes
 while the image downloads. Each run starts its own adapter in the sandbox with
 `openshell sandbox exec`, and the adapter stops when the run ends. Arena deletes
 the sandboxes at shutdown, replaces one that an earlier Arena left, and never

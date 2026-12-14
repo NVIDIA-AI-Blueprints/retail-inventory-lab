@@ -85,6 +85,9 @@ class _Agent:
         self.turn: Turn | None = None
         self.contexts: list[SubagentSessionContext | None] = []
 
+    async def prepare(self) -> None:
+        """Scripted agents have no runtime dependencies to install."""
+
     def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         return ""
 
