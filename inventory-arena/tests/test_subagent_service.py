@@ -39,14 +39,16 @@ from inventory_arena.services.subagents import (
     SubagentStatus,
     SubagentTurnResult,
 )
+from inventory_arena.services.subagents import runner as runner_module
 from inventory_arena.services.subagents.backends.acp.backend import _Adapter
 from inventory_arena.services.subagents.backends.evaluation import EvaluationProcessBackend
-from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+from inventory_arena.services.subagents.errors import SubagentNotConnectedError, SubagentSetupError
 from inventory_arena.services.subagents.events import JobCancelled, JobEnd
 from inventory_arena.services.subagents.models import (
     BackendObserved,
     EvaluationRequest,
     JobFinished,
+    SessionSetupFailure,
     SteeringResult,
     SteeringStatus,
     SubagentReconciliation,
@@ -1746,6 +1748,136 @@ def test_failed_isolated_session_fails_its_run_without_exposing_the_credential(
 
     with caplog.at_level(logging.INFO):
         asyncio.run(scenario())
+
+
+_SETUP_TIMEOUT = SessionSetupFailure(
+    operation="initialization",
+    category="timeout",
+    summary="ACP initialization timed out. Check that the adapter is reachable and retry the stage.",
+    retryable=True,
+)
+
+
+class _RetrySetupBackend(_IsolatedBackend):
+    def __init__(self, failures: list[SessionSetupFailure]) -> None:
+        super().__init__()
+        self.failures = failures
+
+    async def new(self, context: SubagentSessionContext | None = None) -> str:
+        attempt = len(self.contexts)
+        if attempt >= len(self.failures):
+            return await super().new(context)
+        assert context is not None and context.cwd is not None
+        assert not list(context.cwd.iterdir())
+        self.contexts.append(context)
+        (context.cwd / "partial-setup").touch()
+        raise SubagentSetupError(self.failures[attempt])
+
+
+@pytest.mark.parametrize(
+    ("retryable", "failures", "expected", "attempts"),
+    [
+        (True, 1, SubagentJobStatus.DONE, 2),
+        (True, 4, SubagentJobStatus.FAIL, 3),
+        (False, 1, SubagentJobStatus.FAIL, 1),
+    ],
+)
+def test_session_setup_retries_only_classified_failures_with_a_bounded_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retryable: bool, failures: int,
+    expected: SubagentJobStatus, attempts: int,
+) -> None:
+    async def scenario() -> None:
+        failure = _SETUP_TIMEOUT.model_copy(update={"retryable": retryable})
+        backend = _RetrySetupBackend([failure] * failures)
+        service = _isolated_service(tmp_path, backend)
+
+        async def inspect_replacement(context: SubagentSessionContext) -> None:
+            previous = backend.contexts[-2]
+            assert previous is not None and service.resolve_session_token(_token(previous)) is None
+            assert context.cwd is not None and list(context.cwd.iterdir()) == []
+
+        backend.on_new = inspect_replacement
+        try:
+            initial = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
+            await _wait_for_job(service, initial.run_id)
+            job = service.get_job(initial.run_id)
+
+            assert job.status is expected and job.session_setup_failures == [failure] * min(failures, attempts)
+            assert len(backend.contexts) == attempts
+            tokens = set()
+            for context in backend.contexts:
+                assert context is not None and context.cwd is not None and not context.cwd.exists()
+                token = _token(context)
+                assert service.resolve_session_token(token) is None
+                tokens.add(token)
+            assert len(tokens) == attempts
+            if expected is SubagentJobStatus.DONE:
+                assert job.submission_started and len(backend.prompts) == 1
+            else:
+                assert not job.submission_started and job.thread_id is None and job.started_at is None
+                assert failure.summary in (job.response or "") and backend.prompts == []
+        finally:
+            await service.stop_all()
+
+    monkeypatch.setattr(runner_module, "_SESSION_SETUP_RETRY_DELAY_SECONDS", 0)
+    asyncio.run(scenario())
+
+
+def test_cancelling_session_setup_during_backoff_keeps_history_and_releases_credentials(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        backend = _RetrySetupBackend([_SETUP_TIMEOUT])
+        service = _isolated_service(tmp_path, backend)
+        try:
+            run_id = service.dispatch("reviewer", **_EXPERIMENT_INPUTS, session=_JUDGE_SESSION).run_id
+            async with asyncio.timeout(2):
+                while not service.get_job(run_id).session_setup_failures:
+                    await asyncio.sleep(0.005)
+            (context,) = backend.contexts
+            assert context is not None and context.cwd is not None and not context.cwd.exists()
+            assert service.resolve_session_token(_token(context)) is None
+
+            await service.stop_run(run_id)
+
+            job = service.get_job(run_id)
+            assert job.status is SubagentJobStatus.CANCELLED and job.session_setup_failures == [_SETUP_TIMEOUT]
+            assert not job.submission_started and len(backend.contexts) == 1
+        finally:
+            await service.stop_all()
+
+    monkeypatch.setattr(runner_module, "_SESSION_SETUP_RETRY_DELAY_SECONDS", 30)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("fail_during_turn", [False, True])
+def test_setup_retry_never_replays_an_announced_session_or_submitted_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail_during_turn: bool,
+) -> None:
+    async def scenario() -> None:
+        backend = _IsolatedBackend()
+        service = _isolated_service(tmp_path, backend)
+
+        async def fail(_arg: SubagentSessionContext | SubagentJob) -> SubagentTurnResult:
+            raise SubagentSetupError(_SETUP_TIMEOUT)
+
+        if fail_during_turn:
+            monkeypatch.setattr(backend, "invoke", fail)
+        else:
+            monkeypatch.setattr(backend, "on_new", fail)
+        try:
+            initial = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
+            await _wait_for_job(service, initial.run_id)
+            job = service.get_job(initial.run_id)
+
+            assert job.status is SubagentJobStatus.FAIL and job.submission_started is fail_during_turn
+            assert job.session_setup_failures == ([] if fail_during_turn else [_SETUP_TIMEOUT])
+            assert len(backend.contexts) == 1 and backend.released_threads == ["session-1"]
+        finally:
+            await service.stop_all()
+
+    monkeypatch.setattr(runner_module, "_SESSION_SETUP_RETRY_DELAY_SECONDS", 0)
+    asyncio.run(scenario())
 
 
 def test_the_runner_tracks_each_run_task_until_it_ends(tmp_path: Path) -> None:

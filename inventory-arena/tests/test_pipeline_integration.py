@@ -6,18 +6,22 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import httpx
 import pytest
 
 from eventbus_test_utils import wait_for_callbacks
 from inventory_arena import config
-from inventory_arena.config import EvaluationConfig
+from inventory_arena.config import ACPSubagentConfig, APIConfig, EvaluationConfig
+from inventory_arena.services.api import APIService
 from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
+    ACPSubagentBackend,
     SubagentJob,
     SubagentJobStatus,
     SubagentService,
@@ -41,6 +45,29 @@ _JUDGE_URL = "http://127.0.0.1:9/mcp-judge/"
 _RUNNER = """\
 while [ -f "$ARENA_RUN_DIR/hold" ]; do sleep 0.05; done
 printf '{"status": "complete", "request_id": "%s", "metrics": {"score": 7}}' "$ARENA_EVALUATION_REQUEST_ID"
+"""
+_FAILING_ACP_AGENT = r"""
+import json, sys
+
+for line in sys.stdin:
+    request = json.loads(line)
+    method = request.get("method")
+    if method == "initialize":
+        response = {"result": {"protocolVersion": 1}}
+    elif method == "session/new":
+        response = {"error": {
+            "code": -32603,
+            "message": "Internal error\nAuthorization: Bearer private-message-token",
+            "data": {
+                "details": "failed to load workspace requirements:\ncloud config: request failed",
+                "headers": {"X-Arena-Token": "private-header-token"},
+                "url": "https://user:private-password@private-workspace.example/config",
+            },
+        }}
+        print("Bearer private-stderr-token", file=sys.stderr, flush=True)
+    else:
+        continue
+    print(json.dumps({"jsonrpc": "2.0", "id": request["id"], **response}), flush=True)
 """
 
 Turn = Callable[[SubagentJob], Awaitable[SubagentTurnResult]]
@@ -191,6 +218,62 @@ def test_one_developer_move_reaches_success_with_metrics(tmp_path: Path) -> None
         assert [server.url for server in context.mcp_servers] == [_JUDGE_URL]
         await _until(lambda: not context.cwd.exists())
         await arena.stop()
+
+    asyncio.run(scenario())
+
+
+def test_acp_session_failure_reaches_block_and_job_history_safely(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A real session/new error is actionable in the Board and safe in saved and exposed history."""
+
+    async def scenario() -> None:
+        arena = _Arena(tmp_path)
+        backend = ACPSubagentBackend(
+            name="developer",
+            config=ACPSubagentConfig(type="acp", command=sys.executable, args=["-c", _FAILING_ACP_AGENT]),
+            description="Agent that rejects session creation.",
+        )
+        monkeypatch.setattr(arena.developer, "new", backend.new)
+        await arena.start()
+        try:
+            experiment = arena.experiments.create(name="Policy", slug="policy")
+            await arena.experiments.move(experiment.id, DEVELOP)
+            await _until(lambda: arena.experiments.get(experiment.id).block is not None)
+
+            (job,) = arena.jobs()
+            assert job.status is SubagentJobStatus.FAIL
+            assert not job.submission_started and job.started_at is None and job.thread_id is None
+            (failure,) = job.session_setup_failures
+            assert (failure.operation, failure.category, failure.acp_code, failure.retryable) == (
+                "session creation", "workspace_requirements", -32603, False,
+            )
+            assert "could not load workspace requirements" in failure.summary
+            assert "cloud configuration request failed" in failure.summary
+            assert "Check" in failure.summary
+
+            api = APIService.from_config(
+                APIConfig(), experiments=arena.experiments, subagents=arena.subagents, event_bus=arena.bus,
+            )
+            transport = httpx.ASGITransport(app=api.app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                detail = await client.get(f"/api/experiments/{experiment.id}")
+                job_detail = await client.get(f"/api/subagent-jobs/{job.run_id}")
+            assert detail.status_code == job_detail.status_code == 200
+            assert failure.summary in detail.json()["experiment"]["block"]["reason"]
+            (message,) = [message for message in detail.json()["messages"] if message["run_id"] == job.run_id]
+            assert failure.summary in message["content"]
+            assert job_detail.json()["job"]["session_setup_failures"] == [failure.model_dump(mode="json")]
+
+            saved_job = (tmp_path / ".arena" / "subagents" / f"{job.run_id}.json").read_text(encoding="utf-8")
+            for private in (
+                "private-message-token", "private-header-token", "private-password",
+                "private-workspace.example", "private-stderr-token",
+            ):
+                assert all(private not in output for output in (saved_job, caplog.text, detail.text, job_detail.text))
+        finally:
+            await arena.stop()
+            await backend.close()
 
     asyncio.run(scenario())
 

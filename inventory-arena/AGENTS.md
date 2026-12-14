@@ -134,6 +134,11 @@ run, so the experiment service can save the run as the experiment's current
 run before the run starts. Stop the run if that save fails. The runner owns a
 run from start to end: it opens the session (new, resumed, or isolated),
 invokes the backend, releases the session, and then records the ending.
+The ACP backend reports setup errors with safe structured diagnostics. The
+runner records those failures in attempt order and retries classified transient
+failures up to three total attempts before a session is recorded or a turn
+is submitted. It revokes the isolated attempt's credential and removes its
+directory before backoff.
 `stop_run` records a cancellation only after the run's task has ended, so an
 ended run never still uses its thread.
 

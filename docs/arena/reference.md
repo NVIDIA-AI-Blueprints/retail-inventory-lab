@@ -146,6 +146,13 @@ to start, enough for a first `npx -y` download, 60 seconds to create, load, or
 configure a session, and 10 seconds for the answer to a steering request; a turn
 has no time limit.
 
+Arena can retry a temporary session setup failure before submitting an ACP
+turn. It allows up to three setup attempts with increasing delays. When setup
+fails for an unclassified or permanent reason, or all attempts fail, the
+experiment's block reason tells you what to check before retrying the stage.
+The job details list sanitized failures in attempt order, including any
+available ACP error code, HTTP status, transport cause, or correlation ID.
+
 ### ACP options
 
 A custom ACP subagent requires `type: acp` and `command`. Optional fields:
@@ -643,8 +650,14 @@ that move changes nothing and can be repeated as is.
 
 `GET /api/experiments/{experiment_id}` returns the experiment summary,
 `messages`, `jobs` (every run of the experiment, oldest first),
-`plan_markdown`, and `report_markdown`. `GET /api/experiment-statuses` lists
-the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail. Each
+`plan_markdown`, and `report_markdown`. In this response and in
+`GET /api/subagent-jobs/{run_id}`, the run's `session_setup_failures` array
+lists sanitized session setup failures in attempt order. Each entry includes
+an `operation`, `category`, `summary`, `retryable` classification, and
+`acp_code`, `http_status`, `transport_cause`, or `correlation_id` when available.
+
+`GET /api/experiment-statuses` lists the columns in order: Draft, Develop,
+Evaluate, Judge, Success, and Fail. Each
 entry carries its stage's rules for the Dashboard: `subagent` (the entry it
 runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
 `terminal`.

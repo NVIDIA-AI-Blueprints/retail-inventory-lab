@@ -28,7 +28,7 @@ import logging
 import os
 import signal
 from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from acp import Client, connect_to_agent
@@ -88,13 +88,15 @@ async def _stop_process(process: aio_subprocess.Process) -> None:
     """
     if process.stdin is not None:
         process.stdin.close()
+    group_stopped = False
     for stop_signal in (0, signal.SIGTERM, signal.SIGKILL):
         if await _signal_group(process.pid, stop_signal):
+            group_stopped = True
             break
-    else:
+    await asyncio.wait_for(process.wait(), _SHUTDOWN_TIMEOUT_SECONDS)
+    if not group_stopped:
         _LOGGER.warning("ACP agent process group %d is still running after SIGKILL.", process.pid)
-    with suppress(TimeoutError):
-        await asyncio.wait_for(process.wait(), _SHUTDOWN_TIMEOUT_SECONDS)
+        raise RuntimeError("Unable to confirm the ACP agent process group stopped.")
 
 
 async def _signal_group(group: int, stop_signal: int) -> bool:

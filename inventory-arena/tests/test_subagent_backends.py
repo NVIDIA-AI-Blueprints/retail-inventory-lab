@@ -13,7 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, Never
 
 import pytest
 from acp.exceptions import RequestError
@@ -60,7 +60,7 @@ from inventory_arena.services.subagents import (
     build_subagent_backends,
 )
 from inventory_arena.services.subagents.backends.acp.backend import _Adapter
-from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+from inventory_arena.services.subagents.errors import SubagentSetupError
 
 
 class _NoProcess:
@@ -527,7 +527,7 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
 
         async def initialize(self, **kwargs: object) -> None:
             """Fail ACP initialization."""
-            raise RuntimeError("initialization failed")
+            raise ConnectionError("Connection closed")
 
     class FakeProcessContext:
         """Record process cleanup after failed initialization."""
@@ -537,7 +537,7 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
         class Stderr:
             """Return one adapter diagnostic before reaching EOF."""
 
-            chunks = iter((b"npm error package not found\n", b""))
+            chunks = iter((b"npm error package not found\nAuthorization: Bearer private-token\n", b""))
 
             async def read(self, size: int) -> bytes:
                 del size
@@ -557,13 +557,34 @@ def test_acp_backend_closes_process_when_initialization_fails(monkeypatch: pytes
         description="Developer agent",
     )
 
-    with pytest.raises(SubagentNotConnectedError) as exc_info:
+    with pytest.raises(SubagentSetupError) as exc_info:
         asyncio.run(backend.new())
 
-    assert "ACP initialization failed for subagent developer: initialization failed" in str(exc_info.value)
-    assert "ACP subprocess stderr:\nnpm error package not found" in str(exc_info.value)
+    assert exc_info.value.failure.category == "adapter_package_unavailable"
+    assert "npm could not find the agent package" in str(exc_info.value)
+    assert "private-token" not in str(exc_info.value)
+    assert not exc_info.value.failure.retryable
     assert process_context.exited
     assert backend._adapters == {}
+
+
+def test_agent_launch_error_has_no_host_path() -> None:
+    """A missing executable is actionable without exposing private launch details."""
+
+    async def fail_launch(*_args: object, **_kwargs: object) -> Never:
+        raise FileNotFoundError("/private/path/to/agent")
+
+    backend = ACPSubagentBackend(
+        name="developer", config=ACPSubagentConfig(type="acp", command="agent"), description="Developer agent",
+        executor=fail_launch,
+    )
+
+    with pytest.raises(SubagentSetupError) as caught:
+        asyncio.run(backend.new())
+
+    assert caught.value.failure.operation == "process launch"
+    assert "agent executable or working directory could not be found" in str(caught.value)
+    assert "/private/path" not in str(caught.value)
 
 
 def test_acp_backend_request_error_includes_protocol_data_and_stderr() -> None:
@@ -762,11 +783,13 @@ class _SessionConnection:
 
     def __init__(
         self, *, fail_mode: bool = False, hang: str | None = None, load_error: RequestError | None = None,
+        new_error: Exception | None = None,
     ) -> None:
         self.requests: list[tuple[str, dict[str, object]]] = []
         self.fail_mode = fail_mode
         self.hang = hang
         self.load_error = load_error
+        self.new_error = new_error
         self.prompts: list[str] = []
         self.stop_reasons: list[str] = []
         self.on_prompt: Callable[[str], Awaitable[None]] | None = None
@@ -784,6 +807,8 @@ class _SessionConnection:
 
     async def new_session(self, *, cwd: str, mcp_servers: list[object]) -> object:
         await self._answer("session/new", {"cwd": cwd, "mcp_servers": mcp_servers})
+        if self.new_error is not None:
+            raise self.new_error
         return SimpleNamespace(session_id="session-1")
 
     async def load_session(self, *, cwd: str, session_id: str) -> object:
@@ -1161,8 +1186,9 @@ def test_only_an_ended_turn_completes(stop_reason: str, state: str) -> None:
         assert result.output == "Half done."
 
 
-def test_agent_start_times_out_with_its_diagnostics(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An agent that never answers initialize is stopped, and the error carries its stderr."""
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_agent_start_times_out(monkeypatch: pytest.MonkeyPatch, cleanup_fails: bool) -> None:
+    """An initialize timeout can be retried only after the process closes cleanly."""
 
     class SilentConnection:
         async def initialize(self, **kwargs: object) -> None:
@@ -1182,17 +1208,22 @@ def test_agent_start_times_out_with_its_diagnostics(monkeypatch: pytest.MonkeyPa
 
         async def __aexit__(self, *args: object) -> None:
             self.exited = True
+            if cleanup_fails:
+                raise RuntimeError("cleanup failed with private-token")
 
     process_context = ProcessContext()
     monkeypatch.setattr(acp_backend_module, "spawn_isolated_agent_process", lambda *args, **kwargs: process_context)
     monkeypatch.setattr(acp_backend_module, "_START_TIMEOUT_SECONDS", 0.05)
     backend = ACPSubagentBackend(name="judge", config=ACPSubagentConfig(type="acp", command="npx"), description="J")
 
-    with pytest.raises(SubagentNotConnectedError) as caught:
+    with pytest.raises(SubagentSetupError) as caught:
         asyncio.run(asyncio.wait_for(backend.new(), 5))
 
     assert "ACP initialization failed for subagent judge: no response within 0.05 seconds" in str(caught.value)
-    assert "ACP subprocess stderr:\ndownloading adapter" in str(caught.value)
+    assert "downloading adapter" not in str(caught.value)
+    assert "private-token" not in str(caught.value)
+    assert caught.value.failure.transport_cause == "timeout"
+    assert caught.value.failure.retryable is not cleanup_fails
     assert process_context.exited and backend._adapters == {}
 
 
@@ -1211,15 +1242,71 @@ def test_session_setup_times_out(monkeypatch: pytest.MonkeyPatch, hang: str, ope
     backend.connection = _SessionConnection(hang=hang)
     start = backend.resume("saved-session") if hang == "session/load" else backend.new()
 
-    with pytest.raises(RuntimeError, match=f"ACP {operation} failed for subagent judge: no response within 0.05"):
+    message = f"ACP {operation} failed for subagent judge: no response within 0.05"
+    with pytest.raises(SubagentSetupError, match=message) as caught:
         asyncio.run(asyncio.wait_for(start, 5))
+    assert not caught.value.failure.retryable
 
 
-@pytest.mark.parametrize("loadable", [False, True])
-def test_resume_starts_a_new_session_when_the_saved_one_cannot_load(loadable: bool) -> None:
-    """A session the agent rejects, or an agent that cannot load sessions, gets a new session instead."""
+@pytest.mark.parametrize(
+    ("error", "category", "http_status", "retryable"),
+    [
+        (RequestError.internal_error({"httpStatus": 503}), "upstream_http", 503, True),
+        (RequestError.internal_error({"httpStatus": "503"}), "unknown", None, False),
+        (RequestError.auth_required({"httpStatus": 503}), "authentication_required", 503, False),
+        (RequestError("private-token", "Internal error"), "unknown", None, False),  # type: ignore[arg-type]
+        (ConnectionError("Connection closed; private-token"), "connection_closed", None, False),
+        (ValueError("Invalid ACP response containing private-token"), "unknown", None, False),
+    ],
+)
+def test_session_creation_classifies_safe_setup_errors(
+    error: Exception, category: str, http_status: int | None, retryable: bool,
+) -> None:
+    """Only an explicit transient HTTP status on an internal ACP error makes session creation retryable."""
+    backend = _session_backend()
+    backend.connection = _SessionConnection(new_error=error)
+
+    with pytest.raises(SubagentSetupError) as caught:
+        asyncio.run(backend.new())
+
+    failure = caught.value.failure
+    assert (failure.operation, failure.category, failure.http_status) == ("session creation", category, http_status)
+    assert failure.retryable is retryable
+    assert "private-token" not in failure.summary
+    assert backend._adapters == {}
+
+
+def test_setup_metadata_keeps_only_a_safe_correlation_id() -> None:
+    """A known correlation ID can be recorded without exposing the rest of the request error."""
+    backend = _session_backend()
+    request_id = "req_7b00cfba2399c220f9a688402fa140ea"
+    backend.connection = _SessionConnection(new_error=RequestError.internal_error({
+        "correlation_id": request_id,
+        "headers": {"Authorization": "Bearer private-token"},
+        "url": "https://private.example/",
+    }))
+
+    with pytest.raises(SubagentSetupError) as caught:
+        asyncio.run(backend.new())
+
+    failure = caught.value.failure
+    assert failure.correlation_id == request_id
+    assert "private-token" not in failure.model_dump_json()
+    assert "private.example" not in failure.model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("loadable", "error"),
+    [
+        (False, None),
+        (True, RequestError.resource_not_found("saved-session")),
+        (True, RequestError.method_not_found("session/load")),
+    ],
+)
+def test_resume_starts_a_new_session_when_the_saved_one_cannot_load(loadable: bool, error: RequestError | None) -> None:
+    """A missing session or unsupported session load can be replaced by a new session."""
     backend = _session_backend(load_session=loadable, session_mode=None)
-    connection = _SessionConnection(load_error=RequestError.resource_not_found("saved-session"))
+    connection = _SessionConnection(load_error=error)
     backend.connection = connection
 
     assert asyncio.run(backend.resume("saved-session")) == "session-1"
@@ -1227,6 +1314,23 @@ def test_resume_starts_a_new_session_when_the_saved_one_cannot_load(loadable: bo
     methods = [method for method, _ in connection.requests]
     assert methods == (["session/load", "session/new"] if loadable else ["session/new"])
     assert set(backend._adapters) == {"session-1"}
+
+
+def test_resume_reports_unknown_errors_without_replacing_the_session() -> None:
+    """An unknown session load failure says nothing about whether the old session still exists."""
+    backend = _session_backend()
+    connection = _SessionConnection(load_error=RequestError.internal_error({"details": "private-token"}))
+    backend.connection = connection
+
+    with pytest.raises(SubagentSetupError) as caught:
+        asyncio.run(backend.resume("saved-session"))
+
+    assert caught.value.failure.acp_code == -32603
+    assert caught.value.failure.category == "unknown"
+    assert not caught.value.failure.retryable
+    assert "private-token" not in str(caught.value)
+    assert [method for method, _ in connection.requests] == ["session/load"]
+    assert backend._adapters == {}
 
 
 _AGENT_SCRIPT = r"""
@@ -1393,7 +1497,7 @@ def test_each_session_runs_in_its_own_agent_process(tmp_path: Path) -> None:
             process = backend._adapters[first].process
             assert process is not None
             # This agent names every session session-1, so a second process's session collides with the first.
-            with pytest.raises(RuntimeError, match="named a new session session-1, as an open session is named"):
+            with pytest.raises(SubagentSetupError, match="reused an active session ID"):
                 await backend.new()
             assert backend._adapters == {first: backend._adapters[first]}
             assert backend._adapters[first].process is process

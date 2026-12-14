@@ -8,11 +8,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Iterable
+import re
+from collections.abc import Awaitable, Iterable, Mapping
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, Literal, TypeAlias, TypeVar, cast
 
 from acp import PROTOCOL_VERSION
 from acp.exceptions import RequestError
@@ -31,8 +32,9 @@ from acp.schema import (
 
 from ..... import config as inventory_config
 from .....config import ACPBackendConfig
-from ...errors import SubagentNotConnectedError
+from ...errors import SubagentNotConnectedError, SubagentSetupError
 from ...models import (
+    SessionSetupFailure,
     SteeringResult,
     SteeringStatus,
     SubagentActivitySink,
@@ -66,6 +68,26 @@ _STEERING_METHOD = "session/steering"
 # The caller of a steering request is an API request, so an agent that does not answer must not hold it for long.
 _STEERING_TIMEOUT_SECONDS = 10
 _METHOD_NOT_FOUND = -32601
+_RESOURCE_NOT_FOUND = -32002
+_INTERNAL_ERROR = -32603
+_TRANSIENT_HTTP_STATUSES = frozenset({502, 503, 504})
+_CORRELATION_ID = re.compile(r"(?:req_[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})", re.IGNORECASE)
+_WORKSPACE_REQUIREMENTS_FAILURE = "failed to load workspace requirements: cloud config: request failed"
+_REQUEST_FAILURE_SUMMARIES = {
+    -32700: ("invalid_request", "The agent could not parse the setup request. Check the agent's ACP compatibility."),
+    -32600: ("invalid_request", "The agent rejected the setup request. Check the agent's ACP compatibility."),
+    _METHOD_NOT_FOUND: (
+        "unsupported_method", "The agent does not support the requested ACP operation. Check its ACP capabilities.",
+    ),
+    -32602: (
+        "invalid_configuration", "The agent rejected the requested setup parameters. Check its Arena configuration.",
+    ),
+    -32000: ("authentication_required", "Sign in to the agent before retrying the stage."),
+    _RESOURCE_NOT_FOUND: (
+        "resource_not_found", "The agent could not find a resource required for setup. Check its configuration.",
+    ),
+    -32800: ("request_cancelled", "The agent cancelled the setup request. Check its state and retry the stage."),
+}
 _SESSION_SETUP_TIMEOUT_SECONDS = 60
 _SESSION_REQUEST_TIMEOUT_SECONDS = 10
 # A process that left the agent's process group can keep stderr open; stop reading after this.
@@ -86,6 +108,9 @@ _DECLINE_FAILURE = (
 _LOGGER = logging.getLogger(__name__)
 
 _McpServerDescriptor: TypeAlias = HttpMcpServer | SseMcpServer | AcpMcpServer | McpServerStdio
+_SetupOperation: TypeAlias = Literal[
+    "initialization", "session creation", "session load", "session mode configuration", "model configuration"
+]
 _Result = TypeVar("_Result")
 
 
@@ -141,7 +166,7 @@ class ACPSubagentBackend:
     _client: _ACPBackendClient = field(init=False)
     _adapters: dict[str, _Adapter] = field(default_factory=dict)
     # Adapters stopping in the background after their turn, so a turn's result never waits on them.
-    _stopping: set[asyncio.Task[None]] = field(default_factory=set)
+    _stopping: set[asyncio.Task[bool]] = field(default_factory=set)
     _active_threads: set[str] = field(default_factory=set)
     _stop_requested: set[str] = field(default_factory=set)
     _workspace_root: Path = field(default_factory=Path.cwd)
@@ -175,15 +200,15 @@ class ACPSubagentBackend:
         adapter = await self._start()
         try:
             return await self._open(adapter, context or SubagentSessionContext())
-        except BaseException:
-            await self._close_quietly(adapter)
+        except BaseException as exc:
+            await self._close_after_setup_failure(adapter, exc)
             raise
 
     async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
         """Load an ACP session in a new adapter and return its thread ID.
 
-        When the agent cannot load sessions, or rejects loading this one, a new
-        session takes its place in that adapter and its ID is returned instead.
+        When the agent cannot load sessions or reports that this one is
+        missing, a new session takes its place in that adapter.
         """
         if thread_id in self._adapters:
             return thread_id
@@ -196,18 +221,18 @@ class ACPSubagentBackend:
             load = adapter.conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
             try:
                 await self._call(adapter, "session load", load, _SESSION_SETUP_TIMEOUT_SECONDS)
-            except RuntimeError as exc:
-                if not isinstance(exc.__cause__, RequestError):
+            except SubagentSetupError as exc:
+                if exc.failure.acp_code not in {_RESOURCE_NOT_FOUND, _METHOD_NOT_FOUND}:
                     raise
                 _LOGGER.warning("ACP backend %s starts a new session instead of %s: %s", self.name, thread_id, exc)
                 return await self._open(adapter, SubagentSessionContext(read_only=read_only))
             self._adapters[thread_id] = adapter
             await self._configure_session(adapter, thread_id, read_only=read_only)
             return thread_id
-        except BaseException:
+        except BaseException as exc:
             if self._adapters.get(thread_id) is adapter:
                 del self._adapters[thread_id]
-            await self._close_quietly(adapter)
+            await self._close_after_setup_failure(adapter, exc)
             raise
 
     async def release(self, thread_id: str) -> None:
@@ -234,7 +259,7 @@ class ACPSubagentBackend:
                     adapter.conn.close_session(session_id=thread_id), _SESSION_REQUEST_TIMEOUT_SECONDS,
                 )
         except Exception as exc:
-            _LOGGER.warning("Unable to release ACP session %s of subagent %s: %s", thread_id, self.name, exc)
+            _LOGGER.warning("Unable to release an ACP session of subagent %s (%s).", self.name, type(exc).__name__)
         finally:
             await self._close_quietly(adapter)
 
@@ -454,7 +479,20 @@ class ACPSubagentBackend:
             cwd=self._workspace_root,
             executor=self.executor,
         )
-        conn, process = await process_context.__aenter__()
+        try:
+            conn, process = await process_context.__aenter__()
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                detail = "The agent executable or working directory could not be found."
+            elif isinstance(exc, PermissionError):
+                detail = "The operating system denied permission to launch the agent."
+            else:
+                detail = "The operating system could not launch the agent."
+            raise SubagentSetupError(SessionSetupFailure(
+                operation="process launch",
+                category="adapter_launch",
+                summary=f"{detail} Check the agent command and working directory, then retry the stage.",
+            )) from None
         adapter = _Adapter(process_context=process_context, conn=conn, process=process)
         if process.stderr is not None:
             adapter.stderr_task = asyncio.create_task(_capture_stderr(process.stderr, adapter.stderr_chunks))
@@ -468,17 +506,10 @@ class ACPSubagentBackend:
                 _START_TIMEOUT_SECONDS,
             )
         except BaseException as exc:
-            try:
-                await adapter.close()
-            except Exception as cleanup_exc:
-                _LOGGER.exception("Failed to clean up ACP backend %s after initialization failure.", self.name)
-                exc.add_note(f"ACP subprocess cleanup also failed: {cleanup_exc}")
-            if isinstance(exc, asyncio.CancelledError):
+            closed = await self._close_quietly(adapter)
+            if not isinstance(exc, Exception):
                 raise
-            reason = f"no response within {_START_TIMEOUT_SECONDS} seconds" if isinstance(exc, TimeoutError) else exc
-            error = SubagentNotConnectedError(self._error_message(adapter, "initialization", reason))
-            _LOGGER.exception("Failed to initialize ACP backend %s: %s", self.name, error)
-            raise error from exc
+            raise self._setup_error(adapter, "initialization", exc, _START_TIMEOUT_SECONDS, closed=closed) from None
         adapter.init_response = initialized if isinstance(initialized, InitializeResponse) else None
         _LOGGER.info("Started an agent process for ACP backend %s.", self.name)
         return adapter
@@ -491,9 +522,11 @@ class ACPSubagentBackend:
         session_id = (await self._call(adapter, "session creation", create, _SESSION_SETUP_TIMEOUT_SECONDS)).session_id
         if session_id in self._adapters:
             # Each process names its own sessions; one that repeats an open session's ID cannot be told apart from it.
-            raise RuntimeError(
-                f"ACP subagent {self.name} named a new session {session_id}, as an open session is named."
-            )
+            raise SubagentSetupError(SessionSetupFailure(
+                operation="session creation",
+                category="duplicate_session",
+                summary=f"ACP subagent {self.name} reused an active session ID. Check the agent and retry the stage.",
+            ))
         self._adapters[session_id] = adapter
         if context.mcp_servers:
             self._client.set_injected_mcp_servers(session_id, (server.name for server in context.mcp_servers))
@@ -513,33 +546,42 @@ class ACPSubagentBackend:
     async def _call(
         self,
         adapter: _Adapter,
-        operation: str,
+        operation: _SetupOperation | Literal["prompt"],
         request: Awaitable[_Result],
         timeout: float | None = None,
     ) -> _Result:
-        """Await one ACP request, raising ``RuntimeError`` with the agent's diagnostics when it fails.
+        """Await one ACP request, exposing only classified diagnostics if session setup fails.
 
         A lost connection also stops the adapter, so the next run starts a new agent process.
         """
         try:
             return await asyncio.wait_for(request, timeout)
-        except RequestError as exc:
-            raise RuntimeError(self._error_message(adapter, operation, exc)) from exc
-        except TimeoutError as exc:
-            reason = f"no response within {timeout} seconds"
+        except Exception as exc:
+            if operation != "prompt":
+                raise self._setup_error(adapter, operation, exc, timeout) from None
+            if not isinstance(exc, (RequestError, TimeoutError, ConnectionError)):
+                raise
+            if isinstance(exc, ConnectionError):
+                for thread_id in [key for key, value in self._adapters.items() if value is adapter]:
+                    del self._adapters[thread_id]
+                await self._close_quietly(adapter)
+            reason = f"no response within {timeout} seconds" if isinstance(exc, TimeoutError) else exc
             raise RuntimeError(self._error_message(adapter, operation, reason)) from exc
-        except ConnectionError as exc:
-            for thread_id in [key for key, value in self._adapters.items() if value is adapter]:
-                del self._adapters[thread_id]
-            await self._close_quietly(adapter)
-            raise RuntimeError(self._error_message(adapter, operation, exc)) from exc
 
-    async def _close_quietly(self, adapter: _Adapter) -> None:
-        """Stop one adapter, logging instead of raising when that fails."""
+    async def _close_after_setup_failure(self, adapter: _Adapter, failure: BaseException) -> None:
+        """Stop the failed adapter before its setup can be retried."""
+        closed = await self._close_quietly(adapter)
+        if not closed and isinstance(failure, SubagentSetupError) and failure.failure.retryable:
+            raise SubagentSetupError(failure.failure.model_copy(update={"retryable": False})) from None
+
+    async def _close_quietly(self, adapter: _Adapter) -> bool:
+        """Stop one adapter and report whether it closed."""
         try:
             await adapter.close()
-        except Exception:
-            _LOGGER.warning("Unable to stop an agent process of ACP backend %s.", self.name, exc_info=True)
+        except Exception as exc:
+            _LOGGER.warning("Unable to stop an agent process of ACP backend %s (%s).", self.name, type(exc).__name__)
+            return False
+        return True
 
     def _stop_later(self, adapter: _Adapter) -> None:
         """Stop an adapter in the background; ``close`` waits for it."""
@@ -595,6 +637,46 @@ class ACPSubagentBackend:
             details.append(f"ACP subprocess stderr:\n{stderr}")
         return "\n".join(details)
 
+    def _setup_error(
+        self,
+        adapter: _Adapter,
+        operation: _SetupOperation,
+        reason: Exception,
+        timeout: float | None,
+        *,
+        closed: bool = True,
+    ) -> SubagentSetupError:
+        """Derive a setup diagnostic from typed causes and fixed, recognized messages."""
+        prefix = f"ACP {operation} failed for subagent {self.name}"
+        if isinstance(reason, RequestError):
+            return _setup_request_error(operation, prefix, reason, closed=closed)
+        if operation == "initialization" and "npm error package not found" in "".join(adapter.stderr_chunks).lower():
+            return SubagentSetupError(SessionSetupFailure(
+                operation=operation,
+                category="adapter_package_unavailable",
+                summary=f"{prefix}: npm could not find the agent package. Check the agent command and retry the stage.",
+            ))
+        if isinstance(reason, TimeoutError):
+            return SubagentSetupError(SessionSetupFailure(
+                operation=operation,
+                category="timeout",
+                summary=f"{prefix}: no response within {timeout} seconds. Check the agent and retry the stage.",
+                transport_cause="timeout",
+                retryable=operation == "initialization" and closed,
+            ))
+        if isinstance(reason, ConnectionError):
+            return SubagentSetupError(SessionSetupFailure(
+                operation=operation,
+                category="connection_closed",
+                summary=f"{prefix}: Connection closed. Check that the agent can start and retry the stage.",
+                transport_cause="connection_closed",
+            ))
+        return SubagentSetupError(SessionSetupFailure(
+            operation=operation,
+            category="unknown",
+            summary=f"{prefix}. Check the agent's configuration and retry the stage.",
+        ))
+
     async def _configure_session(self, adapter: _Adapter, session_id: str, *, read_only: bool) -> None:
         """Apply the configured mode, or the read-only mode when asked, and the model to a new or loaded session.
 
@@ -642,7 +724,49 @@ class ACPSubagentBackend:
                 _SESSION_REQUEST_TIMEOUT_SECONDS,
             )
         except Exception as exc:
-            _LOGGER.debug("ACP backend %s could not title session %s: %s", self.name, session_id, exc)
+            _LOGGER.debug("ACP backend %s could not title its session (%s).", self.name, type(exc).__name__)
+
+
+def _setup_request_error(
+    operation: _SetupOperation, prefix: str, reason: RequestError, *, closed: bool,
+) -> SubagentSetupError:
+    """Retain recognized setup metadata without copying adapter messages or arbitrary data."""
+    data = cast(Mapping[str, object], reason.data) if isinstance(reason.data, Mapping) else {}
+    raw_code: object = reason.code
+    acp_code = raw_code if type(raw_code) is int else None
+    status = data.get("http_status", data.get("httpStatus"))
+    http_status = status if type(status) is int and 400 <= status <= 599 else None
+    request_id = data.get("correlation_id", data.get("correlationId"))
+    correlation_id = request_id if isinstance(request_id, str) and _CORRELATION_ID.fullmatch(request_id) else None
+    retryable = (
+        closed and acp_code == _INTERNAL_ERROR and http_status in _TRANSIENT_HTTP_STATUSES
+        and operation in {"initialization", "session creation", "session load"}
+    )
+    raw_details = data.get("details")
+    details = " ".join(raw_details[:256].lower().split()) if isinstance(raw_details, str) else ""
+    if acp_code == _INTERNAL_ERROR and details.startswith(_WORKSPACE_REQUIREMENTS_FAILURE):
+        category = "workspace_requirements"
+        message = (
+            "The agent could not load workspace requirements because its cloud configuration request failed. "
+            "Check agent sign-in, workspace configuration and connectivity, then retry the stage."
+        )
+    elif acp_code is not None and (known_failure := _REQUEST_FAILURE_SUMMARIES.get(acp_code)):
+        category, message = known_failure
+    elif http_status is not None:
+        category = "upstream_http"
+        message = f"The agent reported upstream HTTP {http_status}. Check the upstream service and retry the stage."
+    else:
+        category = "unknown"
+        message = "Check the agent's sign-in and configuration, then retry the stage."
+    return SubagentSetupError(SessionSetupFailure(
+        operation=operation,
+        category=category,
+        summary=f"{prefix}{f' (ACP code {acp_code})' if acp_code is not None else ''}. {message}",
+        acp_code=acp_code,
+        http_status=http_status,
+        correlation_id=correlation_id,
+        retryable=retryable,
+    ))
 
 
 async def _capture_stderr(stream: asyncio.StreamReader, chunks: list[str]) -> None:
