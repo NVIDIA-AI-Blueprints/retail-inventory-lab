@@ -26,7 +26,8 @@ import yaml
 from inventory_arena.config import DEFAULT_SANDBOX_IMAGE, ACPSubagentConfig, SandboxConfig
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.sandbox import service as service_module
-from inventory_arena.services.sandbox.models import SandboxedAgent
+from inventory_arena.services.sandbox.errors import SandboxRefusedError
+from inventory_arena.services.sandbox.models import SandboxCreateSpec, SandboxedAgent
 from inventory_arena.services.sandbox.openshell import sandbox_name
 from inventory_arena.services.sandbox.policy import MODEL_HOSTS
 from inventory_arena.services.sandbox.service import SandboxService
@@ -60,8 +61,12 @@ if command == ["sandbox", "create"]:
     phase = open(os.path.join(state, "phase")).read().strip() if flag("phase") else "Ready"
     sandboxes[name] = {"name": name, "phase": phase, "labels": labels}
     save()
+    if flag("create-fails-after-create"):
+        sys.exit(1)
     print("{}")
 elif command == ["sandbox", "get"]:
+    if flag("get-fails"):
+        sys.exit(1)
     name = args[2]
     if name not in sandboxes:
         print('Error:   x code: NotFound, message: "sandbox not found"', file=sys.stderr)
@@ -359,7 +364,7 @@ def test_auto_runs_an_agent_on_the_host_when_its_sandbox_cannot_be_created(
     fakes: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Under auto, a failed create leaves the agent on the host with the shared backend, a warning, and a reason."""
-    (fakes / "create-fails").touch()
+    (fakes / "create-fails-after-create").touch()
 
     async def scenario() -> tuple[SubagentJob, dict[str, Any], SandboxService]:
         sandboxes = _sandboxes(tmp_path)
@@ -475,6 +480,138 @@ def test_a_starting_sandbox_is_awaited_and_a_failed_one_is_unavailable(
     assert _states(sandboxes)["developer"][0] == state
     if phase == "Provisioning":
         assert len(_calls(fakes, "openshell", "sandbox", "get")) >= 2
+
+
+def _set_phase(state: Path, name: str, phase: str) -> None:
+    store = state / "sandboxes.json"
+    sandboxes = json.loads(store.read_text())
+    sandboxes[name]["phase"] = phase
+    store.write_text(json.dumps(sandboxes))
+
+
+@pytest.mark.parametrize("enable", [True, "auto"])
+def test_live_failure_and_retry_share_recovery_without_host_fallback(
+    fakes: Path, tmp_path: Path, enable: bool | Literal["auto"],
+) -> None:
+    sandboxes = _sandboxes(tmp_path, enable=enable)
+    developer = sandbox_name(service_module.project_digest(tmp_path / "project"), "developer")
+
+    async def scenario() -> None:
+        await sandboxes.start()
+        try:
+            assert (await sandboxes.status())["ready"] is True
+            _set_phase(fakes, developer, "Error")
+            status = await sandboxes.status()
+            assert status["ready"] is False
+            developer_status, judge_status = status["agents"]  # type: ignore[misc]
+            assert developer_status["state"] == "sandbox" and developer_status["ready"] is False
+            assert "phase: Error" in developer_status["reason"]
+            assert judge_status["ready"] is True
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 2
+
+            home_file = sandboxes._home("developer") / "session-state"
+            home_file.write_text("existing session")
+            failure = fakes / "create-fails"
+            failure.touch()
+            results = await asyncio.gather(
+                *(sandboxes.ensure_ready("developer") for _ in range(5)), return_exceptions=True,
+            )
+            for result in results:
+                assert isinstance(result, SandboxRefusedError)
+                assert "phase: Error" in str(result) and "recovery failed" in str(result)
+                assert "retry the stage" in str(result)
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 3
+            assert not _calls(fakes, "openshell", "sandbox", "exec")
+            developer_status, _ = (await sandboxes.status())["agents"]  # type: ignore[misc]
+            assert "recovery failed" in developer_status["reason"]
+            assert "developer" in sandboxes.executors()
+
+            failure.unlink()
+            await asyncio.gather(*(sandboxes.ensure_ready("developer") for _ in range(5)))
+            assert (await sandboxes.status())["ready"] is True
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 4
+            assert [call[2] for call in _calls(fakes, "openshell", "sandbox", "delete")] == [developer]
+            assert home_file.read_text() == "existing session"
+
+            service = _subagents(tmp_path, sandboxes)
+            try:
+                assert (await _run(service)).status == SubagentJobStatus.DONE
+            finally:
+                await service.stop_all()
+        finally:
+            await sandboxes.close()
+
+    asyncio.run(scenario())
+
+
+def test_gateway_failure_and_transitional_phase_do_not_trigger_replacement(fakes: Path, tmp_path: Path) -> None:
+    sandboxes = _sandboxes(tmp_path, enable=True)
+    developer = sandbox_name(service_module.project_digest(tmp_path / "project"), "developer")
+
+    async def scenario() -> None:
+        await sandboxes.start()
+        try:
+            failure = fakes / "get-fails"
+            failure.touch()
+            with pytest.raises(SandboxRefusedError, match="sandbox get exited with status 1"):
+                await sandboxes.ensure_ready("developer")
+            service = _subagents(tmp_path, sandboxes)
+            try:
+                job = await _run(service)
+                assert job.status == SubagentJobStatus.FAIL
+                assert "sandbox get exited with status 1" in (job.response or "")
+                assert not _calls(fakes, "openshell", "sandbox", "exec")
+            finally:
+                await service.stop_all()
+            failure.unlink()
+            _set_phase(fakes, developer, "Restarting")
+            with pytest.raises(SandboxRefusedError, match="phase: Restarting"):
+                await sandboxes.ensure_ready("developer")
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 2
+            assert not _calls(fakes, "openshell", "sandbox", "delete")
+            _set_phase(fakes, developer, "Ready")
+            await sandboxes.ensure_ready("developer")
+        finally:
+            await sandboxes.close()
+
+    asyncio.run(scenario())
+
+
+def test_slow_recovery_holds_dispatch_until_the_shared_repair_is_ready(
+    fakes: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sandboxes = _sandboxes(tmp_path, enable=True)
+    developer = sandbox_name(service_module.project_digest(tmp_path / "project"), "developer")
+
+    async def scenario() -> None:
+        await sandboxes.start()
+        preparing = asyncio.Event()
+        resume = asyncio.Event()
+        prepare = sandboxes._prepare
+
+        async def delayed_prepare(name: str, agent: SandboxedAgent, sandbox: str) -> SandboxCreateSpec:
+            preparing.set()
+            await resume.wait()
+            return await prepare(name, agent, sandbox)
+
+        monkeypatch.setattr(sandboxes, "_prepare", delayed_prepare)
+        try:
+            _set_phase(fakes, developer, "Error")
+            first = asyncio.create_task(sandboxes.ensure_ready("developer"))
+            async with asyncio.timeout(10):
+                await preparing.wait()
+            monkeypatch.setattr(service_module, "ADMISSION_TIMEOUT_SECONDS", 0)
+            with pytest.raises(SandboxRefusedError, match="Arena is recovering the sandbox"):
+                await sandboxes.ensure_ready("developer")
+            assert (await sandboxes.status())["ready"] is False
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 2
+            resume.set()
+            await first
+            assert len(_calls(fakes, "openshell", "sandbox", "create")) == 3
+        finally:
+            await sandboxes.close()
+
+    asyncio.run(scenario())
 
 
 def test_running_as_root_is_refused_before_anything_is_created(fakes: Path, tmp_path: Path) -> None:

@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Create an OpenShell sandbox for each ACP subagent at startup, and start its processes there.
+"""Manage the OpenShell sandboxes that run ACP subagents.
 
 ``sandbox.enable: auto`` (the default) uses sandboxes when the openshell CLI is
 installed, ``true`` requires them, and ``false`` never uses them. Startup creates
@@ -11,7 +11,9 @@ whose sandbox is ready gets an executor, a stand-in for
 ``asyncio.create_subprocess_exec`` that runs the command in the sandbox with
 ``openshell sandbox exec``. When a sandbox cannot be created, its subagent runs
 on the host under ``auto``, with a warning, and every start is refused under
-``true``. Shutdown deletes the sandboxes; the agents' home volumes stay.
+``true``. Arena rechecks sandboxed agents before dispatch and can replace a
+missing or stopped sandbox. Shutdown deletes the sandboxes; the agents' home
+volumes stay.
 
 Mounts keep their host paths: the project's git work tree (or the project),
 except ``.git`` and ``evaluation/secrets/``, and the venv's interpreter
@@ -65,6 +67,8 @@ READY_TIMEOUT_SECONDS = 300.0
 ABSENCE_TIMEOUT_SECONDS = 60.0
 POLL_SECONDS = 1.0
 CLOSE_TIMEOUT_SECONDS = 5.0
+STATUS_TIMEOUT_SECONDS = 1.0
+ADMISSION_TIMEOUT_SECONDS = 2.0
 # The agent's home: a volume below the workspace, which OpenShell does not let a mount replace.
 AGENT_HOME: Final = "/sandbox/.arena-home"
 # The sandbox's main process; agents run beside it with ``sandbox exec``.
@@ -75,6 +79,7 @@ WRITABLE_DIRECTORIES: Final = ("src", "configs", "runs")
 ENVIRONMENT_PATHS: Final = ("pyproject.toml", "uv.lock", ".venv")
 _READY: Final = "ready"
 _STARTING: Final = frozenset({"pending", "provisioning", "creating", "starting", "initializing", "restarting"})
+_FAILED: Final = frozenset({"error", "stopped"})
 # Arena's values for a process's environment in a sandbox; none is secret (exec --env is for non-secrets).
 _SANDBOX_ENV: Final[Mapping[str, str]] = {
     "HOME": AGENT_HOME,
@@ -93,6 +98,7 @@ _LOAD_ENV: Final = f'. {AGENT_HOME}/{_ENV_DIR}/{_ENV_FILE} && exec "$@"'
 _CLI_ENV_NAMES: Final = frozenset({"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL"})
 _CLI_ENV_PREFIXES: Final = ("OPENSHELL_", "XDG_")
 _REFUSAL_HINT: Final = "Set sandbox.enable to auto or false to run this agent on the host."
+_RECOVERY_HINT: Final = "Check Docker and the OpenShell gateway, then retry the stage. Restart Arena if needed."
 # How a sandboxed agent of each preset type signs in; other agents get a shell in their sandbox.
 LOGIN_COMMANDS: Final[Mapping[str, tuple[str, ...]]] = {
     "codex": ("codex", "login", "--device-auth"),
@@ -136,6 +142,10 @@ class SandboxService(ApplicationService):
         self._gpus: GpuRequest = settings.gpus
         self._states: dict[str, tuple[AgentState, str | None]] = {name: ("host", None) for name in agents}
         self._created: set[str] = set()
+        self._checks: dict[str, asyncio.Task[str | None]] = {}
+        self._recovering: dict[str, str] = {}
+        self._recovery_errors: dict[str, str] = {}
+        self._closing = False
         # OpenShell's supervisor reaches the API on the host's loopback address, so a sandbox can reach only an
         # API that listens there.
         self._api_port = api_port
@@ -199,6 +209,86 @@ class SandboxService(ApplicationService):
         agents = [{"name": name, "state": state, "reason": reason} for name, (state, reason) in self._states.items()]
         return {"agents": agents}
 
+    async def status(self) -> dict[str, object]:
+        """Report live worker availability without attempting recovery."""
+        async def worker(name: str, state: AgentState, reason: str | None) -> dict[str, object]:
+            if state == "sandbox":
+                reason = await self._worker_problem(name)
+                if reason is not None:
+                    reason = f"{reason}. {_RECOVERY_HINT}"
+            ready = state == "host" or (state == "sandbox" and reason is None)
+            return {"name": name, "state": state, "ready": ready, "reason": reason}
+
+        agents = await asyncio.gather(*(worker(name, *state) for name, state in self._states.items()))
+        return {"agents": agents, "ready": all(agent["ready"] for agent in agents)}
+
+    async def _worker_problem(self, name: str) -> str | None:
+        if name in self._recovering:
+            return self._recovering[name]
+        reason, replace = await self._probe(sandbox_name(self._project, name))
+        if replace and (error := self._recovery_errors.get(name)) is not None:
+            reason = f"{reason}. {error}"
+        return self._recovering.get(name) or reason
+
+    async def ensure_ready(self, name: str) -> None:
+        """Admit sandboxed work after a live check, sharing any repair with concurrent callers."""
+        state, reason = self._states.get(name, ("host", None))
+        if state == "host":
+            return
+        if state == "refused":
+            raise SandboxRefusedError(f"OpenShell sandbox unavailable ({reason}). Fix the cause and restart Arena.")
+        if self._closing:
+            raise SandboxRefusedError("Arena is stopping its OpenShell sandboxes.")
+
+        check = self._checks.get(name)
+        if check is None or check.done():
+            check = self._checks[name] = asyncio.create_task(self._check_and_recover(name))
+        done, _ = await asyncio.wait({check}, timeout=ADMISSION_TIMEOUT_SECONDS)
+        if check.cancelled():
+            raise SandboxRefusedError("Arena is stopping its OpenShell sandboxes.")
+        reason = check.result() if done else self._recovering.get(name, "Checking the OpenShell sandbox")
+        if reason is not None:
+            raise SandboxRefusedError(f"{reason}. {_RECOVERY_HINT}")
+
+    async def _probe(self, sandbox: str) -> tuple[str | None, bool]:
+        """Return the reason a sandbox is unready and whether Arena can safely try to replace it."""
+        try:
+            async with asyncio.timeout(STATUS_TIMEOUT_SECONDS):
+                info = await self._cli.sandbox_get(sandbox)
+        except TimeoutError:
+            return f"OpenShell did not report the phase of sandbox {sandbox} in time", False
+        except (CliError, OSError) as exc:
+            return f"OpenShell could not check sandbox {sandbox} ({exc})", False
+        if info is None:
+            return f"OpenShell sandbox {sandbox} is missing", True
+        if not self._is_ours(info):
+            return f"OpenShell sandbox {sandbox} exists without this project's labels", False
+        phase = _phase(info)
+        if phase == _READY:
+            return None, False
+        return f"OpenShell sandbox {sandbox} is not ready (phase: {info.phase or 'unknown'})", phase in _FAILED
+
+    async def _check_and_recover(self, name: str) -> str | None:
+        sandbox = sandbox_name(self._project, name)
+        reason, replace = await self._probe(sandbox)
+        if not replace:
+            if reason is None:
+                self._recovery_errors.pop(name, None)
+            return reason
+        self._recovery_errors.pop(name, None)
+        self._recovering[name] = f"{reason}. Arena is recovering the sandbox"
+        try:
+            await self._create(name, self._agents[name], sandbox, recovering=True)
+        except SandboxUnavailable as exc:
+            _LOGGER.warning("Unable to recover the %s agent's OpenShell sandbox: %s", name, exc)
+            failure = f"OpenShell sandbox recovery failed ({exc})"
+            self._recovery_errors[name] = failure
+            return f"{reason}. {failure}"
+        finally:
+            self._recovering.pop(name, None)
+        _LOGGER.info("Recovered the %s agent's OpenShell sandbox %s.", name, sandbox)
+        return None
+
     async def start_all(self) -> None:
         """Create each ACP subagent's sandbox and wait until it is ready, or decide where the subagent runs instead."""
         if self._settings.enable is False or not self._agents:
@@ -223,11 +313,17 @@ class SandboxService(ApplicationService):
 
     async def stop_all(self) -> None:
         """Request deletion of the sandboxes this service created, within a short bound."""
+        self._closing = True
+        checks = list(self._checks.values())
+        for check in checks:
+            check.cancel()
+        await asyncio.gather(*checks, return_exceptions=True)
+        self._checks.clear()
         names = sorted(self._created)
         self._created.clear()
         try:
             async with asyncio.timeout(CLOSE_TIMEOUT_SECONDS):
-                await asyncio.gather(*(self._request_delete(name) for name in names))
+                await asyncio.gather(*(self._delete_owned(name) for name in names))
         except TimeoutError:
             _LOGGER.warning("OpenShell did not confirm deleting %s; the next start replaces them.", ", ".join(names))
 
@@ -260,23 +356,31 @@ class SandboxService(ApplicationService):
         )
         self._warn_credentials(name, agent, sandbox)
 
-    async def _create(self, name: str, agent: SandboxedAgent, sandbox: str) -> None:
-        """Replace a sandbox an earlier Arena left under this name, create a new one, and wait until it is ready."""
+    async def _create(self, name: str, agent: SandboxedAgent, sandbox: str, *, recovering: bool = False) -> None:
+        """Create and wait for a sandbox, replacing leftovers at startup or failed sandboxes during recovery."""
+        creating = False
         try:
             current = await self._cli.sandbox_get(sandbox)
             if current is not None:
                 if not self._is_ours(current):
                     raise SandboxUnavailable(f"a sandbox named {sandbox} exists without this project's labels")
+                if recovering:
+                    phase = _phase(current)
+                    if phase == _READY:
+                        return
+                    if phase not in _FAILED:
+                        raise SandboxUnavailable(f"sandbox {sandbox} changed to phase {current.phase or 'unknown'}")
                 await self._delete_and_wait(sandbox)
+            self._created.discard(sandbox)
             spec = await self._prepare(name, agent, sandbox)
             # Recorded first, so that shutdown deletes a sandbox whose creation was interrupted.
             self._created.add(sandbox)
+            creating = True
             await self._cli.sandbox_create(spec)
             await self._wait_ready(sandbox)
         except (SandboxUnavailable, CliError, VolumeError, OSError, ValueError) as exc:
-            if sandbox in self._created:
-                self._created.discard(sandbox)
-                await self._request_delete(sandbox)
+            if creating:
+                await self._delete_owned(sandbox)
             if isinstance(exc, SandboxUnavailable):
                 raise
             reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
@@ -359,6 +463,8 @@ class SandboxService(ApplicationService):
         the sandbox, through a file in its home that the command loads first;
         the rest of the host environment does not.
         """
+        # A queued run may acquire execution capacity after its sandbox stops.
+        await self.ensure_ready(name)
         names = {*self._agents[name].env, *_FORWARDED_ENV}
         values = {key: value for key, value in (env or {}).items() if key in names}
         _write_env(self._home(name), _env_script(values))
@@ -390,20 +496,24 @@ class SandboxService(ApplicationService):
 
     async def _delete_and_wait(self, name: str) -> None:
         """Delete a sandbox and wait until the gateway no longer reports it."""
-        await self._request_delete(name)
+        await self._cli.sandbox_delete(name)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + ABSENCE_TIMEOUT_SECONDS
         while await self._cli.sandbox_get(name) is not None:
             if loop.time() >= deadline:
-                raise SandboxUnavailable(f"sandbox {name} from an earlier start could not be removed")
+                raise SandboxUnavailable(f"sandbox {name} could not be removed")
             await asyncio.sleep(POLL_SECONDS)
 
-    async def _request_delete(self, name: str) -> None:
-        """Ask OpenShell to delete a sandbox, logging instead of raising when it refuses."""
+    async def _delete_owned(self, name: str) -> None:
+        """Clean up a sandbox only while it still has this project's labels."""
         try:
-            await self._cli.sandbox_delete(name)
-        except CliError as exc:
+            info = await self._cli.sandbox_get(name)
+            if info is not None and self._is_ours(info):
+                await self._cli.sandbox_delete(name)
+        except (CliError, OSError) as exc:
             _LOGGER.warning("Unable to delete OpenShell sandbox %s: %s.", name, exc)
+        else:
+            self._created.discard(name)
 
     def _is_ours(self, info: SandboxInfo) -> bool:
         """Return whether a sandbox carries this project's labels."""

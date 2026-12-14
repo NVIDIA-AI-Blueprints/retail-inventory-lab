@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -74,6 +74,7 @@ class SubagentService(ApplicationService):
         workspace_root: Path | str = REPO_ROOT,
         session_root: Path | str | None = None,
         arena_mcp_urls: Mapping[str, str] | None = None,
+        ensure_ready: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
 
@@ -84,6 +85,7 @@ class SubagentService(ApplicationService):
         self._session_root = Path(os.path.realpath(session_root)) if session_root is not None else None
         self._backends: dict[str, SubagentBackend] = dict(backends)
         self._registry: Registry[SubagentJob] = registry
+        self._ensure_ready = ensure_ready
 
         # Initialize run execution: the runner and restart reconciliation.
         self._runner: SubagentJobRunner = SubagentJobRunner(
@@ -126,6 +128,7 @@ class SubagentService(ApplicationService):
         event_bus: EventBus | None = None,
         arena_mcp_urls: Mapping[str, str] | None = None,
         executors: Mapping[str, ProcessExecutor] | None = None,
+        ensure_ready: Callable[[str], Awaitable[None]] | None = None,
         session_root: Path | None = None,
     ) -> SubagentService:
         """Build a service from subagent config and a registry path.
@@ -134,6 +137,7 @@ class SubagentService(ApplicationService):
         may name in ``arena_mcp`` to its URL; a run that needs a missing
         endpoint fails clearly. ``executors`` start the named subagents'
         processes elsewhere, such as in their OpenShell sandboxes.
+        ``ensure_ready`` checks the execution environment before dispatch.
         ``session_root`` holds isolated runs' working directories; it must lie
         outside the project, /tmp, and $TMPDIR, which agents can write. Without
         it, isolated runs fail.
@@ -149,6 +153,7 @@ class SubagentService(ApplicationService):
             event_bus=event_bus,
             session_root=session_root,
             arena_mcp_urls=arena_mcp_urls,
+            ensure_ready=ensure_ready,
         )
 
     @override
@@ -212,6 +217,13 @@ class SubagentService(ApplicationService):
         return self._get_backend(subagent_name).status()
 
     ## JOB INTERACTIONS
+
+    async def ensure_ready(self, subagent_name: str) -> None:
+        """Check that the subagent's execution environment can accept new work."""
+        if self._closing:
+            raise SubagentNotConnectedError(_CLOSING_MESSAGE)
+        if self._ensure_ready is not None:
+            await self._ensure_ready(subagent_name)
 
     def list_jobs(
         self,
@@ -311,6 +323,7 @@ class SubagentService(ApplicationService):
         saved prompt from them. ``session`` says how the run's session opens, as
         the experiment's stage requires. The run opens its session once it starts, so
         dispatch never waits on a backend and returns before the run begins.
+        Use ``ensure_ready`` first to check the subagent's execution environment.
         Raises ``SubagentNotConnectedError`` once shutdown has begun.
         """
         if self._closing:

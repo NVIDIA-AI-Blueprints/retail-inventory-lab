@@ -304,8 +304,8 @@ class APIService(ApplicationService):
 
         @app.get("/api/subagent-execution")
         async def get_subagent_execution() -> dict[str, object]:
-            """Return where each ACP subagent runs: in its OpenShell sandbox, on the host, or refused."""
-            return self._sandboxes.summary() if self._sandboxes is not None else {"agents": []}
+            """Report execution location and current sandbox readiness for ACP subagents."""
+            return await self._sandboxes.status() if self._sandboxes is not None else {"agents": [], "ready": True}
 
         @app.get("/api/subagent-jobs/{run_id}", response_model=SubagentJobDetail)
         async def get_subagent_job(run_id: str) -> SubagentJobDetail:

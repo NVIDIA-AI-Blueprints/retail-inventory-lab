@@ -14,11 +14,16 @@
 | `inventory-arena project init AGENT_TYPE... [PATH]` | Initialize a project with selected manager MCP configurations and Inventory Lab evaluation scripts. |
 | `inventory-arena project update` | Reinstall bundled guidance, add a missing evaluation runner, and verify detected harness MCP configuration. |
 | `inventory-arena project status [--json]` | Print a static experiment kanban snapshot. |
-| `inventory-arena status [--json]` | Inspect the running API and show Dashboard and log locations. |
+| `inventory-arena status [--json]` | Report API and worker readiness, agent locations, and Dashboard and log paths. |
 | `inventory-arena sandbox login [SUBAGENTS]...` | Sign the named agents in inside their [OpenShell sandboxes](#openshell-sandboxes), one after another, or every sandboxed agent without names. |
 | `inventory-arena sandbox pull` | Pull the newest [OpenShell sandbox](#openshell-sandboxes) image. |
 
 Use `inventory-arena COMMAND --help` for command-specific options.
+
+`inventory-arena status` exits with status 1 when the API is unhealthy, the
+API is unready, or an ACP worker is reported unavailable. In JSON, `ready`
+reports API readiness and `execution.ready` reports worker readiness when
+the server supplies it.
 
 ## Configuration
 
@@ -319,8 +324,8 @@ Arena decides at startup where each agent runs:
 | `auto` | host | host, with a warning and the Board's column icon |
 | `true` | runs are refused | runs are refused |
 
-A refused run fails, and the first line of its response names the reason. A
-sandbox cannot be created when OpenShell fails to create it or make it ready,
+A refused dispatch holds the experiment in its stage and reports the reason.
+A sandbox cannot be created when OpenShell fails to create it or make it ready,
 when Arena runs as root, when the project is or contains your home directory,
 when Docker cannot create or check the agent's home volume, for the judge when
 the API does not listen on `127.0.0.1` (`api.host` other than `127.0.0.1`,
@@ -643,9 +648,12 @@ the columns in order: Draft, Develop, Evaluate, Judge, Success, and Fail. Each
 entry carries its stage's rules for the Dashboard: `subagent` (the entry it
 runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
 `terminal`.
-`GET /api/subagent-execution` returns where each ACP subagent runs (`sandbox`,
-`host`, or `refused`, with the reason when OpenShell could not be used), as the
-Board's column icons show it.
+`GET /api/subagent-execution` reports worker readiness. Its `ready` field
+indicates whether all ACP workers can accept work based on their execution
+location. Each entry in `agents` gives the worker's `name`, its startup-selected
+`state` (`sandbox`, `host`, or `refused`), current `ready` status, and a `reason`
+when OpenShell could not be used or the sandbox is currently unavailable. The
+Board's column icons show the same information.
 `/ready` succeeds once the API serves both MCP endpoints and Arena advances
 experiments; it does not check agent processes. `/events` streams service
 events, including `experiments.blocked` when an experiment is blocked.

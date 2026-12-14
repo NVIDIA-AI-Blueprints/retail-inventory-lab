@@ -374,7 +374,7 @@ flowchart TB
     Sandbox -->|"provides"| Executors
     
     Executors -.->|"on the host"| Host
-    API -->|"reads where each agent runs"| Sandbox
+    API -->|"reads worker placement and readiness"| Sandbox
     JudgeBox -->|"via host.openshell.internal"| JudgeMCP
 ```
 
@@ -385,7 +385,11 @@ where each subagent runs for the life of the process. A subagent whose sandbox
 is ready gets an executor, a stand-in for `asyncio.create_subprocess_exec` that
 runs the command with `openshell sandbox exec`; under `sandbox.enable: true`, a
 subagent without a sandbox gets one that refuses. `SubagentService` passes the
-executors to the backend factory. Every ACP backend starts one adapter process
+executors to the backend factory. Before dispatch saves a job, the experiment
+service asks `SubagentService` to check worker readiness. For a missing or
+stopped sandbox, the sandbox service shares one replacement attempt per
+worker. If the worker is still unavailable after a short wait, the experiment
+holds in its stage with the reason. Every ACP backend starts one adapter process
 per session, on the host or through its executor, so no process outlives its
 run and one `exec` never carries more than its 4 MiB input limit. The backends
 never know where their processes run. `host.py` finds the mounts;
@@ -398,8 +402,8 @@ and the uv environment, and a stage with the judge endpoint may reach
 the host's loopback address. The application closes the sandbox service
 after the other services stopped, which deletes the sandboxes; each agent's
 home volume, with its logins, stays. The API's `GET /api/subagent-execution`
-reports where each agent runs, which `inventory-arena status` and the Dashboard
-show.
+reports each worker's location and probes its sandbox without starting recovery.
+`inventory-arena status` and the Dashboard show this worker readiness signal.
 
 ### Manager and Worker Boundary
 

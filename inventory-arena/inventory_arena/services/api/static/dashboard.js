@@ -77,7 +77,7 @@ const state = {
   definitions: [],
   statuses: [],
   experiments: [],
-  // Where each agent runs, from GET /api/subagent-execution; null until it is read.
+  // Agent execution location and sandbox readiness, from GET /api/subagent-execution.
   sandbox: null,
   selectedExperimentId: null,
   selectedActivity: null,
@@ -1622,8 +1622,8 @@ async function loadEarlierJobActivity() {
   updateJobActivityContent({ prepended });
 }
 
-// Where agents run is decided when Arena starts; reading it on each refresh follows a restart. A failed read keeps
-// what is shown, and the board never waits for it.
+// Read agent execution location and sandbox readiness on each refresh. A failed read keeps what is shown,
+// and the board never waits for it.
 function refreshSandboxSummary() {
   fetchJson(appUrl("api/subagent-execution")).then((summary) => {
     state.sandbox = summary;

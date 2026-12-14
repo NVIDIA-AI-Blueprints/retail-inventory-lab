@@ -41,6 +41,16 @@ test("columns show no icon without an agent or when OpenShell is not involved", 
   for (const summary of [null, undefined, {}, { agents: "x" }]) assert.equal(describeColumn(summary, "developer"), null);
 });
 
+test("an unavailable sandbox shows a failure with the OpenShell reason", () => {
+  const agents = [{ name: "developer", state: "sandbox", ready: false, reason: "OpenShell phase: Error" }];
+  assert.deepEqual(column(agents, "developer"), {
+    tone: "danger",
+    label: "Sandbox unavailable",
+    sandboxed: false,
+    title: "The developer cannot start runs in its OpenShell sandbox (OpenShell phase: Error).",
+  });
+});
+
 test("a fallback alone shows OpenShell is involved, and Arena's text is read as bounded text", () => {
   const view = column([{ name: "judge", state: "host", reason: `gateway\n${"x".repeat(400)}` }], "judge");
   assert.equal(view.tone, "warning");

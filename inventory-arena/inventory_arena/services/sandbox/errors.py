@@ -5,11 +5,11 @@
 
 
 class SandboxUnavailable(RuntimeError):
-    """A subagent's sandbox could not be created; the message is a short reason."""
+    """A subagent's sandbox could not be prepared; the message is a short reason."""
 
 
 class SandboxRefusedError(RuntimeError):
-    """``sandbox.enable: true`` and the subagent's sandbox is unavailable, so its process must not start."""
+    """The subagent must run in a sandbox, which is currently unavailable."""
 
 
 class CliError(RuntimeError):

@@ -17,24 +17,36 @@ from inventory_arena.cli import status
 
 
 def test_status_shows_coloured_sandbox_health(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Status distinguishes a ready sandbox from host fallback and unavailable sandboxes."""
+    """Status distinguishes worker degradation from API health and readiness."""
     health = status.EndpointStatus("/health", True, 200, "healthy", None)
     ready = status.EndpointStatus("/ready", True, 200, "ready", None)
-    execution = {"agents": [
-        {"name": "developer", "state": "sandbox"},
-        {"name": "judge", "state": "host", "reason": "gateway unavailable"},
-        {"name": "other", "state": "refused", "reason": "sandbox is stopped"},
-    ]}
+    execution = {
+        "agents": [
+            {"name": "developer", "state": "sandbox", "ready": False, "reason": "OpenShell phase: Error"},
+            {"name": "judge", "state": "sandbox", "ready": True},
+            {"name": "other", "state": "host", "ready": True, "reason": "gateway unavailable"},
+            {"name": "required", "state": "refused", "ready": False, "reason": "sandbox is stopped"},
+        ],
+        "ready": False,
+    }
     monkeypatch.setattr(status, "require_project_root", lambda: None)
     report = status.StatusReport("/", health, ready, "/logs", execution)
     monkeypatch.setattr(status, "_build_status_report", lambda: report)
     result = CliRunner().invoke(status.status_command, [], color=True)
-    assert result.exit_code == 0
+    assert result.exit_code == 1
     assert "\x1b[32mhealth: healthy" in result.output
     assert "\x1b[32mready: yes" in result.output
-    assert "\x1b[32mdeveloper sandbox" in result.output
-    assert "\x1b[33mjudge host (gateway unavailable)" in result.output
-    assert "\x1b[31mother refused (sandbox is stopped)" in result.output
+    assert "\x1b[31mworkers ready: no" in result.output
+    assert "\x1b[31mdeveloper sandbox unavailable (OpenShell phase: Error)" in result.output
+    assert "\x1b[32mjudge sandbox" in result.output
+    assert "\x1b[33mother host (gateway unavailable)" in result.output
+    assert "\x1b[31mrequired refused (sandbox is stopped)" in result.output
+
+    result = CliRunner().invoke(status.status_command, ["--json"])
+    payload = json.loads(result.output)
+    assert result.exit_code == 1
+    assert payload["healthy"] is True and payload["ready"] is True
+    assert payload["execution"] == execution
 
 
 def test_status_always_reports_agent_locations() -> None:

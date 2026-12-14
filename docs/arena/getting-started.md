@@ -387,9 +387,9 @@ health and readiness, including any OpenShell sandboxes. If startup fails or
 times out, follow the
 [operations guide](operations.md#startup-and-diagnostics).
 
-`inventory-arena status` reports API health and readiness and shows where the
-agents run. These locations reflect Arena's startup decision. If the agents run
-in sandboxes and you use neither API keys nor providers, sign them in now with
+`inventory-arena status` reports API health and readiness, where the agents
+run, and whether their sandboxes are ready for work. If the agents run in
+sandboxes and you use neither API keys nor providers, sign them in now with
 `inventory-arena sandbox login`.
 
 Then launch **one** manager from that same directory:
@@ -417,7 +417,7 @@ Run these commands from the project whose Arena process you want to manage:
 
 | Command | Purpose |
 | --- | --- |
-| `inventory-arena status` | Check health, readiness, and where subagents run. |
+| `inventory-arena status` | Check API health, API and worker readiness, and where subagents run. |
 | `inventory-arena logs --tail 100` | Inspect recent logs after a failed or slow start. |
 | `inventory-arena logs -f` | Follow new log entries; use another terminal while startup waits. |
 | `inventory-arena restart` | Reload configuration or secrets by restarting Arena. |

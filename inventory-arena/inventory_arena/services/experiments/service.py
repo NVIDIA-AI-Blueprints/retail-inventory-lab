@@ -511,9 +511,10 @@ class ExperimentService(ApplicationService):
         """Put an experiment in a stage and start the stage's subagent; the caller holds its lock.
 
         ``counters`` are saved with the stage change, and ``note_id`` names the
-        return note. A run that dispatch refuses blocks the stage; a run whose
-        session cannot start fails like any other run. During shutdown the
-        stage is saved without a run, and the next startup scan starts it.
+        return note. A readiness check or dispatch refusal blocks the stage;
+        a run whose session cannot start fails like any other run. During
+        shutdown the stage is saved without a run, and the next startup scan
+        starts it.
         """
         experiment = self.get(experiment_id)
         stage = STAGES[target]
@@ -543,6 +544,10 @@ class ExperimentService(ApplicationService):
 
         subagents = self._subagents
         try:
+            await subagents.ensure_ready(stage.subagent)
+            if not self._progressing:
+                # Shutdown can begin while the execution environment is checked.
+                return self._save(experiment_id, **changes), None
             # Every agent stage receives the same inputs, with absolute paths for isolated sessions.
             metadata: dict[str, object] = {
                 EXPERIMENT_STAGE_METADATA_KEY: target.value,

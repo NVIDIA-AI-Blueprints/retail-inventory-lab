@@ -32,6 +32,7 @@ from inventory_arena.services.experiments.events import (
     ExperimentUpdated,
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
+from inventory_arena.services.sandbox.errors import SandboxUnavailable
 from inventory_arena.services.subagents import SubagentJobStatus
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
 from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
@@ -578,6 +579,60 @@ def test_a_run_that_cannot_start_blocks_its_stage(tmp_path: Path) -> None:
         del subagents.start_errors["evaluator"]
         retried, job = await service.move(experiment_id, EVALUATE)
         assert job is not None and (retried.block, retried.current_run_id) == (None, job.run_id)
+
+    asyncio.run(run_test())
+
+
+def test_unavailable_sandbox_holds_new_work_until_the_stage_is_retried(tmp_path: Path) -> None:
+    """A readiness refusal creates no job, and other experiments' jobs keep their state."""
+
+    async def run_test() -> None:
+        subagents, service, first_id = _pipeline(tmp_path)
+        _, first_job = await service.move(first_id, DEVELOP)
+        assert first_job is not None
+        experiment_id = service.create(name="Other", slug="other", parent_id=first_id).id
+        reason = "OpenShell sandbox is Error. Retry Develop after restoring OpenShell."
+        subagents.readiness_errors["developer"] = SandboxUnavailable(reason)
+
+        blocked, job = await service.move(experiment_id, DEVELOP, message="Train it.")
+
+        assert job is None
+        assert (blocked.status, blocked.current_run_id) == (DEVELOP, None)
+        assert blocked.block is not None and reason in blocked.block.reason
+        assert (blocked.returns, blocked.reruns) == (0, 0)
+        assert service.get(first_id).current_run_id == first_job.run_id
+        assert list(subagents.jobs) == [first_job.run_id] and subagents.stopped == []
+
+        del subagents.readiness_errors["developer"]
+        retried, job = await service.move(experiment_id, DEVELOP)
+
+        assert job is not None and (retried.block, retried.current_run_id) == (None, job.run_id)
+        assert "Train it." in [message.content for message in job.messages]
+
+    asyncio.run(run_test())
+
+
+def test_shutdown_during_readiness_check_does_not_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A move already in progress saves its target for the startup scan if Arena stops during admission."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        checking = asyncio.Event()
+        checked = asyncio.Event()
+
+        async def ensure_ready(_subagent: str) -> None:
+            checking.set()
+            await checked.wait()
+
+        monkeypatch.setattr(subagents, "ensure_ready", ensure_ready)
+        move = asyncio.create_task(service.move(experiment_id, DEVELOP))
+        await checking.wait()
+        service.stop_progression()
+        checked.set()
+        moved, job = await move
+
+        assert job is None and not subagents.jobs
+        assert (moved.status, moved.current_run_id, moved.block) == (DEVELOP, None, None)
 
     asyncio.run(run_test())
 
