@@ -862,20 +862,35 @@ def test_a_follow_up_interrupted_by_a_restart_is_started_again(tmp_path: Path) -
     asyncio.run(run_test())
 
 
-def test_a_follow_up_that_cannot_start_adds_a_notice_without_blocking(tmp_path: Path) -> None:
-    """A finished experiment has no stage to hold, so a refused dispatch is only reported in the conversation."""
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+@pytest.mark.parametrize("refusal", ["dispatch", "readiness"])
+def test_a_follow_up_that_cannot_start_adds_a_notice_without_blocking(
+    tmp_path: Path, column: ExperimentStatus, refusal: str,
+) -> None:
+    """A refused answer preserves the result and can be retried by sending another message."""
 
     async def run_test() -> None:
-        subagents, service, experiment_id, answer = await _follow_up(tmp_path)
+        subagents, service, experiment_id, answer = await _follow_up(tmp_path, column)
         await end_run(service, answer, response="It covers the lead time.")
-        subagents.start_errors["judge"] = ValueError("thread is busy")
+        before = service.get(experiment_id)
+        jobs = list(subagents.jobs)
+        errors = subagents.readiness_errors if refusal == "readiness" else subagents.start_errors
+        errors["judge"] = SandboxUnavailable("judge unavailable")
 
         await service.send_message(experiment_id, "And in week three?")
 
         finished = service.get(experiment_id)
-        assert (finished.status, finished.block, finished.current_run_id) == (SUCCESS, None, None)
+        assert (finished.status, finished.block, finished.current_run_id) == (column, None, None)
+        assert (finished.metrics, finished.evaluation) == (before.metrics, before.evaluation)
+        assert list(subagents.jobs) == jobs
         last = service.get_messages(experiment_id)[-1]
-        assert (last.author, last.content) == ("arena", "The judge run could not start: thread is busy")
+        assert (last.author, last.content) == ("arena", "The judge run could not start: judge unavailable")
+
+        del errors["judge"]
+        await service.send_message(experiment_id, "Please try again.")
+        retry = subagents.latest("judge")
+        assert retry is not answer and service.get(experiment_id).current_run_id == retry.run_id
+        assert retry.messages[-1].content == "Please try again."
 
     asyncio.run(run_test())
 

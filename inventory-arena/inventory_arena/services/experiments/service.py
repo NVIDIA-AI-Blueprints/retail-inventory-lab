@@ -594,7 +594,7 @@ class ExperimentService(ApplicationService):
 
         subagents = self._subagents
         try:
-            await subagents.ensure_ready(stage.subagent)
+            await subagents.ensure_ready(subagent)
             if not self._progressing:
                 # Shutdown can begin while the execution environment is checked.
                 return self._save(experiment_id, **changes), None
