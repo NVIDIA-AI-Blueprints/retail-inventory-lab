@@ -14,7 +14,7 @@ authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
     "fastmcp>=4.2.7,<4.3",
     # FastAPI 0.x reserves compatibility for patch releases.
-    "fastapi>=0.165.2,<0.166",
+    "fastapi>=0.168.0,<0.169",
     # FastAPI 0.165 passes get_logger arguments positionally; 1.46.0 makes them keyword-only.
     "opentelemetry-api!=1.46.0,<1.47",
     "agent-client-protocol>=1.1.0,<1.2",
