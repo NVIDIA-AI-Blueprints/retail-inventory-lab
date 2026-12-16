@@ -263,8 +263,6 @@ def test_arena_mcp_matches_session_isolation() -> None:
     with pytest.raises(ValidationError, match="The judge endpoint requires an isolated session"):
         SessionOptions(arena_mcp="judge")
 
-    with pytest.raises(ValidationError, match="manager endpoint"):
-        SessionOptions(isolated=True, arena_mcp="manager")
     assert SessionOptions(arena_mcp="manager").isolated is False
     assert SessionOptions(isolated=True, arena_mcp="judge").arena_mcp == "judge"
 

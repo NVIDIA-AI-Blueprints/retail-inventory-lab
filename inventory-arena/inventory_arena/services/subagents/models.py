@@ -88,12 +88,10 @@ class SessionOptions(BaseModel):
     arena_mcp: Literal["judge", "manager"] | None = None
 
     @model_validator(mode="after")
-    def _validate_arena_mcp(self) -> Self:
+    def _arena_mcp_requires_isolation(self) -> Self:
         # A run's credential is added when its session is created, so only fresh sessions can carry it.
         if self.arena_mcp == "judge" and not self.isolated:
             raise ValueError("The judge endpoint requires an isolated session")
-        if self.arena_mcp == "manager" and self.isolated:
-            raise ValueError("isolated sessions cannot use the manager endpoint")
         return self
 
 

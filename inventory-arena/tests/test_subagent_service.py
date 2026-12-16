@@ -1609,7 +1609,7 @@ def _isolated_service(
         workspace_root=tmp_path,
         session_root=tmp_path / "sessions",
         event_bus=event_bus,
-        arena_mcp_urls={"judge": _JUDGE_URL},
+        arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://127.0.0.1:9/mcp/"},
     )
 
 
@@ -1625,6 +1625,21 @@ def agent_root(tmp_path: Path) -> Path:
     root = tmp_path / "sessions"
     root.mkdir()
     return root
+
+
+def test_isolated_manager_session_has_no_judge_credential(tmp_path: Path, agent_root: Path) -> None:
+    async def scenario() -> None:
+        backend = _IsolatedBackend()
+        service = _isolated_service(tmp_path, backend)
+        job = await _dispatch(service, "reviewer", session=SessionOptions(isolated=True, arena_mcp="manager"))
+        await _wait_for_job(service, job.run_id)
+        context = backend.contexts[0]
+        assert context is not None and context.cwd == agent_root / "reviewer" / job.run_id
+        (server,) = context.mcp_servers
+        assert (server.url, server.headers) == ("http://127.0.0.1:9/mcp/", ())
+        await service.stop_all()
+
+    asyncio.run(scenario())
 
 
 def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Path, agent_root: Path) -> None:

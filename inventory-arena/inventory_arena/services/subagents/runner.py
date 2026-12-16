@@ -234,7 +234,7 @@ class SubagentJobRunner:
         if self._session_root is None:
             raise RuntimeError("Arena has no directory for isolated sessions.")
         token: str | None = None
-        if job.session.arena_mcp is not None:
+        if job.session.arena_mcp == "judge":
             token = secrets.token_urlsafe(32)
             self._credentials[_token_key(token)] = job.run_id
 
