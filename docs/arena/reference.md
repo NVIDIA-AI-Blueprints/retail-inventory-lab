@@ -107,10 +107,13 @@ subagents:
   - `judge` (optional) runs Judge with the same backend types as `developer`.
     It defaults to the read-only Codex judge shown above; see
     [judge subagent](#judge-subagent).
+  - `assistant` (optional, defaults to Codex) answers messages in Success and Fail.
+    Its project session is read-only and resumable, with full manager tools at
+    `/mcp/`. These tools can change experiment state across the project.
   - `evaluator` must use the `process` type, and no other entry may use it.
 - `sandbox` (optional): [OpenShell sandbox](#openshell-sandboxes) settings, each
   with a default.
-  - `enable`: `auto` (default) runs the developer and judge in sandboxes when the
+  - `enable`: `auto` (default) runs the ACP agents in sandboxes when the
     `openshell` CLI is installed, `true` requires them, and `false` never uses
     them. Evaluation always runs on the host.
   - `image`: the sandbox image, which needs Node with `npx`; omitted,
@@ -127,8 +130,8 @@ The executable schema and defaults live in
 
 ## Subagents
 
-Each agent stage runs the `subagents` entry of the same name: Develop runs
-`developer`, Evaluate runs `evaluator`, and Judge runs `judge`. Every run
+Develop runs `developer`, Evaluate runs `evaluator`, and Judge runs `judge`.
+Success and Fail start `assistant` only when a message arrives while idle. Every run
 receives the same inputs: the experiment ID, project root, plan, report, run
 and source directories, the experiment conversation including any move
 message, and the latest evaluation result when there is one. Agents also
@@ -211,7 +214,8 @@ that Arena added to the session. Arena never selects a persistent option.
 
 A stage, not an agent's configuration, decides how its runs open their
 sessions, so any agent configured for it meets the same requirements. Judge
-sets all three, and so do Success and Fail for the run that answers a message:
+uses all three settings below. The assistant uses only the read-only setting
+and connects to the manager endpoint.
 
 - Read-only: the session runs in the agent's `read_only_mode`, or in its
   `session_mode` when it has none.
@@ -268,7 +272,7 @@ session with the judge endpoint; a custom `acp` agent should set
 To set up OpenShell for Arena, see [Run agents in sandboxes](sandboxes.md).
 
 When the [`openshell` CLI](https://docs.nvidia.com/openshell/latest/about/installation/)
-is installed and `sandbox.enable` is not `false`, the developer and the judge each
+is installed and `sandbox.enable` is not `false`, ACP agents each
 run in their own long-lived OpenShell sandbox. Arena, the evaluator, and the
 stage pipeline stay on the host.
 
@@ -309,6 +313,9 @@ Arena runs, that agent's runs fail until Arena restarts.
 | Its isolated session directories | — | read and write |
 | Its home, `/sandbox/.arena-home` | read and write | read and write |
 | Network | npm, PyPI, its model service (for Codex, also its streaming WebSocket paths), its `model_hosts`, `sandbox.hosts`, providers | the same, plus Arena's judge endpoint |
+
+The assistant has the judge’s read-only project mounts, no isolated session
+directory, and access to the manager endpoint instead of the judge endpoint.
 
 In a sandbox, an agent runs every session in its `sandbox_mode`, its
 unrestricted mode for the presets, and the sandbox confines it instead of the
@@ -605,10 +612,7 @@ any ACP run. A message that was not delivered, whose delivery is unconfirmed,
 or that made the agent start a turn Arena does not track adds an Arena notice;
 an accepted or unsent message adds none. Arena checks the advertised
 capability, not the adapter build, so an agent process that answers by starting
-a turn is not steered again; the next run starts a new process. On an
-experiment in `SUCCESS` or `FAIL` without a run, the message starts one
-read-only `judge` run, which answers in the conversation and leaves the
-experiment in its column.
+a turn is not steered again; the next run starts a new process.
 
 The saved conversation contains user messages, worker final responses, judge
 replies, and Arena notices. Each experiment keeps the same thread for the
@@ -686,8 +690,7 @@ an `operation`, `category`, `summary`, `retryable` classification, and
 `GET /api/experiment-statuses` lists the columns in order: Draft, Develop,
 Evaluate, Judge, Success, and Fail. Each
 entry carries its stage's rules for the Dashboard: `subagent` (the entry it
-runs, or null), `follow_up` (the entry that answers a message there, or null),
-`requires_evaluation`, `clears_results`, `resets_counters`, and
+runs, or null), `requires_evaluation`, `clears_results`, `resets_counters`, and
 `terminal`.
 `GET /api/subagent-execution` reports worker readiness. Its `ready` field
 indicates whether all ACP workers can accept work based on their execution
@@ -826,8 +829,7 @@ works only on that experiment:
 
 A judge may move or block only while its run is the experiment's current run,
 so its first move or block ends its authority. Its move to Develop counts as an
-automatic return. A judge run that answers a message on a finished experiment
-can only move it to `DEVELOP`, and that move uses no return.
+automatic return.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including move and recovery

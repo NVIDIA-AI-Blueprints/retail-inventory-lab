@@ -83,7 +83,6 @@ class ExperimentService(ApplicationService):
         self._metric_catalog: MetricCatalog = (metric_catalog or MetricCatalog()).model_copy(deep=True)
         self._locks: dict[str, asyncio.Lock] = {}
         self._tasks: set[asyncio.Task[None]] = set()
-        self._unanswered: set[str] = set()
         self._progressing: bool = False
 
     @classmethod
@@ -217,7 +216,7 @@ class ExperimentService(ApplicationService):
     async def send_message(
         self, experiment_id: str, content: str, *, message_id: str | None = None,
     ) -> ConversationMessage:
-        """Record a user message, steer the current run with it, or start the stage's follow-up to answer it.
+        """Record a user message and, when the current run's agent supports it, also steer that run with it.
 
         The message always joins the conversation, so every agent also reads
         it with its history on its next run, even one that took it live.
@@ -228,12 +227,8 @@ class ExperimentService(ApplicationService):
         ending the run, and the next run reads the message from its history),
         a run that has ended or has not started its turn, and an agent that
         cannot be steered leave the message in the conversation only.
-        Nothing is cancelled or moved. A delivery that failed, is
-        unconfirmed, or started an unexpected turn adds an Arena notice; an
-        accepted or unsupported one adds none. Without a current run, a stage
-        that names a ``follow_up`` entry starts it to answer the message, and
-        starts it again when that run ends if a later message did not reach
-        it. No other stage dispatches anything.
+        An idle terminal stage starts its agent to answer the message. A failed
+        or unconfirmed delivery or an unexpected turn adds an Arena notice.
         """
         repeated = message_id is not None and any(m.id == message_id for m in self.get(experiment_id).messages)
         message = self.add_message(experiment_id, content, message_id=message_id)
@@ -241,14 +236,11 @@ class ExperimentService(ApplicationService):
             return message
         job = self._current_job(self.get(experiment_id))
         if job is None:
-            await self._answer(experiment_id)
+            await self._start(experiment_id, terminal=True)
             return message
         if job.status in TERMINAL_SUBAGENT_JOB_STATUSES:
-            self._unanswered.add(experiment_id)
             return message
         result = await self._subagents.steer_run(job.run_id, bound_message(content))
-        if result.status is not SteeringStatus.INJECTED:
-            self._unanswered.add(experiment_id)
         if (notice := _steering_notice(job.subagent, result)) is not None:
             self._note(experiment_id, notice, note_id=f"steering:{message.id}")
         return message
@@ -369,8 +361,10 @@ class ExperimentService(ApplicationService):
             # Apply the rule of a current run that ended, or start a stage that has no run.
             if experiment.current_run_id is not None:
                 self._spawn(self._complete(experiment.id, experiment.current_run_id))
-            elif experiment.block is None and STAGES[experiment.status].subagent is not None:
-                self._spawn(self._start(experiment.id))
+            elif experiment.block is None:
+                stage = STAGES[experiment.status]
+                if stage.subagent is not None and not stage.terminal:
+                    self._spawn(self._start(experiment.id))
 
     @override
     async def stop_all(self) -> None:
@@ -408,9 +402,8 @@ class ExperimentService(ApplicationService):
         Moving into the experiment's own column retries it; a run that cannot
         start blocks it. ``actor_run_id`` is the agent run that moves the
         experiment; it must be the current run, and its move to Develop counts
-        as an automatic return. A follow-up run can move the experiment only
-        to Develop, for work the user asked for, which uses no return. A
-        repeated ``message_id`` returns the current state without moving again.
+        as an automatic return. A repeated ``message_id`` returns the current
+        state without moving again.
         """
         if message is not None and not message.strip():
             raise ExperimentActionRejectedError("A conversation message must not be blank.")
@@ -419,12 +412,6 @@ class ExperimentService(ApplicationService):
                 raise ExperimentServiceUnavailableError("Arena is starting or shutting down; move it later.")
             experiment = self.get(experiment_id)
             author = self._author(experiment, actor_run_id)
-            follow_up = actor_run_id is not None and STAGES[experiment.status].subagent is None
-            if follow_up and column is not ExperimentStatus.DEVELOP:
-                raise ExperimentActionRejectedError(
-                    f"A follow-up can only send experiment {experiment_id} to Develop; "
-                    f"it cannot move it to {column.value.title()}."
-                )
             if message is not None and message_id is not None and any(
                 entry.id == message_id for entry in experiment.messages
             ):
@@ -436,10 +423,12 @@ class ExperimentService(ApplicationService):
             if message is not None:
                 self.add_message(experiment_id, message, message_id=message_id, author=author, run_id=actor_run_id)
             return_reason = None
-            if actor_run_id is not None and not follow_up and column is ExperimentStatus.DEVELOP:
+            if actor_run_id is not None and column is ExperimentStatus.DEVELOP:
                 return_reason = f"The {author} sent the experiment back to Develop with the feedback above."
             _LOGGER.info("Moving experiment %s from %s to %s.", experiment_id, experiment.status.value, column.value)
-            return await self._enter(experiment_id, column, return_reason=return_reason)
+            return await self._enter(
+                experiment_id, column, return_reason=return_reason, start=not STAGES[column].terminal,
+            )
 
     async def block(self, experiment_id: str, reason: str, *, actor_run_id: str | None = None) -> Experiment:
         """Stop the experiment's work and hold its agent stage until someone moves it."""
@@ -448,7 +437,8 @@ class ExperimentService(ApplicationService):
         async with self._lock(experiment_id):
             experiment = self.get(experiment_id)
             self._author(experiment, actor_run_id)
-            if STAGES[experiment.status].subagent is None:
+            stage = STAGES[experiment.status]
+            if stage.subagent is None or stage.terminal:
                 raise ExperimentActionRejectedError(
                     f"Only Develop, Evaluate, or Judge can be blocked; experiment {experiment_id} "
                     f"is in {experiment.status.value}."
@@ -468,25 +458,6 @@ class ExperimentService(ApplicationService):
             # A rule interrupted before its stage change was saved is applied again at the next
             # startup; the ended run names its note, so the note is added once.
             note_id = f"arena:{run_id}"
-            if stage.subagent is None:
-                if status is SubagentJobStatus.INTERRUPTED:
-                    self._note(
-                        experiment_id,
-                        f"An Arena restart interrupted the {job.subagent}'s answer, so Arena started it again.",
-                        note_id=note_id,
-                    )
-                    await self._enter(experiment_id, experiment.status, follow_up=True)
-                    return
-                if status is not SubagentJobStatus.DONE:
-                    self._note(
-                        experiment_id,
-                        f"The {job.subagent} run {run_id} ended with status {status} before it answered.",
-                        note_id=note_id,
-                    )
-                self._save(experiment_id, current_run_id=None)
-                if experiment_id in self._unanswered:
-                    await self._enter(experiment_id, experiment.status, follow_up=True)
-                return
             if status is SubagentJobStatus.INTERRUPTED:
                 # Only a restart interrupts a run, which says nothing about its work.
                 self._note(
@@ -494,6 +465,14 @@ class ExperimentService(ApplicationService):
                     note_id=note_id,
                 )
                 await self._enter(experiment_id, experiment.status)
+                return
+            if stage.terminal:
+                if status is not SubagentJobStatus.DONE:
+                    self._note(
+                        experiment_id, f"The {stage.subagent} run {run_id} ended with status {status}.",
+                        note_id=note_id,
+                    )
+                self._save(experiment_id, current_run_id=None)
                 return
             if status is SubagentJobStatus.CANCELLED:
                 self._block(experiment_id, f"The {stage.subagent} run {run_id} was stopped.")
@@ -525,49 +504,38 @@ class ExperimentService(ApplicationService):
             else:
                 self._block(experiment_id, failure)
 
-    async def _start(self, experiment_id: str) -> None:
-        """Start an agent stage that has neither a current run nor a block."""
+    async def _start(self, experiment_id: str, *, terminal: bool = False) -> None:
+        """Start idle terminal stages on messages and other idle agent stages on startup."""
         async with self._lock(experiment_id):
             experiment = self._registry.get(experiment_id)
             if (
                 self._progressing and experiment is not None and experiment.current_run_id is None
                 and experiment.block is None and STAGES[experiment.status].subagent is not None
+                and STAGES[experiment.status].terminal == terminal
             ):
                 await self._enter(experiment_id, experiment.status)
-
-    async def _answer(self, experiment_id: str) -> None:
-        """Start the follow-up of a stage that has no run, to answer the user's latest message."""
-        async with self._lock(experiment_id):
-            experiment = self._registry.get(experiment_id)
-            if (
-                self._progressing and experiment is not None and experiment.current_run_id is None
-                and STAGES[experiment.status].follow_up is not None
-            ):
-                await self._enter(experiment_id, experiment.status, follow_up=True)
 
     async def _enter(
         self,
         experiment_id: str,
         target: ExperimentStatus,
         *,
-        follow_up: bool = False,
+        start: bool = True,
         return_reason: str | None = None,
         note_id: str | None = None,
         **counters: object,
     ) -> tuple[Experiment, SubagentJob | None]:
         """Put an experiment in a stage and start the stage's subagent; the caller holds its lock.
 
-        ``follow_up`` starts the stage's follow-up entry instead, to answer a
-        message. ``counters`` are saved with the stage change, and ``note_id``
-        names the return note. A readiness check or dispatch refusal blocks the
-        stage, or only adds an Arena notice when it is a follow-up; a run whose
-        session cannot start fails like any other run. During shutdown the
-        stage is saved without a run, and the next startup scan starts it.
+        ``counters`` are saved with the stage change, and ``note_id`` names the
+        return note. Terminal stages wait for messages and report refusals
+        in the conversation. Other stages block on readiness or dispatch refusal;
+        a run whose session cannot start fails like any other run. During
+        shutdown the stage is saved without a run, and the next startup scan
+        starts it.
         """
-        self._unanswered.discard(experiment_id)
         experiment = self.get(experiment_id)
         stage = STAGES[target]
-        subagent = stage.follow_up if follow_up else stage.subagent
         changes: dict[str, object] = {**counters, "status": target, "block": None, "current_run_id": None}
         if stage.resets_counters:
             changes.update(returns=0, reruns=0)
@@ -589,12 +557,12 @@ class ExperimentService(ApplicationService):
                 f"(automatic return {experiment.returns + 1} of {RETURN_LIMIT}).",
                 note_id=note_id,
             )
-        if subagent is None:
+        if stage.subagent is None or not start:
             return self._save(experiment_id, **changes), None
 
         subagents = self._subagents
         try:
-            await subagents.ensure_ready(subagent)
+            await subagents.ensure_ready(stage.subagent)
             if not self._progressing:
                 # Shutdown can begin while the execution environment is checked.
                 return self._save(experiment_id, **changes), None
@@ -606,7 +574,7 @@ class ExperimentService(ApplicationService):
             if experiment.evaluation is not None:
                 metadata["evaluation_result_path"] = self.artifact_path(experiment.evaluation.response_path).as_posix()
             job = subagents.dispatch(
-                subagent,
+                stage.subagent,
                 messages=self.get_messages(experiment_id),
                 experiment_id=experiment_id,
                 run_dir=self.artifact_path(experiment.run_dir_path),
@@ -620,9 +588,9 @@ class ExperimentService(ApplicationService):
             if not self._progressing:
                 # Shutdown is not the stage's fault; the next startup scan starts the stage.
                 return self._save(experiment_id, **changes), None
-            _LOGGER.warning("Unable to start the %s run for experiment %s: %s", subagent, experiment_id, error)
-            reason = f"The {subagent} run could not start: {error}"
-            if follow_up:
+            _LOGGER.warning("Unable to start the %s run for experiment %s: %s", stage.subagent, experiment_id, error)
+            reason = f"The {stage.subagent} run could not start: {error}"
+            if stage.terminal:
                 self._note(experiment_id, reason)
                 return self._save(experiment_id, **changes), None
             return self._block(experiment_id, reason, **changes), None
@@ -732,7 +700,6 @@ def experiment_statuses() -> list[ExperimentStatusDetail]:
             label=status.value.title(),
             description=stage.description,
             subagent=stage.subagent,
-            follow_up=stage.follow_up,
             requires_evaluation=stage.requires_evaluation,
             clears_results=stage.clears_results,
             resets_counters=stage.resets_counters,

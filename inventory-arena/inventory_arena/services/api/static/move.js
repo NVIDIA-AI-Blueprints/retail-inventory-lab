@@ -23,7 +23,7 @@ function confirmation(stage) {
  * move can be retried with the same message id.
  */
 export async function requestMove(experiment, stage, submit) {
-  if (stage.subagent) return requestMessage(experiment, stage, submit);
+  if (stage.subagent && !stage.terminal) return requestMessage(experiment, stage, submit);
   if (!await confirmAction(`Move to ${stage.label}?`, confirmation(stage), `Move to ${stage.label}`)) return null;
   return submit({ column: stage.status });
 }

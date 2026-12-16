@@ -194,7 +194,7 @@ def _sandboxes(
         agents={
             "developer": SandboxedAgent(type="acp", env=developer_env, model_hosts=developer_hosts, writes=True),
             "judge": SandboxedAgent(
-                type="codex", judge_endpoint=True, session_root=tmp_path / _SESSIONS / "judge",
+                type="codex", arena_mcp="judge", session_root=tmp_path / _SESSIONS / "judge",
             ),
         },
         project_root=project,
@@ -236,7 +236,7 @@ def _subagents(tmp_path: Path, sandboxes: SandboxService) -> SubagentService:
         registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
         session_root=tmp_path / _SESSIONS,
         workspace_root=tmp_path / "project",
-        arena_mcp_urls={"judge": sandboxes.judge_url or "http://127.0.0.1:1/mcp-judge/"},
+        arena_mcp_urls={"judge": sandboxes.mcp_url("judge") or "http://127.0.0.1:1/mcp-judge/"},
     )
 
 
@@ -332,7 +332,7 @@ def test_the_judge_sandbox_is_read_only_reaches_only_its_endpoint_and_stops_its_
         assert isinstance(backend, ACPSubagentBackend)
         sessions = dict(backend._adapters)
         await service.stop_all()
-        url = sandboxes.judge_url
+        url = sandboxes.mcp_url("judge")
         await sandboxes.close()
         return job, sessions, url
 
@@ -385,7 +385,7 @@ def test_auto_runs_an_agent_on_the_host_when_its_sandbox_cannot_be_created(
 
     assert job.status is SubagentJobStatus.DONE
     assert isinstance(backends["developer"], ACPSubagentBackend) and backends["developer"].executor is None
-    assert sandboxes.executors() == {} and sandboxes.judge_url is None
+    assert sandboxes.executors() == {} and sandboxes.mcp_url("judge") is None
     assert _states(sandboxes)["developer"] == ("host", "openshell sandbox create exited with status 1")
     assert "The developer agent runs on the host without a sandbox" in caplog.text
     assert not _calls(fakes, "openshell", "sandbox", "exec")
@@ -446,7 +446,7 @@ def test_disabled_sandboxes_never_look_for_the_cli(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(service_module.shutil, "which", fail)
     sandboxes = _sandboxes(tmp_path, enable=False)
     asyncio.run(sandboxes.start())
-    assert sandboxes.executors() == {} and sandboxes.judge_url is None
+    assert sandboxes.executors() == {} and sandboxes.mcp_url("judge") is None
 
 
 def test_a_leftover_sandbox_is_replaced_and_a_foreign_one_is_never_touched(fakes: Path, tmp_path: Path) -> None:
@@ -634,7 +634,7 @@ def test_an_api_off_loopback_keeps_only_the_judge_on_the_host(tmp_path: Path, fa
     states = _states(sandboxes)
     assert states["developer"] == ("sandbox", None)
     assert states["judge"] == ("host", "the API does not listen on 127.0.0.1, where a sandbox reaches it")
-    assert sandboxes.judge_url is None
+    assert sandboxes.mcp_url("judge") is None
 
 
 def test_configured_env_reaches_the_sandbox_through_a_private_file(

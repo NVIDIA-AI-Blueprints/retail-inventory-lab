@@ -62,11 +62,8 @@ class Application:
 
         # Load the runtime configuration from the project's .arena configuration.
         runtime_config = config.get_config()
-        # Each subagent's stage decides what its sandbox may write and whether it reaches the judge endpoint.
-        session_options = {
-            name: stage.session
-            for stage in STAGES.values() for name in (stage.subagent, stage.follow_up) if name is not None
-        }
+        # Each subagent's stage decides what its sandbox may write and which MCP endpoint it reaches.
+        session_options = {stage.subagent: stage.session for stage in STAGES.values() if stage.subagent is not None}
 
         # Initialize the event bus for inter-service communication.
         event_bus = EventBus()
@@ -95,8 +92,10 @@ class Application:
             subagent_service = SubagentService.from_config(
                 runtime_config.subagents,
                 event_bus=event_bus,
-                # A judge in a sandbox reaches the API through OpenShell's name for the host's loopback address.
-                arena_mcp_urls={"judge": sandbox_service.judge_url or runtime_config.api.local_url("/mcp-judge/")},
+                arena_mcp_urls={
+                    "judge": sandbox_service.mcp_url("judge") or runtime_config.api.local_url("/mcp-judge/"),
+                    "manager": sandbox_service.mcp_url("manager") or runtime_config.api.local_url("/mcp/"),
+                },
                 executors=sandbox_service.executors(),
                 ensure_ready=sandbox_service.ensure_ready,
                 session_root=session_root,

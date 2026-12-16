@@ -55,7 +55,7 @@ class SubagentBackend(Protocol):
         """Start a new thread, optionally with its own session context, and return its thread ID."""
         ...
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         """Resume a thread, in its read-only session mode when asked, and return the active thread ID."""
         ...
 

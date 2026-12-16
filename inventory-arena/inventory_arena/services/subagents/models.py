@@ -78,21 +78,22 @@ class SessionOptions(BaseModel):
 
     ``read_only`` selects the agent's read-only session mode where it has one.
     ``isolated`` starts a fresh session in the run's own directory, never
-    resumed. ``arena_mcp`` adds that Arena MCP endpoint to an isolated session,
-    with a credential that is valid only for the run.
+    resumed. ``arena_mcp`` adds the manager endpoint or the isolated judge endpoint.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
 
     read_only: bool = False
     isolated: bool = False
-    arena_mcp: Literal["judge"] | None = None
+    arena_mcp: Literal["judge", "manager"] | None = None
 
     @model_validator(mode="after")
-    def _arena_mcp_requires_isolation(self) -> Self:
+    def _validate_arena_mcp(self) -> Self:
         # A run's credential is added when its session is created, so only fresh sessions can carry it.
-        if self.arena_mcp is not None and not self.isolated:
-            raise ValueError("arena_mcp requires an isolated session")
+        if self.arena_mcp == "judge" and not self.isolated:
+            raise ValueError("The judge endpoint requires an isolated session")
+        if self.arena_mcp == "manager" and self.isolated:
+            raise ValueError("isolated sessions cannot use the manager endpoint")
         return self
 
 

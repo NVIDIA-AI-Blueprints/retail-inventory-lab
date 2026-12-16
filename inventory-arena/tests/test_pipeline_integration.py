@@ -99,7 +99,7 @@ class _Agent:
             context.on_created(session_id)
         return session_id
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         return thread_id
 
     async def release(self, thread_id: str) -> None:
@@ -140,15 +140,19 @@ class _Arena:
 
     def __init__(self, root: Path) -> None:
         self.bus = EventBus()
+        self.assistant = _Agent("assistant")
         self.developer, self.judge = _Agent("developer"), _Agent("judge", isolated=True)
         evaluator = EvaluationProcessBackend(config=EvaluationConfig(runner=["bash", "evaluation/run.sh"]))
         self.subagents = SubagentService(
-            backends={"developer": self.developer, "evaluator": evaluator, "judge": self.judge},  # type: ignore[dict-item]
+            backends={
+                "developer": self.developer, "judge": self.judge, "assistant": self.assistant,  # type: ignore[dict-item]
+                "evaluator": evaluator,
+            },
             registry=Registry(root / ".arena" / "subagents", record_type=SubagentJob, key=lambda job: job.run_id),
             event_bus=self.bus,
             workspace_root=root,
             session_root=root.parent / "agent-root" / "sessions",
-            arena_mcp_urls={"judge": _JUDGE_URL},
+            arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://localhost:57341/mcp/"},
         )
         self.experiments = ExperimentService(
             registry=experiment_registry(root), repo_root=root, metric_catalog=SCORE_CATALOG,
@@ -304,8 +308,8 @@ def test_a_judge_send_back_returns_to_develop_and_the_next_review_succeeds(tmp_p
     asyncio.run(scenario())
 
 
-def test_follow_ups_are_answered_in_place_and_work_goes_to_the_developer(tmp_path: Path) -> None:
-    """A question keeps the finished experiment and its metrics; a request for work restarts development."""
+def test_assistant_answers_in_place_and_resumes(tmp_path: Path) -> None:
+    """A question keeps the finished experiment and its metrics; a second question resumes the assistant."""
 
     async def scenario() -> None:
         arena = _Arena(tmp_path)
@@ -316,28 +320,22 @@ def test_follow_ups_are_answered_in_place_and_work_goes_to_the_developer(tmp_pat
         await _until(lambda: arena.experiments.get(experiment_id).status is SUCCESS)
         await _until(lambda: all(job.status in TERMINAL_SUBAGENT_JOB_STATUSES for job in arena.jobs()))
 
-        arena.judge.turn = None
         await arena.experiments.send_message(experiment_id, "Why does it order early?")
         await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
 
         answered = arena.experiments.get(experiment_id)
         assert (answered.status, answered.metrics, answered.returns) == (SUCCESS, {"score": 7}, 0)
-        assert (answered.messages[-1].author, answered.messages[-1].content) == ("judge", "The judge is done.")
-        context = arena.judge.contexts[-1]
-        assert context is not None and [server.url for server in context.mcp_servers] == [_JUDGE_URL]
-        assert build_subagent_prompt(arena.jobs("judge")[-1]).endswith("> Why does it order early?")
+        assert (answered.messages[-1].author, answered.messages[-1].content) == ("assistant", "The assistant is done.")
+        context = arena.assistant.contexts[-1]
+        assert context is not None and context.read_only and context.cwd is None
+        assert [(server.url, server.headers) for server in context.mcp_servers] == [("http://localhost:57341/mcp/", ())]
+        assert build_subagent_prompt(arena.jobs("assistant")[-1]).endswith("> Why does it order early?")
 
-        arena.judge.turn = _decide(arena.experiments, DEVELOP, SUCCESS)
-        await arena.experiments.send_message(experiment_id, "Add the weekly order plot.")
-        await _until(lambda: len(arena.jobs("judge")) == 4 and arena.experiments.get(experiment_id).status is SUCCESS)
-
-        finished = arena.experiments.get(experiment_id)
-        assert (finished.metrics, finished.returns) == ({"score": 7}, 0)
-        assert [job.subagent for job in arena.jobs()] == [
-            "developer", "evaluator", "judge", "judge", "judge", "developer", "evaluator", "judge",
-        ]
-        first, second = arena.jobs("developer")
+        await arena.experiments.send_message(experiment_id, "What about week three?")
+        await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
+        first, second = arena.jobs("assistant")
         assert second.thread_id == first.thread_id
+        assert build_subagent_prompt(second).endswith("> What about week three?")
         await arena.stop()
 
     asyncio.run(scenario())

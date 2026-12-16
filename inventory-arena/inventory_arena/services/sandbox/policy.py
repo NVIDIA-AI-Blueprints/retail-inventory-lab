@@ -8,7 +8,7 @@ PyPI, since the adapters start with ``npx -y`` and coding work installs packages
 that lets a sandboxed agent download any package from them. Codex and Claude Code
 sandboxes may also reach their model service, so a login saved in the sandbox
 works without a provider; providers add their own rules. A sandbox whose stage
-uses the judge endpoint may reach only that path on Arena's API, which OpenShell's
+uses an MCP endpoint may reach only that path on Arena's API, which OpenShell's
 supervisor reaches on the host's loopback address as ``host.openshell.internal``.
 
 Rules match any binary (``/**``), because adapters started with ``npx`` run from
@@ -27,7 +27,7 @@ from typing import Final
 
 import yaml
 
-JUDGE_ENDPOINT_PATH: Final = "/mcp-judge/"
+MCP_PATHS: Final = {"judge": "/mcp-judge/", "manager": "/mcp/"}
 _ENDPOINT_METHODS: Final = ("DELETE", "GET", "POST")
 _HTTPS_PORT: Final = 443
 PACKAGE_REGISTRIES: Final = ("registry.npmjs.org", "pypi.org", "files.pythonhosted.org")
@@ -53,9 +53,9 @@ SYSTEM_READ_WRITE_PATHS: Final = ("/dev/null", "/dev/ptmx", "/dev/pts", "/dev/sh
 HOST_ALIAS: Final = "host.openshell.internal"
 
 
-def judge_url(port: int) -> str:
-    """Return the judge endpoint's URL as a sandbox reaches it on the API's port."""
-    return f"http://{HOST_ALIAS}:{port}{JUDGE_ENDPOINT_PATH}"
+def mcp_url(port: int, endpoint: str) -> str:
+    """Return the MCP endpoint's URL as a sandbox reaches it on the API's port."""
+    return f"http://{HOST_ALIAS}:{port}{MCP_PATHS[endpoint]}"
 
 
 def build_policy(
@@ -63,7 +63,8 @@ def build_policy(
     read_only: Sequence[str],
     read_write: Sequence[str],
     model_hosts: Sequence[str],
-    judge_port: int | None,
+    mcp_port: int,
+    endpoint: str | None = None,
     model_websockets: Sequence[tuple[str, str]] = (),
     endpoints: Sequence[Mapping[str, str | int]] = (),
     uid: int,
@@ -76,8 +77,8 @@ def build_policy(
     directory also allows its descendants, so excluded project paths must not sit
     beneath any listed read-only path.
     Processes run as ``uid`` and ``gid``, the host user, so files written to mounted
-    project directories keep the user's ownership. ``judge_port`` is the API's port,
-    given only to a sandbox whose stage uses the judge endpoint. ``endpoints`` are the
+    project directories keep the user's ownership. ``mcp_port`` is the API's port,
+    used only when the stage selects an MCP endpoint. ``endpoints`` are the
     configured ``hosts`` and ``model_hosts``, as OpenShell policy endpoints.
     """
     if uid < 1 or gid < 1:
@@ -132,18 +133,18 @@ def build_policy(
             "endpoints": [dict(endpoint) for endpoint in endpoints],
             "binaries": _any_binary(),
         }
-    if judge_port is not None:
-        if not 1 <= judge_port <= 65535:
-            raise ValueError("the judge endpoint's port must be between 1 and 65535")
-        network["arena_judge_endpoint"] = {
+    if endpoint is not None:
+        if not 1 <= mcp_port <= 65535:
+            raise ValueError("the MCP endpoint's port must be between 1 and 65535")
+        network[f"arena_{endpoint}_endpoint"] = {
             "endpoints": [
                 {
                     "host": HOST_ALIAS,
-                    "port": judge_port,
+                    "port": mcp_port,
                     "protocol": "rest",
                     "enforcement": "enforce",
                     "rules": [
-                        {"allow": {"method": method, "path": JUDGE_ENDPOINT_PATH}} for method in _ENDPOINT_METHODS
+                        {"allow": {"method": method, "path": MCP_PATHS[endpoint]}} for method in _ENDPOINT_METHODS
                     ],
                 }
             ],

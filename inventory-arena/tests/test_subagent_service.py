@@ -96,7 +96,7 @@ class _FakeBackend:
         self.contexts.append(context)
         return "thread-1"
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         """Return the provided thread id."""
         self.resumed_threads.append(thread_id)
         return thread_id
@@ -532,7 +532,7 @@ def test_a_thread_that_cannot_resume_is_replaced_by_a_session_with_the_whole_his
     class ReplacingBackend(_FakeBackend):
         """Answer a resume of the first thread with a new session."""
 
-        async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+        async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
             self.resumed_threads.append(thread_id)
             return "thread-2" if thread_id == "thread-1" else thread_id
 
@@ -582,7 +582,7 @@ def test_stop_waits_for_the_turn_cleanup_and_the_next_run_keeps_queued_input(tmp
                     cleaned_up.set()
                 raise AssertionError("The first invocation should have been cancelled.")
 
-            async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+            async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
                 """Require prior cleanup to finish before reusing the session."""
                 assert cleaned_up.is_set()
                 return await super().resume(thread_id)
@@ -1534,6 +1534,7 @@ def test_subagent_service_from_config_uses_default_store() -> None:
     assert service.list_subagents() == [
         {"name": name, "type": backend_type, "resumable": resumable, "description": SUBAGENT_DESCRIPTIONS[name]}
         for name, backend_type, resumable in (
+            ("assistant", "acp", True),
             ("developer", "acp", True),
             ("evaluator", "process", False),
             # The judge agent can resume threads; the Judge stage still opens a fresh session for every run.

@@ -189,16 +189,19 @@ class SubagentJobRunner:
         if job.session.isolated:
             await self._open_isolated_session(job, backend)
             return
-        read_only = job.session.read_only
+
+        def exited(return_code: int) -> None:
+            _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
+
+        context = SubagentSessionContext(
+            read_only=job.session.read_only, mcp_servers=self._mcp_servers(job), on_exit=exited,
+        )
         previous = self._latest_thread_run(job) if backend.resumable else None
         if previous is None or previous.thread_id is None:
-            def exited(return_code: int) -> None:
-                _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
-
-            thread_id = await backend.new(SubagentSessionContext(read_only=read_only, on_exit=exited))
+            thread_id = await backend.new(context)
             _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id))
             return
-        thread_id = await backend.resume(previous.thread_id, read_only=read_only)
+        thread_id = await backend.resume(previous.thread_id, context)
         # A resumed thread holds the earlier conversation; a session that replaced it gets the whole history.
         messages = _new_messages_since(previous, job.messages) if thread_id == previous.thread_id else None
         _ = self._update_lifecycle(job.run_id, SessionOpened(thread_id, messages))
@@ -211,6 +214,16 @@ class SubagentJobRunner:
         ]
         return max(runs, key=lambda other: other.created_at, default=None)
 
+    def _mcp_servers(self, job: SubagentJob, token: str | None = None) -> tuple[SubagentMcpServer, ...]:
+        endpoint = job.session.arena_mcp
+        if endpoint is None:
+            return ()
+        url = self._arena_mcp_urls.get(endpoint)
+        if url is None:
+            raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
+        headers = ((ARENA_TOKEN_HEADER, token),) if token is not None else ()
+        return (SubagentMcpServer(name=str(job.launch_metadata["arena_mcp_server"]), url=url, headers=headers),)
+
     async def _open_isolated_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
         """Open a fresh session in the job's own directory, with the Arena MCP endpoint its stage names.
 
@@ -221,16 +234,9 @@ class SubagentJobRunner:
         if self._session_root is None:
             raise RuntimeError("Arena has no directory for isolated sessions.")
         token: str | None = None
-        servers: tuple[SubagentMcpServer, ...] = ()
-        endpoint = job.session.arena_mcp
-        if endpoint is not None:
-            url = self._arena_mcp_urls.get(endpoint)
-            if url is None:
-                raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
+        if job.session.arena_mcp is not None:
             token = secrets.token_urlsafe(32)
             self._credentials[_token_key(token)] = job.run_id
-            name = str(job.launch_metadata["arena_mcp_server"])
-            servers = (SubagentMcpServer(name=name, url=url, headers=((ARENA_TOKEN_HEADER, token),)),)
 
         def opened(session_id: str) -> None:
             # Route activity that the agent reports while Arena configures the session to this run.
@@ -238,7 +244,7 @@ class SubagentJobRunner:
 
         context = SubagentSessionContext(
             cwd=_create_session_dir(self._session_root, job.subagent, job.run_id),
-            mcp_servers=servers,
+            mcp_servers=self._mcp_servers(job, token),
             title=f"Arena {job.subagent} {job.run_id}",
             read_only=job.session.read_only,
             on_created=opened,

@@ -28,7 +28,7 @@ def test_policy_is_plain_yaml_with_the_expected_rules() -> None:
     """The policy has no YAML aliases, runs as the given user, and allows the judge path only when given."""
     text = build_policy(
         read_only=["/ws"], read_write=["/sandbox", "/ws/src"], model_hosts=["api.openai.com"],
-        model_websockets=[("api.openai.com", "/v1/responses")], judge_port=57341, uid=1000, gid=1000,
+        model_websockets=[("api.openai.com", "/v1/responses")], mcp_port=57341, endpoint="judge", uid=1000, gid=1000,
     )
     assert "&id" not in text and "*id" not in text
     policy = yaml.safe_load(text)
@@ -56,7 +56,14 @@ def test_policy_is_plain_yaml_with_the_expected_rules() -> None:
     assert (judge["host"], judge["port"]) == ("host.openshell.internal", 57341)
     assert {rule["allow"]["path"] for rule in judge["rules"]} == {"/mcp-judge/"}
 
-    plain = yaml.safe_load(build_policy(read_only=[], read_write=[], model_hosts=[], judge_port=None, uid=5, gid=5))
+    manager = yaml.safe_load(build_policy(
+        read_only=[], read_write=[], model_hosts=[], mcp_port=57341, endpoint="manager", uid=5, gid=5,
+    ))["network_policies"]
+    assert "arena_judge_endpoint" not in manager
+    rules = manager["arena_manager_endpoint"]["endpoints"][0]["rules"]
+    assert {rule["allow"]["path"] for rule in rules} == {"/mcp/"}
+
+    plain = yaml.safe_load(build_policy(read_only=[], read_write=[], model_hosts=[], mcp_port=57341, uid=5, gid=5))
     assert set(plain["network_policies"]) == {"package_registries"}
 
 
@@ -65,13 +72,13 @@ def test_policy_is_plain_yaml_with_the_expected_rules() -> None:
     [
         {"uid": 0},
         {"read_write": ["relative"]},
-        {"judge_port": 0},
+        {"mcp_port": 0, "endpoint": "judge"},
     ],
 )
 def test_policy_refuses_root_relative_paths_and_bad_ports(kwargs: dict[str, object]) -> None:
     """Root, relative paths, and an invalid judge port are refused."""
     values: dict[str, Any] = {
-        "read_only": [], "read_write": [], "model_hosts": [], "judge_port": None, "uid": 5, "gid": 5,
+        "read_only": [], "read_write": [], "model_hosts": [], "mcp_port": 57341, "uid": 5, "gid": 5,
     }
     with pytest.raises(ValueError):
         build_policy(**(values | kwargs))

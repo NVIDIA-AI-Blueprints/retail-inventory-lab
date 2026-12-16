@@ -79,7 +79,7 @@ def test_config_command_creates_private_default(
     assert drafts and "type: codex" in drafts[0]
     assert not drafts[0].startswith("judge:")
     runtime_config = config.InventoryAgentConfig.from_yaml_file(config_path)
-    assert set(runtime_config.subagents.backend_configs()) == {"developer", "evaluator", "judge"}
+    assert set(runtime_config.subagents.backend_configs()) == {"developer", "evaluator", "judge", "assistant"}
     assert runtime_config.subagents.evaluator.type == "process"
     assert runtime_config.subagents.judge.read_only_mode == "read-only"
     assert stat.S_IMODE(config_path.stat().st_mode) == 0o600

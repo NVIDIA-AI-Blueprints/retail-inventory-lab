@@ -140,7 +140,7 @@ def build_mcp_server(experiments: ExperimentService, subagents: SubagentService)
 
         The message joins the conversation, so later runs read it with the history. If the experiment's current
         run is live on an agent that supports steering, Arena also sends the message into that run; a failed or
-        unconfirmed send adds an Arena notice to the conversation.
+        unconfirmed send adds an Arena notice to the conversation. In idle Success or Fail, the assistant answers.
         """
         return await experiment_operations.add_experiment_message(experiment_id, content, message_id)
 

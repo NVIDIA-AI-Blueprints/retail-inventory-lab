@@ -1058,12 +1058,12 @@ function renderConversation(activity) {
 function renderConversationComposer(experiment) {
   const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
   const submitting = state.submittingMessageFor === experiment.id;
-  const followUp = stageOf(experiment.status)?.follow_up;
+  const stage = stageOf(experiment.status);
   let note = "No agent is running, so the message is saved for the next run.";
   if (experiment.is_running) {
     note = "New messages are saved for the next run. A running agent that supports live steering also receives them now.";
-  } else if (followUp) {
-    note = `The ${followUp} answers and leaves the experiment in its column. It sends work that changes files to the developer.`;
+  } else if (stage?.terminal && stage.subagent) {
+    note = `The ${stage.subagent} answers and leaves the experiment in its column. It sends work that changes files to the developer.`;
   }
   return `
     <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>

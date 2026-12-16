@@ -548,8 +548,8 @@ test("a sent message clears the box and the pending label survives a refresh whi
 
 test("the composer says who receives a sent message", () => {
   const { context } = detailHarness({ experiment, jobs: [], messages: [] });
-  context.state.statuses = statuses.map((stage) => ({ ...stage, follow_up: stage.status === "SUCCESS" ? "judge" : null }));
-  const answered = /The judge answers and leaves the experiment in its column\./;
+  context.state.statuses = require("./dashboard_stages.json");
+  const answered = /The assistant answers and leaves the experiment in its column\./;
   const saved = /No agent is running, so the message is saved for the next run\./;
 
   assert.match(context.renderConversationComposer({ ...experiment, status: "SUCCESS" }), answered);

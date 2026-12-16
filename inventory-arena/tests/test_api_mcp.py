@@ -23,7 +23,7 @@ from inventory_arena.services.experiments import ExperimentService, ExperimentSt
 from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.subagents import ARENA_TOKEN_HEADER, ConversationMessage, SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
-from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
+from pipeline_test_utils import FakeSubagents, build_service, reach_judge
 
 _MANAGER_TOOLS = {
     "list_experiments",
@@ -360,36 +360,6 @@ async def _reviewing(tmp_path: Path) -> tuple[FakeSubagents, ExperimentService, 
     judge = await reach_judge(service, subagents, experiment.id)
     subagents.tokens["token"] = judge.run_id
     return subagents, service, experiment.id, judge
-
-
-def test_a_follow_up_run_can_only_send_its_finished_experiment_to_develop(tmp_path: Path) -> None:
-    """Through the judge endpoint, a follow-up's decision and block are tool errors, and its send-back moves."""
-
-    async def scenario() -> None:
-        subagents, service, experiment_id, judge = await _reviewing(tmp_path)
-        await service.move(experiment_id, ExperimentStatus.SUCCESS, message="Checks pass.", actor_run_id=judge.run_id)
-        await end_run(service, judge)
-        await service.send_message(experiment_id, "Please add the weekly order plot.")
-        subagents.tokens["token"] = subagents.latest("judge").run_id
-        async with _judge_endpoint(service, subagents) as client:
-            connection = _JudgeConnection(client, "token")
-            await connection.initialize()
-            failed = await connection.call("move_experiment", {
-                "experiment_id": experiment_id, "column": "FAIL", "message": "Fail it after all.",
-            })
-            block = await connection.call("block_experiment", {"experiment_id": experiment_id, "reason": "Stuck."})
-            assert service.get(experiment_id).status is ExperimentStatus.SUCCESS
-            sent = await connection.call("move_experiment", {
-                "experiment_id": experiment_id, "column": "DEVELOP", "message": "Add the weekly order plot.",
-            })
-
-        assert failed[0] and "can only send" in failed[1]
-        assert block[0] and "can be blocked" in block[1]
-        assert not sent[0]
-        experiment = service.get(experiment_id)
-        assert (experiment.status, experiment.returns) == (ExperimentStatus.DEVELOP, 0)
-
-    asyncio.run(scenario())
 
 
 def test_judge_endpoint_requires_a_live_run_credential(tmp_path: Path) -> None:
