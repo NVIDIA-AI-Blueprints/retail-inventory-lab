@@ -4543,12 +4543,12 @@ Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claud
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.14.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.14.1 sha256=d1027aa32a7752213c937eb0fd7f0b3871bba4f1a06ae7aaae0d6e0509e0ba81 -->
-## @agentclientprotocol/codex-acp latest -> 2.14.1 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.15.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.15.0 sha256=7af427edf391d49cb52e0fb34dbe44ddf428c33875217733ebc53f169dd04680 -->
+## @agentclientprotocol/codex-acp latest -> 2.15.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.14.1
+Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.15.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.14.1
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.15.0
 
 ### Attribution Statements
 
@@ -4564,7 +4564,7 @@ Copyright 2025 JetBrains s.r.o.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.14.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.15.0.tgz#package/LICENSE
 
 ````text
    Copyright 2025 JetBrains s.r.o.
@@ -5711,12 +5711,12 @@ This software is provided by the copyright holders and contributors “as is” 
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.10.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.10.1 sha256=5a984b51a7f04e7c371787d21a5545bd6873335406b130bc61c68dcbedb6dff8 -->
-## skills latest -> 1.10.1 (UNPINNED) (MIT)
+<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.11.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.11.0 sha256=d296329ad6c6f520634af09b6a59a66bbb60a063da7c92f1a2123470d8517793 -->
+## skills latest -> 1.11.0 (UNPINNED) (MIT)
 
-Package: https://www.npmjs.com/package/skills/v/1.10.1
+Package: https://www.npmjs.com/package/skills/v/1.11.0
 
-License reference: https://registry.npmjs.org/skills/1.10.1
+License reference: https://registry.npmjs.org/skills/1.11.0
 
 ### Attribution Statements
 
@@ -5732,7 +5732,7 @@ Copyright (c) 2026 Vercel, Inc.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/skills/-/skills-1.10.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/skills/-/skills-1.11.0.tgz#package/LICENSE
 
 ````text
 MIT License
