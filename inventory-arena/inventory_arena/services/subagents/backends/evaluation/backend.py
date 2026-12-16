@@ -224,6 +224,9 @@ class EvaluationProcessBackend:
         """Reject every choice, as for any unknown request, because evaluation has no agent to ask."""
         raise SubagentPermissionError(f"Evaluation thread {thread_id} has no permission request {permission_id}.")
 
+    async def prepare(self) -> None:
+        """Evaluation uses the project's existing runtime without installing dependencies."""
+
     async def close(self) -> None:
         """Prevent new launches and stop every owned evaluation process group."""
         self._closed = True

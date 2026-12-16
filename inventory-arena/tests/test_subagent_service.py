@@ -70,6 +70,7 @@ class _FakeBackend:
     def __init__(self, *, fail: bool = False, on_prompt: Callable[[], None] | None = None) -> None:
         self.fail = fail
         self.close_calls = 0
+        self.prepare_calls = 0
         self.on_prompt = on_prompt
         self.prompts: list[tuple[str, str]] = []
         self.resumed_threads: list[str] = []
@@ -81,6 +82,10 @@ class _FakeBackend:
         self.steered: list[tuple[str, str]] = []
         self.steering = SteeringResult(SteeringStatus.INJECTED)
         self.steer_error: Exception | None = None
+
+    async def prepare(self) -> None:
+        """Count startup preparations for this test double."""
+        self.prepare_calls += 1
 
     def prepare_prompt(self, launch_metadata: dict[str, object]) -> str:
         """Save no prompt, like an agent backend."""
@@ -2246,3 +2251,16 @@ def test_steer_run_rejects_an_unknown_run(tmp_path: Path) -> None:
     with pytest.raises(KeyError):
         asyncio.run(service.steer_run("missing", "Hello."))
 
+
+
+def test_service_prepares_backends_once_before_reporting_started(tmp_path: Path) -> None:
+    """Repeated service starts do not reinstall dependencies."""
+    async def scenario() -> None:
+        backend = _FakeBackend()
+        service = SubagentService(backends={"developer": backend}, registry=_registry(tmp_path / "jobs"))
+        await service.start()
+        await service.start()
+        assert backend.prepare_calls == 1
+        await service.close()
+
+    asyncio.run(scenario())

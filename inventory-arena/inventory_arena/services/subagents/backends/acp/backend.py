@@ -48,7 +48,7 @@ from ...models import (
 )
 from ...prompts import build_subagent_prompt
 from .client import _ACPBackendClient
-from .process import ProcessExecutor, spawn_isolated_agent_process
+from .process import ProcessExecutor, _stop_process, spawn_isolated_agent_process
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
@@ -61,8 +61,9 @@ _MAX_STDERR_CHARS = 16_000
 _INITIAL_AGENT_MODE_ENV_VAR = "INITIAL_AGENT_MODE"
 # Standard title request without an SDK wrapper; it is sent through the raw connection.
 _SET_TITLE_METHOD = "session/set_title"
-# Generous enough for a first `npx -y` run, which downloads the adapter before it answers.
+# Allow time for the adapter and its bundled agent to initialize.
 _START_TIMEOUT_SECONDS = 300
+_SETUP_TIMEOUT_SECONDS = 600
 # Pre-standard extension; the SDK adds the leading underscore to the wire method.
 _STEERING_METHOD = "session/steering"
 # The caller of a steering request is an API request, so an agent that does not answer must not hold it for long.
@@ -163,6 +164,7 @@ class ACPSubagentBackend:
     config: ACPBackendConfig
     description: str
     executor: ProcessExecutor | None = None
+    _setup_complete: bool = field(default=False, init=False)
     _client: _ACPBackendClient = field(init=False)
     _adapters: dict[str, _Adapter] = field(default_factory=dict)
     # Adapters stopping in the background after their turn, so a turn's result never waits on them.
@@ -468,6 +470,25 @@ class ACPSubagentBackend:
     async def resolve_permission(self, thread_id: str, permission_id: str, option_id: str) -> None:
         """Forward a user choice to the pending ACP client request."""
         self._client.resolve_permission(thread_id, permission_id, option_id)
+
+    async def prepare(self) -> None:
+        """Run optional setup once, on the host or through the sandbox executor."""
+        if self._setup_complete or self.config.setup_command is None:
+            return
+        _LOGGER.info("Running setup for ACP backend %s.", self.name)
+        process = await (self.executor or asyncio.create_subprocess_exec)(
+            "sh", "-eu", "-c", self.config.setup_command,
+            cwd=str(self._workspace_root), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            await asyncio.wait_for(process.communicate(), _SETUP_TIMEOUT_SECONDS)
+            if process.returncode != 0:
+                raise RuntimeError(f"ACP backend {self.name} setup_command failed (exit {process.returncode}).")
+            self._setup_complete = True
+            _LOGGER.info("Setup complete for ACP backend %s.", self.name)
+        finally:
+            await _stop_process(process)
 
     async def _start(self) -> _Adapter:
         """Spawn an agent process, initialize it, and keep what it advertises."""

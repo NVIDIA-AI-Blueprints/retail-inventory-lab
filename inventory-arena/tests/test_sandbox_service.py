@@ -296,7 +296,10 @@ def test_startup_creates_each_sandbox_and_every_run_starts_its_own_adapter_there
     assert [call[call.index("-n") + 1] for call in execs] == [developer, developer], "one adapter per run"
     assert execs[0][execs[0].index("--workdir") + 1] == project
     env = {execs[0][index + 1] for index, value in enumerate(execs[0]) if value == "--env"}
-    assert {"HOME=/sandbox/.arena-home", "TMPDIR=/tmp", "SQLITE_TMPDIR=/tmp"} <= env
+    assert {
+        "HOME=/sandbox/.arena-home", "TMPDIR=/tmp", "SQLITE_TMPDIR=/tmp",
+        "NPM_CONFIG_PREFIX=/sandbox/.arena-home/.local",
+    } <= env
     assert not any(entry.startswith(("PATH=", "AGENT_ROOT=")) for entry in env)
     assert ["sandbox", "delete", developer] in _calls(fakes, "openshell", "sandbox", "delete")
     # The agents' sandboxes are created concurrently, so their volumes are found by name.
@@ -750,3 +753,25 @@ def test_the_env_file_never_follows_a_link_the_agent_planted(tmp_path: Path) -> 
     with pytest.raises(OSError):
         service_module._write_env(home, "export KEY=two\n")
     assert list(elsewhere.iterdir()) == []
+
+
+def test_sandbox_launch_finds_user_installed_commands(tmp_path: Path) -> None:
+    """Commands installed in the sandbox's writable user prefix are available on PATH."""
+    home = tmp_path / "home"
+    installed = home / ".local/bin/installed-agent"
+    installed.parent.mkdir(parents=True)
+    installed.write_text("#!/bin/sh\nprintf 'agent-ready'\n")
+    installed.chmod(0o755)
+    (home / ".arena").mkdir()
+    (home / ".arena/env").write_text("")
+
+    async def scenario() -> None:
+        process = await asyncio.create_subprocess_exec(
+            "sh", "-c", service_module._LOAD_ENV.replace(service_module.AGENT_HOME, str(home)),
+            "sh", "installed-agent", env={**os.environ, "HOME": str(home)}, stdout=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await process.communicate()
+        assert process.returncode == 0
+        assert stdout == b"agent-ready"
+
+    asyncio.run(scenario())

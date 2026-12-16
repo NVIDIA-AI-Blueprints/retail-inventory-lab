@@ -183,6 +183,11 @@ class ACPBaseSubagentConfig(BaseModel):
         min_length=1,
         description="Command used to launch the ACP subagent.",
     )
+    setup_command: str | None = Field(
+        default=None,
+        min_length=1,
+        description="Optional shell command run once at startup in the same environment as the agent.",
+    )
     args: list[str] = Field(
         default_factory=list,
         description="Command arguments for the ACP subagent.",
@@ -246,6 +251,7 @@ class OpinionatedSubagentConfigMixin:
 
     _opinionated_fields: ClassVar[tuple[str, ...]] = (
         "command",
+        "setup_command",
         "args",
         "env",
         "model_config_id",
@@ -302,17 +308,18 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
     """Opinionated ACP configuration for Codex."""
 
     resumable: ClassVar[bool] = True
+    setup_command: str | None = 'npm install --global "@agentclientprotocol/codex-acp@latest"'
     type: Literal["codex"] = Field(
         default="codex",
         description="Built-in Codex subagent type.",
     )
     command: str = Field(
-        default="npx",
+        default="codex-acp",
         min_length=1,
         description="Command used to launch the Codex ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["-y", "@agentclientprotocol/codex-acp@latest"],
+        default_factory=list,
         description="Command arguments for the Codex ACP adapter.",
     )
     env: list[str] = Field(
@@ -352,17 +359,18 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
     """Opinionated ACP configuration for Claude Code."""
 
     resumable: ClassVar[bool] = True
+    setup_command: str | None = 'npm install --global "@agentclientprotocol/claude-agent-acp@latest"'
     type: Literal["claude-code"] = Field(
         default="claude-code",
         description="Built-in Claude Code subagent type.",
     )
     command: str = Field(
-        default="npx",
+        default="claude-agent-acp",
         min_length=1,
         description="Command used to launch the Claude Agent ACP adapter.",
     )
     args: list[str] = Field(
-        default_factory=lambda: ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
+        default_factory=list,
         description="Command arguments for the Claude Agent ACP adapter.",
     )
     env: list[str] = Field(
