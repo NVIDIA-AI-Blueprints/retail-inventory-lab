@@ -142,7 +142,7 @@ text. A turn the agent ends as `cancelled` cancels the run. A lost agent
 connection or another backend error fails the run. Each run starts its own
 agent process, which stops when the run ends; a later run of a resumable agent
 loads its thread in a new process. Arena allows 300 seconds for an agent process
-to start, enough for a first `npx -y` download, 60 seconds to create, load, or
+to start, 60 seconds to create, load, or
 configure a session, and 10 seconds for the answer to a steering request; a turn
 has no time limit.
 
@@ -155,10 +155,27 @@ available ACP error code, HTTP status, transport cause, or correlation ID.
 
 ### ACP options
 
-A custom ACP subagent requires `type: acp` and `command`. Optional fields:
+A custom ACP subagent requires `type: acp` and `command`. Without
+`setup_command`, Arena launches `command` as configured. With `setup_command`,
+`command` must be relative to the private toolchain directory (no `..`). For
+example, a Python ACP package can create its own environment at startup:
+
+```yaml
+type: acp
+setup_command: >-
+  uv venv "$ARENA_TOOLCHAIN_DIR" &&
+  uv pip install --python "$ARENA_TOOLCHAIN_DIR/bin/python" /path/to/agent-package
+command: bin/my-agent
+```
+
+Replace the package path and executable with your agent's values. The package
+must be accessible in the agent's host or sandbox environment.
+
+Optional fields:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
+| `setup_command` | `null` | Shell command run once at startup with a fresh `$ARENA_TOOLCHAIN_DIR`; `command` names an executable relative to that directory. |
 | `args` | `[]` | Command arguments. |
 | `env` | `[]` | Environment variable names passed to an agent on the host in addition to `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`, and `AGENT_ROOT`. In an [OpenShell sandbox](#openshell-sandboxes), only these names are passed. |
 | `model` | `null` | Model selected for each session. |
@@ -170,7 +187,7 @@ A custom ACP subagent requires `type: acp` and `command`. Optional fields:
 | `resumable` | `true` | Whether later runs of an experiment resume its session. |
 | `model_hosts` | `[]` | Endpoints the agent may reach from an [OpenShell sandbox](#openshell-sandboxes), beyond its preset's model service: a hostname for HTTPS or OpenShell's `host:port[:access[:protocol[:enforcement]]]`; see [network access](sandboxes.md#network-access). |
 
-The `codex` and `claude-code` presets fix the command, arguments, environment,
+The `codex` and `claude-code` presets fix the setup command, command, arguments, environment,
 model option ID, session mode, read-only mode (`read-only` for Codex,
 `plan` for Claude Code), and sandbox mode (`agent-full-access` for Codex,
 `bypassPermissions` for Claude Code), and are resumable. They may set `type`, `model`,
@@ -267,12 +284,17 @@ Without `sandbox.image`, the sandboxes run OpenShell's community base image,
 runtime to the image, so the image does not depend on the OpenShell version.
 OpenShell pulls the image when a sandbox first needs it and keeps that copy;
 `inventory-arena sandbox pull` fetches the newest one, and Arena uses it after a
-restart. ACP subagents with `npm_package` install that package and its dependencies
-once during Arena startup, in a private directory in the agent's home. Codex and
-Claude Code enable this by default. Sessions launch the installed `command`
-directly; restart Arena to resolve new package versions. Arena creates the
-sandboxes when it starts and reports ready only once they are, so the first
-start can take several minutes
+restart. ACP subagents with `setup_command` run that shell command once during
+Arena startup, on the host or inside their sandbox. Arena provides a fresh
+`$ARENA_TOOLCHAIN_DIR` under `$HOME/.arena/toolchains/` for each backend and
+startup. Install tools there and set `command` to the executable's relative path
+inside that directory, such as `node_modules/.bin/codex-acp` or `bin/my-agent`.
+Setup has a ten-minute timeout; a failed command or missing executable fails
+startup. Sessions launch the resulting absolute executable directly, without
+running setup again. Previous toolchain directories are retained.
+Codex and Claude Code presets supply npm setup commands; restart Arena to
+resolve new package versions. Arena creates the sandboxes when it starts and
+reports ready only once they are, so the first start can take several minutes
 while the image downloads. Each run starts its own adapter in the sandbox with
 `openshell sandbox exec`, and the adapter stops when the run ends. Arena deletes
 the sandboxes at shutdown, replaces one that an earlier Arena left, and never

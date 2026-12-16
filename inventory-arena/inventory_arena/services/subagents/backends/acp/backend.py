@@ -49,7 +49,7 @@ from ...models import (
 from ...prompts import build_subagent_prompt
 from .client import _ACPBackendClient
 from .process import ProcessExecutor, spawn_isolated_agent_process
-from .toolchain import NpmToolchain
+from .toolchain import ACPToolchain
 
 if TYPE_CHECKING:
     from asyncio.subprocess import Process
@@ -62,7 +62,7 @@ _MAX_STDERR_CHARS = 16_000
 _INITIAL_AGENT_MODE_ENV_VAR = "INITIAL_AGENT_MODE"
 # Standard title request without an SDK wrapper; it is sent through the raw connection.
 _SET_TITLE_METHOD = "session/set_title"
-# Generous enough for a first `npx -y` run, which downloads the adapter before it answers.
+# Allow time for the adapter and its bundled agent to initialize.
 _START_TIMEOUT_SECONDS = 300
 # Pre-standard extension; the SDK adds the leading underscore to the wire method.
 _STEERING_METHOD = "session/steering"
@@ -164,7 +164,7 @@ class ACPSubagentBackend:
     config: ACPBackendConfig
     description: str
     executor: ProcessExecutor | None = None
-    toolchain: NpmToolchain | None = None
+    toolchain: ACPToolchain | None = None
     _client: _ACPBackendClient = field(init=False)
     _adapters: dict[str, _Adapter] = field(default_factory=dict)
     # Adapters stopping in the background after their turn, so a turn's result never waits on them.
@@ -472,7 +472,7 @@ class ACPSubagentBackend:
         self._client.resolve_permission(thread_id, permission_id, option_id)
 
     async def prepare(self) -> None:
-        """Install preset dependencies once, in the same environment as the adapter."""
+        """Prepare configured tools once, in the same environment as the adapter."""
         if self.toolchain is not None:
             await self.toolchain.prepare(executor=self.executor, cwd=self._workspace_root)
 

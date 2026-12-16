@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shlex
 import sys
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -17,7 +18,7 @@ from inventory_arena.config import ACPBackendConfig, ACPSubagentConfig, ClaudeCo
 from inventory_arena.services.subagents.backends import build_subagent_backend
 from inventory_arena.services.subagents.backends.acp import ACPSubagentBackend
 from inventory_arena.services.subagents.backends.acp import toolchain as toolchain_module
-from inventory_arena.services.subagents.backends.acp.toolchain import NpmToolchain
+from inventory_arena.services.subagents.backends.acp.toolchain import ACPToolchain
 
 
 @pytest.fixture
@@ -46,7 +47,10 @@ for name in ("codex-acp", "claude-agent-acp", "custom-acp"):
 
 @pytest.mark.parametrize("config", [
     CodexSubagentConfig(), ClaudeCodeSubagentConfig(),
-    ACPSubagentConfig(type="acp", command="custom-acp", npm_package="custom-acp@latest"),
+    ACPSubagentConfig(
+        type="acp", command="node_modules/.bin/custom-acp",
+        setup_command='npm install --prefix "$ARENA_TOOLCHAIN_DIR" custom-acp@latest',
+    ),
 ])
 def test_shared_acp_installation_reuses_one_executable(
     config: ACPBackendConfig, npm: Path, monkeypatch: pytest.MonkeyPatch,
@@ -80,7 +84,10 @@ def test_shared_acp_installation_reuses_one_executable(
         assert executor.await_count == 1
         assert (npm / "installs").read_text().count("--prefix") == 1
 
-        restarted = NpmToolchain(package="custom-acp@latest", executable="custom-acp")
+        restarted = ACPToolchain(
+            setup_command='npm install --prefix "$ARENA_TOOLCHAIN_DIR" custom-acp@latest',
+            executable="node_modules/.bin/custom-acp",
+        )
         (npm / "fail").unlink()
         await restarted.prepare(executor=executor, cwd=npm)
         assert restarted.command != command
@@ -91,9 +98,12 @@ def test_shared_acp_installation_reuses_one_executable(
 
 def test_failed_installation_blocks_startup(npm: Path) -> None:
     """An install failure cannot leave a launchable partially prepared toolchain."""
-    toolchain = NpmToolchain(package="custom-acp@latest", executable="custom-acp")
+    toolchain = ACPToolchain(
+        setup_command='npm install --prefix "$ARENA_TOOLCHAIN_DIR" custom-acp@latest',
+        executable="node_modules/.bin/custom-acp",
+    )
     (npm / "fail").touch()
-    with pytest.raises(RuntimeError, match="Could not install"):
+    with pytest.raises(RuntimeError, match="Could not prepare"):
         asyncio.run(toolchain.prepare(executor=None, cwd=npm))
     with pytest.raises(RuntimeError, match="not prepared"):
         _ = toolchain.command
@@ -102,9 +112,65 @@ def test_failed_installation_blocks_startup(npm: Path) -> None:
 def test_install_timeout_stops_the_process(npm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A hung installer cannot hold startup indefinitely or leak its process group."""
     (npm / "npm").write_text("#!/bin/sh\nexec sleep 60\n")
-    monkeypatch.setattr(toolchain_module, "_INSTALL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(toolchain_module, "_SETUP_TIMEOUT_SECONDS", 0.05)
     executor = AsyncMock(side_effect=asyncio.create_subprocess_exec)
-    toolchain = NpmToolchain(package="custom-acp@latest", executable="custom-acp")
+    toolchain = ACPToolchain(
+        setup_command='npm install --prefix "$ARENA_TOOLCHAIN_DIR" custom-acp@latest',
+        executable="node_modules/.bin/custom-acp",
+    )
     with pytest.raises(TimeoutError):
         asyncio.run(toolchain.prepare(executor=executor, cwd=npm))
     assert executor.await_count == 1
+
+
+@pytest.mark.parametrize("use_executor", [False, True])
+def test_python_setup_uses_private_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, use_executor: bool,
+) -> None:
+    """A Python tool needs no npm knowledge and runs through either execution path."""
+    home = tmp_path / "home with spaces"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    config = ACPSubagentConfig(
+        type="acp", command="bin/python",
+        setup_command=f'{shlex.quote(sys.executable)} -m venv --without-pip "$ARENA_TOOLCHAIN_DIR"; echo setup-output',
+    )
+
+    async def scenario() -> None:
+        executor = AsyncMock(side_effect=asyncio.create_subprocess_exec) if use_executor else None
+        backend = build_subagent_backend("python", config, "Python ACP", executor)
+        assert isinstance(backend, ACPSubagentBackend)
+        backend.set_workspace_root(tmp_path)
+        await backend.prepare()
+        await backend.prepare()
+        assert backend.toolchain is not None
+        command = Path(backend.toolchain.command)
+        assert command.is_file()
+        assert command.relative_to(home / ".arena/toolchains").parts[-2:] == ("bin", "python")
+        if executor is not None:
+            assert executor.await_count == 1
+        process = await asyncio.create_subprocess_exec(
+            str(command), "-c", "import sys; print(sys.prefix)", stdout=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await process.communicate()
+        assert process.returncode == 0
+        assert stdout.decode().strip() == str(command.parent.parent)
+
+    asyncio.run(scenario())
+
+
+def test_setup_requires_installed_executable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful script without its promised executable still fails startup."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    toolchain = ACPToolchain(setup_command="true", executable="bin/missing")
+    with pytest.raises(RuntimeError, match="Could not prepare"):
+        asyncio.run(toolchain.prepare(executor=None, cwd=tmp_path))
+    with pytest.raises(RuntimeError, match="not prepared"):
+        _ = toolchain.command
+
+
+@pytest.mark.parametrize("command", ["/usr/bin/agent", "../agent", "bin/../../agent", "."])
+def test_setup_rejects_executable_outside_private_directory(command: str) -> None:
+    """Configured setup cannot launch a command outside its toolchain directory."""
+    with pytest.raises(ValueError, match="relative executable path"):
+        ACPSubagentConfig(type="acp", command=command, setup_command="true")

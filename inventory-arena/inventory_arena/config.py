@@ -181,12 +181,12 @@ class ACPBaseSubagentConfig(BaseModel):
 
     command: str = Field(
         min_length=1,
-        description="Command used to launch the ACP subagent.",
+        description="ACP executable; relative to ARENA_TOOLCHAIN_DIR when setup_command is configured.",
     )
-    npm_package: str | None = Field(
+    setup_command: str | None = Field(
         default=None,
         min_length=1,
-        description="Install this npm package once at startup; command names its installed executable.",
+        description="Shell command run once at startup with a fresh ARENA_TOOLCHAIN_DIR for installed tools.",
     )
     args: list[str] = Field(
         default_factory=list,
@@ -240,6 +240,14 @@ class ACPBaseSubagentConfig(BaseModel):
         ),
     )
 
+    @model_validator(mode="after")
+    def _validate_setup_executable(self) -> Self:
+        if self.setup_command is not None:
+            path = Path(self.command)
+            if path.is_absolute() or ".." in path.parts or not path.parts:
+                raise ValueError("command must be a relative executable path within ARENA_TOOLCHAIN_DIR")
+        return self
+
     @field_validator("model_hosts")
     @classmethod
     def _model_hosts(cls, specs: list[str]) -> list[str]:
@@ -251,7 +259,7 @@ class OpinionatedSubagentConfigMixin:
 
     _opinionated_fields: ClassVar[tuple[str, ...]] = (
         "command",
-        "npm_package",
+        "setup_command",
         "args",
         "env",
         "model_config_id",
@@ -308,13 +316,16 @@ class CodexSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentConfig)
     """Opinionated ACP configuration for Codex."""
 
     resumable: ClassVar[bool] = True
-    npm_package: str | None = "@agentclientprotocol/codex-acp@latest"
+    setup_command: str | None = (
+        'npm install --prefix "$ARENA_TOOLCHAIN_DIR" --no-save --package-lock=false '
+        '--no-audit --no-fund --prefer-online -- "@agentclientprotocol/codex-acp@latest"'
+    )
     type: Literal["codex"] = Field(
         default="codex",
         description="Built-in Codex subagent type.",
     )
     command: str = Field(
-        default="codex-acp",
+        default="node_modules/.bin/codex-acp",
         min_length=1,
         description="Command used to launch the Codex ACP adapter.",
     )
@@ -359,13 +370,16 @@ class ClaudeCodeSubagentConfig(OpinionatedSubagentConfigMixin, ACPBaseSubagentCo
     """Opinionated ACP configuration for Claude Code."""
 
     resumable: ClassVar[bool] = True
-    npm_package: str | None = "@agentclientprotocol/claude-agent-acp@latest"
+    setup_command: str | None = (
+        'npm install --prefix "$ARENA_TOOLCHAIN_DIR" --no-save --package-lock=false '
+        '--no-audit --no-fund --prefer-online -- "@agentclientprotocol/claude-agent-acp@latest"'
+    )
     type: Literal["claude-code"] = Field(
         default="claude-code",
         description="Built-in Claude Code subagent type.",
     )
     command: str = Field(
-        default="claude-agent-acp",
+        default="node_modules/.bin/claude-agent-acp",
         min_length=1,
         description="Command used to launch the Claude Agent ACP adapter.",
     )
