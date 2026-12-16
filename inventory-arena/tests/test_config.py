@@ -315,7 +315,7 @@ def test_codex_subagent_config_provides_acp_defaults() -> None:
     config = CodexSubagentConfig(model="gpt-5.4")
 
     assert config.type == "codex"
-    assert config.command == "node_modules/.bin/codex-acp"
+    assert config.command == "codex-acp"
     assert config.args == []
     assert config.env == ["OPENAI_API_KEY"]
     assert config.model == "gpt-5.4"
@@ -330,7 +330,7 @@ def test_claude_code_subagent_config_provides_acp_defaults() -> None:
     config = ClaudeCodeSubagentConfig(model="claude-opus-4-6")
 
     assert config.type == "claude-code"
-    assert config.command == "node_modules/.bin/claude-agent-acp"
+    assert config.command == "claude-agent-acp"
     assert config.args == []
     assert config.env == ["ANTHROPIC_API_KEY"]
     assert config.model == "claude-opus-4-6"
@@ -401,7 +401,7 @@ def test_opinionated_subagent_config_error_recommends_equivalent_custom_acp_bloc
     assert "the 'codex' subagent preset does not allow overriding: args" in message
     assert "replace that subagent block with:" in message
     assert "type: acp" in message
-    assert "command: node_modules/.bin/codex-acp" in message
+    assert "command: codex-acp" in message
     assert "- '@zed-industries/codex-acp@latest'" in message
     assert "- OPENAI_API_KEY" in message
     assert "model: gpt-5.6-terra" in message

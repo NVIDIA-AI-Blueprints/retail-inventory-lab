@@ -155,27 +155,27 @@ available ACP error code, HTTP status, transport cause, or correlation ID.
 
 ### ACP options
 
-A custom ACP subagent requires `type: acp` and `command`. Without
-`setup_command`, Arena launches `command` as configured. With `setup_command`,
-`command` must be relative to the private toolchain directory (no `..`). For
-example, a Python ACP package can create its own environment at startup:
+A custom ACP subagent requires `type: acp` and `command`. An optional
+`setup_command` runs once at startup before any sessions launch. It can use npm,
+Python tooling, or another installer and chooses its own installation location.
+`command` is then launched directly, using the normal `PATH` or an explicit path.
+For example, a Python ACP package can install a command with uv:
 
 ```yaml
 type: acp
-setup_command: >-
-  uv venv "$ARENA_TOOLCHAIN_DIR" &&
-  uv pip install --python "$ARENA_TOOLCHAIN_DIR/bin/python" /path/to/agent-package
-command: bin/my-agent
+setup_command: uv tool install /path/to/agent-package
+command: my-agent
 ```
 
 Replace the package path and executable with your agent's values. The package
-must be accessible in the agent's host or sandbox environment.
+must be accessible and the installed command must be on `PATH` in the agent's
+host or sandbox environment.
 
 Optional fields:
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `setup_command` | `null` | Shell command run once at startup with a fresh `$ARENA_TOOLCHAIN_DIR`; `command` names an executable relative to that directory. |
+| `setup_command` | `null` | Optional shell command run once at startup, on the host or in the agent’s sandbox. |
 | `args` | `[]` | Command arguments. |
 | `env` | `[]` | Environment variable names passed to an agent on the host in addition to `PATH`, `HOME`, `SHELL`, `USER`, `TMPDIR`, and `AGENT_ROOT`. In an [OpenShell sandbox](#openshell-sandboxes), only these names are passed. |
 | `model` | `null` | Model selected for each session. |
@@ -285,16 +285,15 @@ runtime to the image, so the image does not depend on the OpenShell version.
 OpenShell pulls the image when a sandbox first needs it and keeps that copy;
 `inventory-arena sandbox pull` fetches the newest one, and Arena uses it after a
 restart. ACP subagents with `setup_command` run that shell command once during
-Arena startup, on the host or inside their sandbox. Arena provides a fresh
-`$ARENA_TOOLCHAIN_DIR` under `$HOME/.arena/toolchains/` for each backend and
-startup. Install tools there and set `command` to the executable's relative path
-inside that directory, such as `node_modules/.bin/codex-acp` or `bin/my-agent`.
-Setup has a ten-minute timeout; a failed command or missing executable fails
-startup. Sessions launch the resulting absolute executable directly, without
-running setup again. Previous toolchain directories are retained.
-Codex and Claude Code presets supply npm setup commands; restart Arena to
-resolve new package versions. Arena creates the sandboxes when it starts and
-reports ready only once they are, so the first start can take several minutes
+Arena startup, on the host or inside their sandbox. Codex and Claude Code use
+`npm install --global` and launch their installed adapter from `PATH`. In
+sandboxes, npm’s global prefix is `~/.local`, whose `bin` directory is added to
+`PATH`, because `/usr` is read-only. On the host, installers use their normal
+locations. Arena does not create a private installation or pin the executable path. Setup has a ten-minute timeout and a failure fails startup.
+Sessions launch `command` directly without repeating setup, so OpenShell's
+pinned executable is not replaced by a per-session `npx` install. Restart Arena
+to run setup again and resolve new package versions. Arena creates the sandboxes
+when it starts and reports ready only once they are, so the first start can take several minutes
 while the image downloads. Each run starts its own adapter in the sandbox with
 `openshell sandbox exec`, and the adapter stops when the run ends. Arena deletes
 the sandboxes at shutdown, replaces one that an earlier Arena left, and never

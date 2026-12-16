@@ -83,6 +83,7 @@ _FAILED: Final = frozenset({"error", "stopped"})
 # Arena's values for a process's environment in a sandbox; none is secret (exec --env is for non-secrets).
 _SANDBOX_ENV: Final[Mapping[str, str]] = {
     "HOME": AGENT_HOME,
+    "NPM_CONFIG_PREFIX": f"{AGENT_HOME}/.local",  # Global npm installs must stay out of read-only /usr.
     "TMPDIR": "/tmp",  # The sandbox's private /tmp, not the host's.
     "SQLITE_TMPDIR": "/tmp",  # Codex migrates its SQLite state through a temporary directory.
     "SHELL": "/bin/sh",
@@ -93,7 +94,10 @@ _FORWARDED_ENV: Final = frozenset({"INITIAL_AGENT_MODE"})
 # through exec --env, which puts them on the local openshell command line.
 _ENV_DIR: Final = ".arena"
 _ENV_FILE: Final = "env"
-_LOAD_ENV: Final = f'. {AGENT_HOME}/{_ENV_DIR}/{_ENV_FILE} && exec "$@"'
+_LOAD_ENV: Final = (
+    f'. {AGENT_HOME}/{_ENV_DIR}/{_ENV_FILE} && '
+    'export PATH="$HOME/.local/bin:$PATH" && exec "$@"'
+)
 # The local openshell process keeps what it needs to find its gateway and workspace.
 _CLI_ENV_NAMES: Final = frozenset({"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL"})
 _CLI_ENV_PREFIXES: Final = ("OPENSHELL_", "XDG_")

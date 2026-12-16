@@ -10,7 +10,6 @@ from collections.abc import Mapping
 from ....config import EvaluationConfig, SubagentConfig
 from .acp import ACPSubagentBackend
 from .acp.process import ProcessExecutor
-from .acp.toolchain import ACPToolchain
 from .evaluation import EvaluationProcessBackend
 from .protocol import SubagentBackend
 
@@ -26,11 +25,7 @@ def build_subagent_backend(
     """
     if isinstance(config, EvaluationConfig):
         return EvaluationProcessBackend(name=name, config=config, description=description)
-    toolchain = (
-        ACPToolchain(setup_command=config.setup_command, executable=config.command)
-        if config.setup_command is not None else None
-    )
-    return ACPSubagentBackend(name=name, config=config, description=description, executor=executor, toolchain=toolchain)
+    return ACPSubagentBackend(name=name, config=config, description=description, executor=executor)
 
 
 def build_subagent_backends(
