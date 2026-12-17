@@ -82,6 +82,58 @@ sudo apt-get install -y libatomic1
 System packages require explicit installation; the installer prints the remedy
 without running it. Installing Arena and its cuOpt skills does not require a GPU.
 
+### Host sandbox compatibility
+
+Codex agents running on the host use Codex's own command sandbox. Ubuntu's
+[AppArmor user-namespace restrictions](https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions)
+can prevent that sandbox from starting, including for a read-only judge. One
+reported error is `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`.
+That error can have other causes; AppArmor audit denials help confirm the cause.
+
+When `kernel.apparmor_restrict_unprivileged_userns` is `1`, the installer checks
+host Bubblewrap by running `/bin/true` in new user and network namespaces with a
+read-only host filesystem. The probe has a five-second timeout followed by a
+one-second forced termination grace period. A failure prints a warning and
+installation continues. If `bwrap` or `timeout` is missing, compatibility is
+reported as unverified. A passing probe checks namespace setup, not all Codex
+sandbox behavior. The installer makes no AppArmor or system configuration changes.
+
+The check runs even when OpenShell is installed, because `sandbox.enable: auto`
+can fall back to host execution. Inside OpenShell, Arena uses Codex's
+`sandbox_mode: agent-full-access` and OpenShell provides isolation instead; the
+host Bubblewrap check does not test OpenShell readiness.
+
+Install the distribution's Bubblewrap package first:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y bubblewrap
+```
+
+Then test as the user running Arena, **without sudo**:
+
+```bash
+timeout --kill-after=1s 5s bwrap --die-with-parent --unshare-user --unshare-net --ro-bind / / -- /bin/true
+```
+
+If it succeeds, no profile change is needed. On Ubuntu 24.04, if it fails and
+AppArmor audit logs show denials for Bubblewrap, check for existing profiles with
+`sudo aa-status` and inspect `/etc/apparmor.d/`. If a profile already covers the
+resolved `bwrap` executable, repair or reload that profile rather than adding a
+second attachment or overwriting local policy. When no profile covers it, the
+Ubuntu extra profile can be installed and loaded:
+
+```bash
+sudo apt-get install -y apparmor-profiles apparmor-utils
+sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+```
+
+Check the profile's executable path against `command -v bwrap`, then repeat the
+probe and rerun the installer. Loading the profile takes effect without a reboot.
+Prefer this executable-specific profile over disabling user-namespace restrictions
+system-wide.
+
 ## Update an Existing Installation
 
 Rerun the installer to update the Arena CLI. Then, from each existing Arena

@@ -90,6 +90,11 @@ version = "4.2.7"
 files = ["https://raw.githubusercontent.com/PrefectHQ/fastmcp/v4.2.7/LICENSE"]
 
 [[python-notice]]
+name = "fastmcp-slim"
+version = "4.2.9"
+files = ["https://raw.githubusercontent.com/PrefectHQ/fastmcp/v4.2.9/LICENSE"]
+
+[[python-notice]]
 name = "torch"
 version = "2.15.0"
 files = ["https://raw.githubusercontent.com/pytorch/pytorch/v2.15.0/LICENSE"]
