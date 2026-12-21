@@ -254,7 +254,7 @@ check_host_sandbox() {
     warn "sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict"
     warn "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict"
     warn "For Ubuntu 24.04 AppArmor profile setup and verification, see:"
-    warn "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/docs/arena/getting-started.md#host-sandbox-compatibility"
+    warn "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/docs/arena/sandboxes.md#host-sandbox-compatibility"
     warn "No AppArmor profiles or system settings were changed; installation will continue."
 }
 

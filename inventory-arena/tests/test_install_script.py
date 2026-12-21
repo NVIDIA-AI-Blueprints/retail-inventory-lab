@@ -529,7 +529,7 @@ def test_host_sandbox_compatibility_check(tmp_path: Path, restriction: str | Non
         assert "Codex agents running on the host, including the judge" in output
         assert "No AppArmor profiles or system settings were changed" in output
         assert "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict" in output
-        assert "#host-sandbox-compatibility" in output
+        assert "docs/arena/sandboxes.md#host-sandbox-compatibility" in output
         if probe.startswith("missing-"):
             assert "compatibility is unverified" in output
             assert not calls.exists()
