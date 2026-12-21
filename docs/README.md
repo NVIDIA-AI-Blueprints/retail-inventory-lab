@@ -11,7 +11,7 @@ simulation support algorithmic discovery.
 2. [Run experiments](arena/experiments.md): plan, start, review, and compare policies.
 3. [Configure Slurm connections](arena/slurm.md): access requirements and a manager-agent setup prompt.
 4. [Operate Arena](arena/operations.md): services, permissions, blocks, and recovery.
-5. [Run agents in sandboxes](arena/sandboxes.md): install and configure OpenShell, and Arena's sandbox settings.
+5. [Agent sandboxing](arena/sandboxes.md): check host sandbox compatibility, install and configure OpenShell, and choose Arena's sandbox settings.
 6. [Arena reference](arena/reference.md): CLI commands, configuration, subagents, and MCP tools.
 7. [Evaluation runners](arena/evaluation-runners.md): evaluation files, shared settings, and customization.
 

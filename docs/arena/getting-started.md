@@ -82,6 +82,10 @@ sudo apt-get install -y libatomic1
 System packages require explicit installation; the installer prints the remedy
 without running it. Installing Arena and its cuOpt skills does not require a GPU.
 
+The installer also checks host sandbox compatibility. Warnings are advisory and
+installation continues; see [host sandbox compatibility](sandboxes.md#host-sandbox-compatibility)
+for diagnosis and setup instructions.
+
 ## Update an Existing Installation
 
 Rerun the installer to update the Arena CLI. Then, from each existing Arena
