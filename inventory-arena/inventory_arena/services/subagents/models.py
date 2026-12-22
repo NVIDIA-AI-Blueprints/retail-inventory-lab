@@ -11,10 +11,10 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, ClassVar, Literal, Self, TypeAlias, cast
+from typing import Annotated, ClassVar, Literal, TypeAlias, cast
 from uuid import uuid4
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
 
 
 class ConversationMessage(BaseModel):
@@ -78,7 +78,8 @@ class SessionOptions(BaseModel):
 
     ``read_only`` selects the agent's read-only session mode where it has one.
     ``isolated`` starts a fresh session in the run's own directory, never
-    resumed. ``arena_mcp`` adds the manager endpoint or the isolated judge endpoint.
+    resumed. ``arena_mcp`` adds the manager endpoint or the credentialed judge
+    endpoint; judge credentials belong to the run, independently of isolation.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
@@ -86,13 +87,6 @@ class SessionOptions(BaseModel):
     read_only: bool = False
     isolated: bool = False
     arena_mcp: Literal["judge", "manager"] | None = None
-
-    @model_validator(mode="after")
-    def _arena_mcp_requires_isolation(self) -> Self:
-        # A run's credential is added when its session is created, so only fresh sessions can carry it.
-        if self.arena_mcp == "judge" and not self.isolated:
-            raise ValueError("The judge endpoint requires an isolated session")
-        return self
 
 
 class SessionSetupFailure(BaseModel):

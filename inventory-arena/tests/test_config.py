@@ -258,11 +258,9 @@ def test_evaluator_must_use_the_process_type(evaluator: dict[str, object]) -> No
         SubagentsConfig.model_validate({"developer": {"type": "codex"}, "evaluator": evaluator})
 
 
-def test_arena_mcp_matches_session_isolation() -> None:
-    """A per-run credential can only be added to a session that belongs to one run."""
-    with pytest.raises(ValidationError, match="The judge endpoint requires an isolated session"):
-        SessionOptions(arena_mcp="judge")
-
+def test_arena_mcp_is_independent_of_session_isolation() -> None:
+    """A run can use either endpoint while keeping or isolating its conversation thread."""
+    assert SessionOptions(arena_mcp="judge").isolated is False
     assert SessionOptions(arena_mcp="manager").isolated is False
     assert SessionOptions(isolated=True, arena_mcp="judge").arena_mcp == "judge"
 

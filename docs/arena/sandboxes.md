@@ -20,7 +20,9 @@ and only Arena, the evaluator, and the stage pipeline stay on your machine:
   project's `.git` entry or `evaluation/secrets/`. The judge and assistant may write nothing
   in the project.
 - **Network.** Agents reach npm, PyPI, and their model service. On Arena’s API,
-  the judge can reach only `/mcp-judge/` and the assistant only `/mcp/`.
+  the judge and assistant can reach only `/mcp-judge/`, using a credential
+  scoped to their current run and experiment. The assistant can resume its
+  conversation thread, but each run gets a fresh credential.
 - **Credentials.** Your logins, such as `~/.codex`, and your other environment
   variables stay out. An agent receives only the variables its configuration
   names, an OpenShell provider's credentials, or a login made inside the sandbox.

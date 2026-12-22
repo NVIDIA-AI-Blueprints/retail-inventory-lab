@@ -58,7 +58,7 @@ class Stage:
     session: SessionOptions = field(default_factory=SessionOptions)
 
 
-_ASSISTANT_SESSION = SessionOptions(read_only=True, arena_mcp="manager")
+_ASSISTANT_SESSION = SessionOptions(read_only=True, arena_mcp="judge")
 
 STAGES: dict[ExperimentStatus, Stage] = {
     ExperimentStatus.DRAFT: Stage(

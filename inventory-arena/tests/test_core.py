@@ -72,6 +72,8 @@ class _FakeSandboxes(_FakeService):
         super().__init__("sandboxes", calls)
         self.judge_url = judge_url
         self.executor_map = {"developer": object()}
+        if judge_url is not None:
+            self.executor_map["judge"] = object()
 
     def mcp_url(self, endpoint: str) -> str | None:
         return self.judge_url if endpoint == "judge" else None
@@ -98,7 +100,7 @@ def _bootstrap_fakes(
         return sandboxes
 
     def fake_subagents(
-        config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str, str], executors: object,
+        config: object, *, event_bus: EventBus, arena_mcp_urls: dict[str | tuple[str, str], str], executors: object,
         ensure_ready: Callable[[str], Awaitable[None]], session_root: Path,
     ) -> _FakeService:
         captured["subagents"] = (arena_mcp_urls, executors, ensure_ready)
@@ -136,8 +138,13 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
     application = asyncio.run(core.Application.bootstrap())
 
     api = core.config.get_config().api
+    urls: dict[str | tuple[str, str], str] = {
+        "judge": api.local_url("/mcp-judge/"), "manager": api.local_url("/mcp/"),
+    }
+    if judge_url is not None:
+        urls["judge", "judge"] = judge_url
     assert captured["subagents"] == (
-        {"judge": judge_url or api.local_url("/mcp-judge/"), "manager": api.local_url("/mcp/")},
+        urls,
         sandboxes.executor_map, sandboxes.ensure_ready,
     )
     prepared = captured["sandboxes"]
@@ -146,7 +153,7 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
     assert prepared["session_options"]["developer"].read_only is False
     assert prepared["session_options"]["judge"].arena_mcp == "judge" and prepared["session_options"]["judge"].isolated
     assistant = prepared["session_options"]["assistant"]
-    assert assistant.read_only and not assistant.isolated and assistant.arena_mcp == "manager"
+    assert assistant.read_only and not assistant.isolated and assistant.arena_mcp == "judge"
     # Both services use the project's own session root, beside its other Arena state.
     assert captured["session_root"] == prepared["session_root"] == prepared["state_dir"] / "sessions"
     assert prepared["project_root"] == tmp_path
@@ -154,6 +161,24 @@ def test_bootstrap_starts_the_sandboxes_first_and_wires_services(
     assert captured["experiment_subagents"] is application.subagent_service
     assert captured["api"] == (application.experiment_service, application.subagent_service, sandboxes)
     assert calls == ["sandboxes.start"]
+
+
+@pytest.mark.parametrize("sandboxed", ["judge", "assistant"])
+def test_bootstrap_routes_a_shared_endpoint_for_each_workers_execution_location(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, sandboxed: str,
+) -> None:
+    """A host fallback uses loopback even when another worker reaches that endpoint through OpenShell."""
+    sandbox_url = "http://host.openshell.internal:57341/mcp-judge/"
+    sandboxes, captured = _bootstrap_fakes(monkeypatch, tmp_path, [], sandbox_url)
+    sandboxes.executor_map = {sandboxed: object()}
+
+    asyncio.run(core.Application.bootstrap())
+
+    urls = captured["subagents"][0]
+    assert urls["judge"] == core.config.get_config().api.local_url("/mcp-judge/")
+    assert urls[sandboxed, "judge"] == sandbox_url
+    other = "assistant" if sandboxed == "judge" else "judge"
+    assert (other, "judge") not in urls
 
 
 def test_bootstrap_removes_the_sandboxes_when_a_service_cannot_be_built(

@@ -23,7 +23,7 @@ from inventory_arena.services.experiments import ExperimentService, ExperimentSt
 from inventory_arena.services.experiments.operations import ExperimentOperations
 from inventory_arena.services.subagents import ARENA_TOKEN_HEADER, ConversationMessage, SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
-from pipeline_test_utils import FakeSubagents, build_service, reach_judge
+from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
 _MANAGER_TOOLS = {
     "list_experiments",
@@ -352,21 +352,29 @@ async def _judge_endpoint(service: ExperimentService, subagents: FakeSubagents) 
             yield client
 
 
-async def _reviewing(tmp_path: Path) -> tuple[FakeSubagents, ExperimentService, str, SubagentJob]:
-    """Advance one experiment to a running judge whose session holds credential ``token``."""
+async def _reviewing(
+    tmp_path: Path, *, assistant: bool = False,
+) -> tuple[FakeSubagents, ExperimentService, str, SubagentJob]:
+    """Advance to a running judge or terminal assistant whose session holds credential ``token``."""
     subagents = FakeSubagents(tmp_path)
     service = build_service(tmp_path, subagents)
     experiment = service.create(name="Policy search", slug="policy-search")
     judge = await reach_judge(service, subagents, experiment.id)
+    if assistant:
+        await service.move(experiment.id, ExperimentStatus.SUCCESS, message="Approved.", actor_run_id=judge.run_id)
+        await end_run(service, judge)
+        await service.send_message(experiment.id, "Why does it order early?")
+        judge = subagents.latest("assistant")
     subagents.tokens["token"] = judge.run_id
     return subagents, service, experiment.id, judge
 
 
-def test_judge_endpoint_requires_a_live_run_credential(tmp_path: Path) -> None:
+@pytest.mark.parametrize("assistant", [False, True])
+def test_judge_endpoint_requires_a_live_run_credential(tmp_path: Path, assistant: bool) -> None:
     """Missing, unknown, and revoked credentials get 401; OAuth discovery gets 404."""
 
     async def scenario() -> None:
-        subagents, service, _experiment_id, judge = await _reviewing(tmp_path)
+        subagents, service, _experiment_id, judge = await _reviewing(tmp_path, assistant=assistant)
         async with _judge_endpoint(service, subagents) as client:
             for credential in (None, "not-a-credential"):
                 rejected = await _JudgeConnection(client, credential).post("initialize", {})
@@ -425,11 +433,12 @@ def test_judge_lists_read_only_tools_and_its_two_actions(tmp_path: Path) -> None
     asyncio.run(scenario())
 
 
-def test_judge_tools_are_limited_to_the_bound_experiment(tmp_path: Path) -> None:
-    """The judge reads its own experiment and jobs and cannot read or act on another one."""
+@pytest.mark.parametrize("assistant", [False, True])
+def test_judge_tools_are_limited_to_the_bound_experiment(tmp_path: Path, assistant: bool) -> None:
+    """The judge and assistant cannot read or act on another experiment through the bound endpoint."""
 
     async def scenario() -> None:
-        subagents, service, experiment_id, _judge = await _reviewing(tmp_path)
+        subagents, service, experiment_id, _judge = await _reviewing(tmp_path, assistant=assistant)
         other = service.create(name="Other", slug="other", parent_id=experiment_id)
         other_job = SubagentJob(subagent="developer", launch_metadata={"experiment_id": other.id})
         subagents.jobs[other_job.run_id] = other_job
@@ -452,7 +461,7 @@ def test_judge_tools_are_limited_to_the_bound_experiment(tmp_path: Path) -> None
                 )
             ]
 
-        assert not own[0] and json.loads(own[1])["status"] == "JUDGE"
+        assert not own[0] and json.loads(own[1])["status"] == ("SUCCESS" if assistant else "JUDGE")
         assert not transcript[0] and "Build the policy." in json.loads(transcript[1])["text"]
         assert not evaluation_job[0] and json.loads(evaluation_job[1])["run_id"] == evaluation.run_id
         assert not metrics[0] and json.loads(metrics[1])[0]["key"] == "score"
@@ -462,11 +471,12 @@ def test_judge_tools_are_limited_to_the_bound_experiment(tmp_path: Path) -> None
     asyncio.run(scenario())
 
 
-def test_judge_acts_once_while_it_is_the_current_run(tmp_path: Path) -> None:
-    """The judge's first move ends its authority; its send-back counts as an automatic return."""
+@pytest.mark.parametrize("assistant", [False, True])
+def test_judge_acts_once_while_it_is_the_current_run(tmp_path: Path, assistant: bool) -> None:
+    """A judge or assistant can send work to Develop once, counted as an automatic return."""
 
     async def scenario() -> None:
-        subagents, service, experiment_id, judge = await _reviewing(tmp_path)
+        subagents, service, experiment_id, judge = await _reviewing(tmp_path, assistant=assistant)
         async with _judge_endpoint(service, subagents) as client:
             connection = _JudgeConnection(client, "token")
             await connection.initialize()
@@ -484,7 +494,7 @@ def test_judge_acts_once_while_it_is_the_current_run(tmp_path: Path) -> None:
         experiment = service.get(experiment_id)
         assert (experiment.status, experiment.returns, experiment.block) == (ExperimentStatus.DEVELOP, 1, None)
         assert judge.run_id not in subagents.stopped
-        assert ("judge", "Restore the original costs.") in [
+        assert ("assistant" if assistant else "judge", "Restore the original costs.") in [
             (message.author, message.content) for message in subagents.latest("developer").messages
         ]
 

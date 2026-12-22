@@ -728,7 +728,7 @@ def test_a_message_to_a_finished_experiment_is_answered_in_place(tmp_path: Path,
         asked = service.get(experiment_id)
 
         assert (asked.status, asked.current_run_id) == (column, answer.run_id)
-        assert answer.session.read_only and not answer.session.isolated and answer.session.arena_mcp == "manager"
+        assert answer.session.read_only and not answer.session.isolated and answer.session.arena_mcp == "judge"
         assert answer.launch_metadata["experiment_stage"] == column.value
         assert answer.messages[-1].content == "Why does it order early?"
 

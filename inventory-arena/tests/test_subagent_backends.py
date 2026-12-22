@@ -655,16 +655,21 @@ def test_read_only_sessions_use_the_agents_read_only_mode_when_it_has_one(
     assert modes == [expected, expected]
 
 
-def test_resumed_session_receives_the_manager_endpoint() -> None:
-    """Loading an existing thread injects the current run's manager tools."""
+@pytest.mark.parametrize("endpoint", ["manager", "judge"])
+def test_resumed_session_receives_the_current_runs_endpoint_and_credential(endpoint: str) -> None:
+    """Loading an existing thread injects the current run's MCP configuration, including headers."""
     backend = _session_backend()
     connection = _SessionConnection()
     backend.connection = connection
-    server = SubagentMcpServer(name="arena_manager_12345678", url="http://localhost:57341/mcp/")
+    path = "/mcp-judge/" if endpoint == "judge" else "/mcp/"
+    headers = (("X-Arena-Token", "current-run-token"),) if endpoint == "judge" else ()
+    server = SubagentMcpServer(name=f"arena_{endpoint}_12345678", url=f"http://localhost:57341{path}", headers=headers)
     asyncio.run(backend.resume("saved-session", SubagentSessionContext(read_only=True, mcp_servers=(server,))))
     method, params = connection.requests[0]
     assert method == "session/load"
-    assert [(s.name, s.url, s.headers) for s in params["mcp_servers"]] == [(server.name, server.url, [])]
+    injected = params["mcp_servers"][0]
+    assert (injected.name, injected.url) == (server.name, server.url)
+    assert [(header.name, header.value) for header in injected.headers] == list(headers)
 
 
 def test_a_sandboxed_agent_runs_every_session_in_its_sandbox_mode() -> None:

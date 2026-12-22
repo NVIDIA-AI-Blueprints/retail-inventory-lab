@@ -23,7 +23,14 @@ from typing import Any, Literal
 import pytest
 import yaml
 
-from inventory_arena.config import DEFAULT_SANDBOX_IMAGE, ACPSubagentConfig, SandboxConfig
+from inventory_arena.config import (
+    DEFAULT_SANDBOX_IMAGE,
+    ACPSubagentConfig,
+    APIConfig,
+    CodexSubagentConfig,
+    SandboxConfig,
+)
+from inventory_arena.services.experiments.models import STAGES, ExperimentStatus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.sandbox import service as service_module
 from inventory_arena.services.sandbox.errors import SandboxRefusedError
@@ -718,6 +725,28 @@ def test_a_configured_image_is_used_as_is(fakes: Path, tmp_path: Path) -> None:
     creates = _calls(fakes, "openshell", "sandbox", "create")
     assert len(creates) == 2
     assert {create[create.index("--from") + 1] for create in creates} == {"registry.example/agent:1"}
+
+
+def test_assistant_sandbox_allows_only_the_judge_endpoint(fakes: Path, tmp_path: Path) -> None:
+    """A resumable assistant gets the stage's restricted endpoint without an isolated session mount."""
+    sandboxes = SandboxService.from_config(
+        SandboxConfig(gpus="none"), subagents={"assistant": CodexSubagentConfig()}, api=APIConfig(),
+        project_root=tmp_path / "project", state_dir=tmp_path / "state",
+        session_options={"assistant": STAGES[ExperimentStatus.SUCCESS].session}, session_root=tmp_path / "sessions",
+    )
+
+    async def scenario() -> None:
+        await sandboxes.start()
+        policy = yaml.safe_load((tmp_path / "state/sandbox-policies/assistant.yaml").read_text())
+        network = policy["network_policies"]
+        assert "arena_manager_endpoint" not in network
+        endpoint = network["arena_judge_endpoint"]["endpoints"][0]
+        assert {rule["allow"]["path"] for rule in endpoint["rules"]} == {"/mcp-judge/"}
+        assert not (tmp_path / "sessions").exists()
+        assert sandboxes.summary()["agents"] == [{"name": "assistant", "state": "sandbox", "reason": None}]
+        await sandboxes.close()
+
+    asyncio.run(scenario())
 
 
 def test_configured_hosts_get_their_own_rule(fakes: Path, tmp_path: Path) -> None:

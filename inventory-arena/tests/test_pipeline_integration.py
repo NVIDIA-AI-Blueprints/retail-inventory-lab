@@ -21,6 +21,7 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
+    ARENA_TOKEN_HEADER,
     ACPSubagentBackend,
     SubagentJob,
     SubagentJobStatus,
@@ -100,6 +101,7 @@ class _Agent:
         return session_id
 
     async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
+        self.contexts.append(context)
         return thread_id
 
     async def release(self, thread_id: str) -> None:
@@ -328,13 +330,21 @@ def test_assistant_answers_in_place_and_resumes(tmp_path: Path) -> None:
         assert (answered.messages[-1].author, answered.messages[-1].content) == ("assistant", "The assistant is done.")
         context = arena.assistant.contexts[-1]
         assert context is not None and context.read_only and context.cwd is None
-        assert [(server.url, server.headers) for server in context.mcp_servers] == [("http://localhost:57341/mcp/", ())]
+        (server,) = context.mcp_servers
+        first_token = dict(server.headers)[ARENA_TOKEN_HEADER]
+        assert server.url == _JUDGE_URL
+        assert arena.subagents.resolve_session_token(first_token) is None
         assert build_subagent_prompt(arena.jobs("assistant")[-1]).endswith("> Why does it order early?")
 
         await arena.experiments.send_message(experiment_id, "What about week three?")
         await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
         first, second = arena.jobs("assistant")
         assert second.thread_id == first.thread_id
+        resumed = arena.assistant.contexts[-1]
+        assert resumed is not None and resumed.read_only and resumed.cwd is None
+        second_token = dict(resumed.mcp_servers[0].headers)[ARENA_TOKEN_HEADER]
+        assert second_token != first_token
+        assert arena.subagents.resolve_session_token(second_token) is None
         assert build_subagent_prompt(second).endswith("> What about week three?")
         await arena.stop()
 

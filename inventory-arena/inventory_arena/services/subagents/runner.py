@@ -5,9 +5,9 @@
 
 A run opens its session, invokes its backend, and releases its session, in
 that order, within the shared capacity, and only then records how it ended.
-An isolated run gets a fresh session in ``<session root>/<subagent>/<run-id>``
-and, when its stage names an Arena MCP endpoint, a credential that exists only
-in memory until the session is released.
+An isolated run gets a fresh session in ``<session root>/<subagent>/<run-id>``.
+Any run using the judge endpoint gets a credential that exists only in memory
+until the run ends, including runs that resume an existing session.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from .models import (
 )
 
 ARENA_TOKEN_HEADER = "X-Arena-Token"
-"""HTTP header that carries an isolated run's Arena MCP credential."""
+"""HTTP header that carries a run's Arena MCP credential."""
 
 _REDACTED = "[redacted]"
 _SESSION_SETUP_ATTEMPTS = 3
@@ -77,7 +77,7 @@ class SubagentJobRunner:
         max_concurrent: int,
         workspace_root: Path,
         session_root: Path | None,
-        arena_mcp_urls: Mapping[str, str] | None = None,
+        arena_mcp_urls: Mapping[str | tuple[str, str], str] | None = None,
     ) -> None:
         self._get_job: GetSubagentJob = get_job
         self._experiment_jobs: ListExperimentJobs = experiment_jobs
@@ -85,7 +85,7 @@ class SubagentJobRunner:
         self._capacity: asyncio.Semaphore = asyncio.Semaphore(max_concurrent)
         self._workspace_root: Path = workspace_root.expanduser().resolve()
         self._session_root: Path | None = session_root
-        self._arena_mcp_urls: dict[str, str] = dict(arena_mcp_urls or {})
+        self._arena_mcp_urls: dict[str | tuple[str, str], str] = dict(arena_mcp_urls or {})
         # Hashes of live run credentials mapped to their run IDs; raw credentials are never kept.
         self._credentials: dict[str, str] = {}
         # The task of each run that has not finished yet.
@@ -128,6 +128,7 @@ class SubagentJobRunner:
             try:
                 outcome = await self._open_and_invoke(job, backend)
             finally:
+                self._revoke_credentials(run_id)
                 if job.session.isolated:
                     await self._release(self._get_job(run_id), backend)
             _ = self._update_lifecycle(run_id, outcome)
@@ -158,6 +159,7 @@ class SubagentJobRunner:
             try:
                 await self._open_session(job, backend)
             except SubagentSetupError as exc:
+                self._revoke_credentials(job.run_id)
                 job = self._update_lifecycle(job.run_id, SessionSetupFailed(exc.failure))
                 if (
                     not exc.failure.retryable
@@ -186,15 +188,29 @@ class SubagentJobRunner:
         thread, or the job starts its experiment's first thread, the session
         gets the whole history.
         """
-        if job.session.isolated:
-            await self._open_isolated_session(job, backend)
-            return
+        token: str | None = None
+        if job.session.arena_mcp == "judge":
+            token = secrets.token_urlsafe(32)
+            self._credentials[_token_key(token)] = job.run_id
+
+        try:
+            if job.session.isolated:
+                await self._open_isolated_session(job, backend, token)
+            else:
+                await self._open_project_session(job, backend, token)
+        except Exception as exc:
+            if token is not None and token in str(exc):
+                raise RuntimeError(str(exc).replace(token, _REDACTED)) from None
+            raise
+
+    async def _open_project_session(self, job: SubagentJob, backend: SubagentBackend, token: str | None) -> None:
+        """Create or resume a project session with this run's MCP configuration."""
 
         def exited(return_code: int) -> None:
             _ = self._update_lifecycle(job.run_id, ProcessExited(return_code))
 
         context = SubagentSessionContext(
-            read_only=job.session.read_only, mcp_servers=self._mcp_servers(job), on_exit=exited,
+            read_only=job.session.read_only, mcp_servers=self._mcp_servers(job, token), on_exit=exited,
         )
         previous = self._latest_thread_run(job) if backend.resumable else None
         if previous is None or previous.thread_id is None:
@@ -218,25 +234,16 @@ class SubagentJobRunner:
         endpoint = job.session.arena_mcp
         if endpoint is None:
             return ()
-        url = self._arena_mcp_urls.get(endpoint)
+        url = self._arena_mcp_urls.get((job.subagent, endpoint), self._arena_mcp_urls.get(endpoint))
         if url is None:
             raise RuntimeError(f"Arena's {endpoint} MCP endpoint has no configured URL.")
         headers = ((ARENA_TOKEN_HEADER, token),) if token is not None else ()
         return (SubagentMcpServer(name=str(job.launch_metadata["arena_mcp_server"]), url=url, headers=headers),)
 
-    async def _open_isolated_session(self, job: SubagentJob, backend: SubagentBackend) -> None:
-        """Open a fresh session in the job's own directory, with the Arena MCP endpoint its stage names.
-
-        The credential resolves before the session exists, because the agent
-        connects to the injected server while Arena creates the session. A
-        failure is reported without the credential.
-        """
+    async def _open_isolated_session(self, job: SubagentJob, backend: SubagentBackend, token: str | None) -> None:
+        """Open a fresh session in the job's own directory with this run's MCP configuration."""
         if self._session_root is None:
             raise RuntimeError("Arena has no directory for isolated sessions.")
-        token: str | None = None
-        if job.session.arena_mcp == "judge":
-            token = secrets.token_urlsafe(32)
-            self._credentials[_token_key(token)] = job.run_id
 
         def opened(session_id: str) -> None:
             # Route activity that the agent reports while Arena configures the session to this run.
@@ -249,17 +256,15 @@ class SubagentJobRunner:
             read_only=job.session.read_only,
             on_created=opened,
         )
-        try:
-            opened(await backend.new(context))
-        except Exception as exc:
-            if token is not None and token in str(exc):
-                raise RuntimeError(str(exc).replace(token, _REDACTED)) from None
-            raise
+        opened(await backend.new(context))
+
+    def _revoke_credentials(self, run_id: str) -> None:
+        """End the authority of a run or failed setup attempt without deleting its thread."""
+        for token_key in [key for key, owner in self._credentials.items() if owner == run_id]:
+            del self._credentials[token_key]
 
     async def _release(self, job: SubagentJob, backend: SubagentBackend) -> bool:
-        """Revoke an isolated run's credential and report whether its session and directory were removed."""
-        for token_key in [key for key, owner in self._credentials.items() if owner == job.run_id]:
-            del self._credentials[token_key]
+        """Report whether an isolated run's session and directory were removed."""
         released = removed = True
         try:
             if job.thread_id is not None:

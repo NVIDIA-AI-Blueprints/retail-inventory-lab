@@ -89,14 +89,22 @@ class Application:
             _startup_phase("Preparing agent sandboxes (first startup may download an image)")
             await sandbox_service.start()
             _startup_phase("Building application services")
+            executors = sandbox_service.executors()
+            arena_mcp_urls: dict[str | tuple[str, str], str] = {
+                "judge": runtime_config.api.local_url("/mcp-judge/"),
+                "manager": runtime_config.api.local_url("/mcp/"),
+            }
+            for name, session in session_options.items():
+                if (
+                    name in executors and session.arena_mcp is not None
+                    and (url := sandbox_service.mcp_url(session.arena_mcp)) is not None
+                ):
+                    arena_mcp_urls[name, session.arena_mcp] = url
             subagent_service = SubagentService.from_config(
                 runtime_config.subagents,
                 event_bus=event_bus,
-                arena_mcp_urls={
-                    "judge": sandbox_service.mcp_url("judge") or runtime_config.api.local_url("/mcp-judge/"),
-                    "manager": sandbox_service.mcp_url("manager") or runtime_config.api.local_url("/mcp/"),
-                },
-                executors=sandbox_service.executors(),
+                arena_mcp_urls=arena_mcp_urls,
+                executors=executors,
                 ensure_ready=sandbox_service.ensure_ready,
                 session_root=session_root,
             )
