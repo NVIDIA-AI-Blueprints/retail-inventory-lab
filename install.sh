@@ -225,6 +225,39 @@ configure_openshell() {
     fi
 }
 
+# OpenShell is optional and auto mode can fall back to the host, where Codex uses its own sandbox.
+# This is advisory: never change host security policy or require sudo during the check.
+check_host_sandbox() {
+    local restricted probe_output
+    [[ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]] || return 0
+    read -r restricted </proc/sys/kernel/apparmor_restrict_unprivileged_userns || return 0
+    [[ "$restricted" == 1 ]] || return 0
+
+    if command -v bwrap >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+        # Unsharing the network exercises loopback setup, including the reported RTM_NEWADDR failure.
+        if probe_output="$(timeout --kill-after=1s 5s bwrap --die-with-parent --unshare-user --unshare-net \
+            --ro-bind / / -- /bin/true 2>&1)"; then
+            info "host Bubblewrap user/network namespace probe passed (not a full Codex sandbox test)"
+            return 0
+        fi
+        warn "host Bubblewrap user/network namespace probe failed: ${probe_output:-no diagnostic (possibly timed out)}"
+        warn "AppArmor restricts unprivileged user namespaces; a missing or conflicting profile may be the cause."
+    else
+        warn "AppArmor restricts unprivileged user namespaces; host sandbox compatibility is unverified (bwrap or timeout missing)."
+    fi
+
+    warn "Codex agents running on the host, including the judge, may fail to execute commands."
+    warn "This also matters when OpenShell auto mode falls back to the host. OpenShell sessions use sandbox_mode instead."
+    warn "On Ubuntu, install distribution Bubblewrap first: sudo apt-get update && sudo apt-get install -y bubblewrap"
+    warn "On Ubuntu 24.04, if AppArmor denies bwrap and no existing profile covers it, install and load the extra profile:"
+    warn "sudo apt-get install -y apparmor-profiles apparmor-utils"
+    warn "sudo install -m 644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict"
+    warn "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict"
+    warn "For Ubuntu 24.04 AppArmor profile setup and verification, see:"
+    warn "https://github.com/NVIDIA-AI-Blueprints/retail-inventory-lab/blob/main/docs/arena/sandboxes.md#host-sandbox-compatibility"
+    warn "No AppArmor profiles or system settings were changed; installation will continue."
+}
+
 main() {
     local uv_bin tool_bin_dir
     require_git
@@ -235,6 +268,7 @@ main() {
     "$uv_bin" tool install --force "$PACKAGE_SPEC"
     offer_openshell
     configure_openshell
+    check_host_sandbox
 
     echo -en '\n\n\n\n\n---RESULTS'; printf '%.0s-' {1..70}; echo ""
 

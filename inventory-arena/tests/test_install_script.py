@@ -65,6 +65,9 @@ def _base_env(tmp_path: Path) -> tuple[Path, dict[str, str], Path]:
     _write_executable(bin_dir / "git", "#!/usr/bin/env bash\nexit 0\n")
     _write_executable(bin_dir / "node", "#!/bin/bash\nexit 0\n")
     _write_executable(bin_dir / "npx", "#!/bin/bash\nexit 0\n")
+    # Never run a real namespace probe on the test host.
+    _write_executable(bin_dir / "bwrap", "#!/bin/bash\nexit 0\n")
+    _write_executable(bin_dir / "timeout", '#!/bin/bash\nshift 2\nexec "$@"\n')
     # OpenShell is installed, whether or not the host has it, and its gateway already allows Arena's
     # sandboxes, so the installer asks nothing about it.
     _write_executable(bin_dir / "openshell", "#!/bin/bash\nexit 0\n")
@@ -467,3 +470,73 @@ def test_declining_or_no_terminal_skips_openshell(tmp_path: Path, terminal: bool
     assert status == 0, output
     assert not downloads.exists()
     assert "skipped OpenShell" in output and "installation complete" in output
+
+
+@pytest.mark.parametrize("restriction", [None, "0", "1"])
+@pytest.mark.parametrize("probe", ["pass", "denied", "timeout", "missing-bwrap", "missing-timeout"])
+def test_host_sandbox_compatibility_check(tmp_path: Path, restriction: str | None, probe: str) -> None:
+    """Restricted hosts get a bounded probe or an advisory; failures never prevent installation."""
+    bin_dir, env, uv_calls = _base_env(tmp_path)
+    _fake_uv(bin_dir / "uv")
+    _isolate_system_tools(bin_dir, env)
+    setting = tmp_path / "apparmor-restrict"
+    if restriction is not None:
+        setting.write_text(restriction + "\n", encoding="utf-8")
+    # Substitute the procfs input in a private script so the test never depends on host AppArmor settings.
+    script = tmp_path / "install.sh"
+    script.write_text(
+        _INSTALL_SCRIPT.read_text(encoding="utf-8").replace(
+            "/proc/sys/kernel/apparmor_restrict_unprivileged_userns", str(setting),
+        ),
+        encoding="utf-8",
+    )
+    calls = tmp_path / "probe-calls"
+    env["PROBE_CALLS"] = str(calls)
+    if probe == "missing-bwrap":
+        (bin_dir / "bwrap").unlink()
+    else:
+        _write_executable(
+            bin_dir / "bwrap",
+            '#!/bin/bash\nprintf "bwrap %s\\n" "$*" >> "$PROBE_CALLS"\n'
+            + ('echo "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted" >&2\nexit 1\n'
+               if probe == "denied" else "exit 0\n"),
+        )
+    if probe == "missing-timeout":
+        (bin_dir / "timeout").unlink()
+    else:
+        _write_executable(
+            bin_dir / "timeout",
+            '#!/bin/bash\nprintf "timeout %s\\n" "$*" >> "$PROBE_CALLS"\n'
+            + ('exit 124\n' if probe == "timeout" else 'shift 2\nexec "$@"\n'),
+        )
+
+    result = subprocess.run(
+        ["/bin/bash", str(script)], capture_output=True, check=False, env=env, text=True, start_new_session=True,
+    )
+    output = result.stdout + result.stderr
+
+    assert result.returncode == 0, output
+    assert "installation complete" in output
+    assert "tool install --force" in uv_calls.read_text(encoding="utf-8")
+    if restriction != "1":
+        assert not calls.exists()
+        assert "host sandbox compatibility" not in output
+        assert "namespace probe" not in output
+    elif probe == "pass":
+        assert "namespace probe passed (not a full Codex sandbox test)" in output
+        assert "WARNING" not in output
+    else:
+        assert "Codex agents running on the host, including the judge" in output
+        assert "No AppArmor profiles or system settings were changed" in output
+        assert "sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict" in output
+        assert "docs/arena/sandboxes.md#host-sandbox-compatibility" in output
+        if probe.startswith("missing-"):
+            assert "compatibility is unverified" in output
+            assert not calls.exists()
+        else:
+            assert "namespace probe failed" in output
+            assert ("Failed RTM_NEWADDR" if probe == "denied" else "possibly timed out") in output
+    if restriction == "1" and not probe.startswith("missing-"):
+        assert calls.read_text(encoding="utf-8").splitlines()[0] == (
+            "timeout --kill-after=1s 5s bwrap --die-with-parent --unshare-user --unshare-net --ro-bind / / -- /bin/true"
+        )
