@@ -6,7 +6,7 @@
 A run opens its session, invokes its backend, and releases its session, in
 that order, within the shared capacity, and only then records how it ended.
 An isolated run gets a fresh session in ``<session root>/<subagent>/<run-id>``.
-Any run using the judge endpoint gets a credential that exists only in memory
+Any run using an Arena MCP endpoint gets a credential that exists only in memory
 until the run ends, including runs that resume an existing session.
 """
 
@@ -189,7 +189,7 @@ class SubagentJobRunner:
         gets the whole history.
         """
         token: str | None = None
-        if job.session.arena_mcp == "judge":
+        if job.session.arena_mcp is not None:
             token = secrets.token_urlsafe(32)
             self._credentials[_token_key(token)] = job.run_id
 

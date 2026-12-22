@@ -478,8 +478,10 @@ configuration independently of Arena's injected server.
 The endpoint URL is selected for each worker's execution location, so a host
 fallback uses loopback even when another worker uses the same endpoint through
 OpenShell's host alias.
+Every Arena-injected MCP endpoint receives a token header, including the full
+manager endpoint, which ignores it and does not enforce authentication.
 
-The endpoint's HTTP gate rejects requests without a live credential, and
+The judge endpoint's HTTP gate rejects requests without a live credential, and
 FastMCP middleware binds the run and its experiment for the tool handlers. The
 experiment service accepts a judge's move or block only while its run is the
 experiment's current run, so the first one ends its authority. The assignment

@@ -94,6 +94,7 @@ class Application:
                 "judge": runtime_config.api.local_url("/mcp-judge/"),
                 "manager": runtime_config.api.local_url("/mcp/"),
             }
+            # Host workers use loopback; only sandbox workers get OpenShell's host alias, even for a shared endpoint.
             for name, session in session_options.items():
                 if (
                     name in executors and session.arena_mcp is not None

@@ -837,7 +837,9 @@ when the user requests work, leaving answers in the finished column otherwise.
 Credential lifetime is independent of session isolation. Arena issues a fresh
 credential for each setup attempt, injects it on session creation or resume,
 and revokes it when setup fails or the run ends, including cancellation and
-shutdown. Only isolated sessions are deleted; an assistant's thread remains
+shutdown. Every Arena-injected MCP endpoint receives this token header; the
+manager endpoint at `/mcp/` ignores it and does not require authentication.
+Only isolated sessions are deleted; an assistant's thread remains
 available for the next message. OpenShell restricts judge and assistant network
 access to `/mcp-judge/`. On the host, project and user MCP configuration can
 still load independently of the endpoint Arena injects.

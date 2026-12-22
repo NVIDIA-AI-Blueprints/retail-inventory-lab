@@ -79,7 +79,7 @@ class SessionOptions(BaseModel):
     ``read_only`` selects the agent's read-only session mode where it has one.
     ``isolated`` starts a fresh session in the run's own directory, never
     resumed. ``arena_mcp`` adds the manager endpoint or the credentialed judge
-    endpoint; judge credentials belong to the run, independently of isolation.
+    endpoint; credentials belong to the run, independently of isolation.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)

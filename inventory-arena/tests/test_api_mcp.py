@@ -352,6 +352,26 @@ async def _judge_endpoint(service: ExperimentService, subagents: FakeSubagents) 
             yield client
 
 
+@pytest.mark.parametrize("token", [None, "unregistered-run-token"])
+def test_manager_endpoint_ignores_optional_run_credentials(token: str | None) -> None:
+    """Sending a run token does not enable authentication on the manager endpoint."""
+    experiments, subagents = _services()
+
+    async def scenario() -> None:
+        app = build_mcp_server(experiments, subagents).http_app(path="/")
+        async with app.lifespan(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:57341") as client:
+                connection = _JudgeConnection(client, token)
+                await connection.initialize()
+                response = await connection.request("tools/list", {})
+                tools = cast(dict[str, list[dict[str, object]]], response["result"])["tools"]
+                assert {tool["name"] for tool in tools} == _MANAGER_TOOLS
+        subagents.resolve_session_token.assert_not_called()
+
+    asyncio.run(scenario())
+
+
 async def _reviewing(
     tmp_path: Path, *, assistant: bool = False,
 ) -> tuple[FakeSubagents, ExperimentService, str, SubagentJob]:

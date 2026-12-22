@@ -1627,16 +1627,24 @@ def agent_root(tmp_path: Path) -> Path:
     return root
 
 
-def test_isolated_manager_session_has_no_judge_credential(tmp_path: Path, agent_root: Path) -> None:
+def test_isolated_manager_session_receives_a_run_credential(tmp_path: Path, agent_root: Path) -> None:
     async def scenario() -> None:
         backend = _IsolatedBackend()
         service = _isolated_service(tmp_path, backend)
+        owners: list[str | None] = []
+
+        async def inspect_session(context: SubagentSessionContext) -> None:
+            owners.append(service.resolve_session_token(_token(context)))
+
+        backend.on_new = inspect_session
         job = await _dispatch(service, "reviewer", session=SessionOptions(isolated=True, arena_mcp="manager"))
         await _wait_for_job(service, job.run_id)
         context = backend.contexts[0]
         assert context is not None and context.cwd == agent_root / "reviewer" / job.run_id
         (server,) = context.mcp_servers
-        assert (server.url, server.headers) == ("http://127.0.0.1:9/mcp/", ())
+        assert server.url == "http://127.0.0.1:9/mcp/"
+        assert owners == [job.run_id]
+        assert service.resolve_session_token(_token(context)) is None
         await service.stop_all()
 
     asyncio.run(scenario())
@@ -1714,7 +1722,8 @@ def test_shared_endpoint_uses_each_workers_url(tmp_path: Path, sandboxed: str) -
     asyncio.run(scenario())
 
 
-def test_resumed_judge_endpoint_rotates_run_credentials_without_deleting_the_thread(tmp_path: Path) -> None:
+@pytest.mark.parametrize("endpoint", ["judge", "manager"])
+def test_resumed_endpoint_rotates_run_credentials_without_deleting_the_thread(tmp_path: Path, endpoint: str) -> None:
     """A project session retains its thread while each turn gets authority only for its own run."""
 
     class ResumingBackend(_IsolatedBackend):
@@ -1732,7 +1741,8 @@ def test_resumed_judge_endpoint_rotates_run_credentials_without_deleting_the_thr
         backend = ResumingBackend()
         service = SubagentService(
             backends={"reviewer": backend}, registry=_registry(tmp_path / "jobs"),
-            workspace_root=tmp_path, arena_mcp_urls={"judge": _JUDGE_URL},
+            workspace_root=tmp_path,
+            arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://127.0.0.1:9/mcp/"},
         )
         owners: list[str | None] = []
 
@@ -1743,7 +1753,7 @@ def test_resumed_judge_endpoint_rotates_run_credentials_without_deleting_the_thr
                 assert previous is not None and service.resolve_session_token(_token(previous)) is None
 
         backend.on_new = inspect_session
-        session = SessionOptions(read_only=True, arena_mcp="judge")
+        session = SessionOptions(read_only=True, arena_mcp=endpoint)
         first = await _dispatch(service, "reviewer", session=session)
         await _wait_for_job(service, first.run_id)
         second = await _dispatch(service, "reviewer", session=session)
@@ -1796,8 +1806,9 @@ def test_failed_resume_revokes_its_credential_without_exposing_it(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("endpoint", ["judge", "manager"])
 @pytest.mark.parametrize("ending", ["complete", "failure", "cancel", "shutdown"])
-def test_project_session_credential_is_revoked_when_its_run_ends(tmp_path: Path, ending: str) -> None:
+def test_project_session_credential_is_revoked_when_its_run_ends(tmp_path: Path, ending: str, endpoint: str) -> None:
     """Credential cleanup applies to every outcome, without deleting a resumable session."""
 
     class Backend(_IsolatedBackend):
@@ -1810,7 +1821,7 @@ def test_project_session_credential_is_revoked_when_its_run_ends(tmp_path: Path,
     async def scenario() -> None:
         backend = Backend(hold_prompt=True)
         service = _isolated_service(tmp_path, backend)
-        job = await _dispatch(service, "reviewer", session=SessionOptions(read_only=True, arena_mcp="judge"))
+        job = await _dispatch(service, "reviewer", session=SessionOptions(read_only=True, arena_mcp=endpoint))
         await asyncio.wait_for(backend.prompt_started.wait(), timeout=2)
         (context,) = backend.contexts
         assert context is not None and service.resolve_session_token(_token(context)) == job.run_id
