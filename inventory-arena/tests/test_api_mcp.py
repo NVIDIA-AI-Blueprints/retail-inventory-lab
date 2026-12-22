@@ -512,7 +512,9 @@ def test_judge_acts_once_while_it_is_the_current_run(tmp_path: Path, assistant: 
         assert again[0] and "no longer move or block" in again[1]
         assert block[0] and "no longer move or block" in block[1]
         experiment = service.get(experiment_id)
-        assert (experiment.status, experiment.returns, experiment.block) == (ExperimentStatus.DEVELOP, 1, None)
+        assert (experiment.status, experiment.returns, experiment.block) == (
+            ExperimentStatus.DEVELOP, int(not assistant), None,
+        )
         assert judge.run_id not in subagents.stopped
         assert ("assistant" if assistant else "judge", "Restore the original costs.") in [
             (message.author, message.content) for message in subagents.latest("developer").messages

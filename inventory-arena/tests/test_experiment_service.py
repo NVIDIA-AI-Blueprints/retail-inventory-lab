@@ -852,6 +852,24 @@ def test_an_assistant_that_cannot_start_adds_a_notice_without_blocking(
     asyncio.run(run_test())
 
 
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+def test_an_assistant_handoff_uses_no_automatic_return(tmp_path: Path, column: ExperimentStatus) -> None:
+    """Work the user asked for starts Develop even when the automatic returns are used up."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path, column)
+        service._save(experiment_id, returns=RETURN_LIMIT)
+
+        await service.move(experiment_id, DEVELOP, message="Add the weekly chart.", actor_run_id=answer.run_id)
+
+        handed = service.get(experiment_id)
+        developer = subagents.latest("developer")
+        assert (handed.status, handed.returns, handed.current_run_id) == (DEVELOP, RETURN_LIMIT, developer.run_id)
+        assert service.get_messages(experiment_id)[-1].author == "assistant"
+
+    asyncio.run(run_test())
+
+
 def test_pipeline_publishes_status_result_and_block_events(tmp_path: Path) -> None:
     """Subscribers see status changes with their previous status, new results, and blocks."""
 

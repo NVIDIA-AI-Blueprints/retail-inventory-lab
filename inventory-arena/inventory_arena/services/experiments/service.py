@@ -402,8 +402,8 @@ class ExperimentService(ApplicationService):
         Moving into the experiment's own column retries it; a run that cannot
         start blocks it. ``actor_run_id`` is the agent run that moves the
         experiment; it must be the current run, and its move to Develop counts
-        as an automatic return. A repeated ``message_id`` returns the current
-        state without moving again.
+        as an automatic return, except from a terminal stage. A repeated
+        ``message_id`` returns the current state without moving again.
         """
         if message is not None and not message.strip():
             raise ExperimentActionRejectedError("A conversation message must not be blank.")
@@ -423,7 +423,10 @@ class ExperimentService(ApplicationService):
             if message is not None:
                 self.add_message(experiment_id, message, message_id=message_id, author=author, run_id=actor_run_id)
             return_reason = None
-            if actor_run_id is not None and column is ExperimentStatus.DEVELOP:
+            if (
+                actor_run_id is not None and column is ExperimentStatus.DEVELOP
+                and not STAGES[experiment.status].terminal
+            ):
                 return_reason = f"The {author} sent the experiment back to Develop with the feedback above."
             _LOGGER.info("Moving experiment %s from %s to %s.", experiment_id, experiment.status.value, column.value)
             return await self._enter(

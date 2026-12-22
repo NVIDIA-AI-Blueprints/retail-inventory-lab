@@ -831,8 +831,9 @@ works only on that experiment:
 
 A run may move or block only while it is the experiment's current run,
 so its first move or block ends its authority. Its move to Develop counts as an
-automatic return. The assistant's assignment permits only a move to Develop
-when the user requests work, leaving answers in the finished column otherwise.
+automatic return, except from Success or Fail. The assistant's assignment
+permits only a move to Develop when the user requests work, leaving answers in
+the finished column otherwise.
 
 Credential lifetime is independent of session isolation. Arena issues a fresh
 credential for each setup attempt, injects it on session creation or resume,
