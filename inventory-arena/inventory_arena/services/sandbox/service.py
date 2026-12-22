@@ -60,7 +60,7 @@ from .openshell import (
     sandbox_labels,
     sandbox_name,
 )
-from .policy import MODEL_HOSTS, MODEL_WEBSOCKETS, build_policy, judge_url
+from .policy import MODEL_HOSTS, MODEL_WEBSOCKETS, build_policy, mcp_url
 from .volume import ensure_volume, volume_name
 
 READY_TIMEOUT_SECONDS = 300.0
@@ -177,7 +177,7 @@ class SandboxService(ApplicationService):
                 env=tuple(subagent.env),
                 model_hosts=tuple(subagent.model_hosts),
                 writes=not stage.read_only,
-                judge_endpoint=stage.arena_mcp == "judge",
+                arena_mcp=stage.arena_mcp,
                 # The runner keeps an isolated subagent's session directories in <session_root>/<subagent>.
                 session_root=Path(os.path.realpath(session_root / name)) if stage.isolated else None,
             )
@@ -190,13 +190,12 @@ class SandboxService(ApplicationService):
             api_port=api.port,
         )
 
-    @property
-    def judge_url(self) -> str | None:
-        """Return the judge endpoint's URL as a sandboxed judge reaches it, or None when no judge is sandboxed."""
+    def mcp_url(self, endpoint: str) -> str | None:
+        """Return the endpoint URL for a sandboxed agent, or None for host execution."""
         sandboxed = any(
-            agent.judge_endpoint and self._states[name][0] == "sandbox" for name, agent in self._agents.items()
+            agent.arena_mcp == endpoint and self._states[name][0] == "sandbox" for name, agent in self._agents.items()
         )
-        return judge_url(self._api_port) if sandboxed else None
+        return mcp_url(self._api_port, endpoint) if sandboxed else None
 
     def executors(self) -> dict[str, ProcessExecutor]:
         """Return an executor for each subagent that does not run on the host: in its sandbox, or refusing."""
@@ -299,7 +298,7 @@ class SandboxService(ApplicationService):
             return
         if shutil.which(EXECUTABLE) is None:
             if self._settings.enable is not True:
-                _LOGGER.info("OpenShell is not installed; developer and judge agents run on the host.")
+                _LOGGER.info("OpenShell is not installed; ACP agents run on the host.")
                 return
             for name in self._agents:
                 self._unavailable(name, "the openshell CLI is not on PATH")
@@ -396,7 +395,7 @@ class SandboxService(ApplicationService):
         root = self._work_tree.resolve()
         if root == home or home.is_relative_to(root):
             raise SandboxUnavailable("the project contains the home directory, which a sandbox must not see")
-        if agent.judge_endpoint and not self._api_on_loopback:
+        if agent.arena_mcp and not self._api_on_loopback:
             raise SandboxUnavailable("the API does not listen on 127.0.0.1, where a sandbox reaches it")
         writable: list[Path] = []
         if agent.writes:
@@ -428,7 +427,8 @@ class SandboxService(ApplicationService):
             model_hosts=MODEL_HOSTS.get(agent.type, ()),
             endpoints=[sandbox_endpoint(spec) for spec in dict.fromkeys((*agent.model_hosts, *self._settings.hosts))],
             model_websockets=MODEL_WEBSOCKETS.get(agent.type, ()),
-            judge_port=self._api_port if agent.judge_endpoint else None,
+            mcp_port=self._api_port,
+            endpoint=agent.arena_mcp,
             uid=self._uid,
             gid=self._gid,
         )

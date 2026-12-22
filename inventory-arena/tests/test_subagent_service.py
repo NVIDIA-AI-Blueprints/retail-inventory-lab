@@ -96,7 +96,7 @@ class _FakeBackend:
         self.contexts.append(context)
         return "thread-1"
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         """Return the provided thread id."""
         self.resumed_threads.append(thread_id)
         return thread_id
@@ -532,7 +532,7 @@ def test_a_thread_that_cannot_resume_is_replaced_by_a_session_with_the_whole_his
     class ReplacingBackend(_FakeBackend):
         """Answer a resume of the first thread with a new session."""
 
-        async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+        async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
             self.resumed_threads.append(thread_id)
             return "thread-2" if thread_id == "thread-1" else thread_id
 
@@ -582,7 +582,7 @@ def test_stop_waits_for_the_turn_cleanup_and_the_next_run_keeps_queued_input(tmp
                     cleaned_up.set()
                 raise AssertionError("The first invocation should have been cancelled.")
 
-            async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+            async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
                 """Require prior cleanup to finish before reusing the session."""
                 assert cleaned_up.is_set()
                 return await super().resume(thread_id)
@@ -1534,6 +1534,7 @@ def test_subagent_service_from_config_uses_default_store() -> None:
     assert service.list_subagents() == [
         {"name": name, "type": backend_type, "resumable": resumable, "description": SUBAGENT_DESCRIPTIONS[name]}
         for name, backend_type, resumable in (
+            ("assistant", "acp", True),
             ("developer", "acp", True),
             ("evaluator", "process", False),
             # The judge agent can resume threads; the Judge stage still opens a fresh session for every run.
@@ -1608,7 +1609,7 @@ def _isolated_service(
         workspace_root=tmp_path,
         session_root=tmp_path / "sessions",
         event_bus=event_bus,
-        arena_mcp_urls={"judge": _JUDGE_URL},
+        arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://127.0.0.1:9/mcp/"},
     )
 
 
@@ -1624,6 +1625,29 @@ def agent_root(tmp_path: Path) -> Path:
     root = tmp_path / "sessions"
     root.mkdir()
     return root
+
+
+def test_isolated_manager_session_receives_a_run_credential(tmp_path: Path, agent_root: Path) -> None:
+    async def scenario() -> None:
+        backend = _IsolatedBackend()
+        service = _isolated_service(tmp_path, backend)
+        owners: list[str | None] = []
+
+        async def inspect_session(context: SubagentSessionContext) -> None:
+            owners.append(service.resolve_session_token(_token(context)))
+
+        backend.on_new = inspect_session
+        job = await _dispatch(service, "reviewer", session=SessionOptions(isolated=True, arena_mcp="manager"))
+        await _wait_for_job(service, job.run_id)
+        context = backend.contexts[0]
+        assert context is not None and context.cwd == agent_root / "reviewer" / job.run_id
+        (server,) = context.mcp_servers
+        assert server.url == "http://127.0.0.1:9/mcp/"
+        assert owners == [job.run_id]
+        assert service.resolve_session_token(_token(context)) is None
+        await service.stop_all()
+
+    asyncio.run(scenario())
 
 
 def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Path, agent_root: Path) -> None:
@@ -1676,6 +1700,148 @@ def test_isolated_runs_get_a_fresh_session_directory_and_credential(tmp_path: Pa
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("sandboxed", ["judge", "assistant"])
+def test_shared_endpoint_uses_each_workers_url(tmp_path: Path, sandboxed: str) -> None:
+    """Workers can share the judge endpoint while only one of them runs in OpenShell."""
+
+    async def scenario() -> None:
+        backends = {name: _FakeBackend() for name in ("judge", "assistant")}
+        sandbox_url = "http://host.openshell.internal:9/mcp-judge/"
+        service = SubagentService(
+            backends=backends, registry=_registry(tmp_path / "jobs"), workspace_root=tmp_path,
+            arena_mcp_urls={"judge": _JUDGE_URL, (sandboxed, "judge"): sandbox_url},
+        )
+        for name, backend in backends.items():
+            job = await _dispatch(service, name, session=SessionOptions(read_only=True, arena_mcp="judge"))
+            await _wait_for_job(service, job.run_id)
+            (context,) = backend.contexts
+            assert context is not None
+            assert context.mcp_servers[0].url == (sandbox_url if name == sandboxed else _JUDGE_URL)
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("endpoint", ["judge", "manager"])
+def test_resumed_endpoint_rotates_run_credentials_without_deleting_the_thread(tmp_path: Path, endpoint: str) -> None:
+    """A project session retains its thread while each turn gets authority only for its own run."""
+
+    class ResumingBackend(_IsolatedBackend):
+        resumable = True
+
+        async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
+            assert context is not None
+            self.contexts.append(context)
+            self.resumed_threads.append(thread_id)
+            if self.on_new is not None:
+                await self.on_new(context)
+            return thread_id
+
+    async def scenario() -> None:
+        backend = ResumingBackend()
+        service = SubagentService(
+            backends={"reviewer": backend}, registry=_registry(tmp_path / "jobs"),
+            workspace_root=tmp_path,
+            arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://127.0.0.1:9/mcp/"},
+        )
+        owners: list[str | None] = []
+
+        async def inspect_session(context: SubagentSessionContext) -> None:
+            owners.append(service.resolve_session_token(_token(context)))
+            assert context.read_only and context.cwd is None
+            for previous in backend.contexts[:-1]:
+                assert previous is not None and service.resolve_session_token(_token(previous)) is None
+
+        backend.on_new = inspect_session
+        session = SessionOptions(read_only=True, arena_mcp=endpoint)
+        first = await _dispatch(service, "reviewer", session=session)
+        await _wait_for_job(service, first.run_id)
+        second = await _dispatch(service, "reviewer", session=session)
+        await _wait_for_job(service, second.run_id)
+
+        assert owners == [first.run_id, second.run_id]
+        assert first.thread_id == second.thread_id == "session-1"
+        assert backend.resumed_threads == [first.thread_id] and backend.released_threads == []
+        first_context, second_context = backend.contexts
+        assert first_context is not None and second_context is not None
+        assert _token(first_context) != _token(second_context)
+        assert first_context.mcp_servers[0].name != second_context.mcp_servers[0].name
+        for job, context in ((first, first_context), (second, second_context)):
+            assert service.resolve_session_token(_token(context)) is None
+            assert _token(context) not in job.model_dump_json()
+            assert not (tmp_path / "sessions" / "reviewer" / job.run_id).exists()
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+def test_failed_resume_revokes_its_credential_without_exposing_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed load neither retains the new credential nor leaks it into the saved job or log."""
+
+    async def scenario() -> None:
+        backend = _FakeBackend()
+        service = _isolated_service(tmp_path, backend)
+        session = SessionOptions(read_only=True, arena_mcp="judge")
+        first = await _dispatch(service, "reviewer", session=session)
+        await _wait_for_job(service, first.run_id)
+
+        async def fail_resume(thread_id: str, context: SubagentSessionContext | None = None) -> str:
+            assert thread_id == first.thread_id and context is not None
+            backend.contexts.append(context)
+            raise RuntimeError(f"agent rejected headers {_token(context)}")
+
+        monkeypatch.setattr(backend, "resume", fail_resume)
+        second = await _dispatch(service, "reviewer", session=session)
+        context = backend.contexts[-1]
+        assert context is not None
+        assert second.status is SubagentJobStatus.FAIL
+        assert second.response == "The reviewer session could not start: agent rejected headers [redacted]"
+        assert service.resolve_session_token(_token(context)) is None
+        assert _token(context) not in second.model_dump_json() and _token(context) not in caplog.text
+        assert backend.released_threads == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("endpoint", ["judge", "manager"])
+@pytest.mark.parametrize("ending", ["complete", "failure", "cancel", "shutdown"])
+def test_project_session_credential_is_revoked_when_its_run_ends(tmp_path: Path, ending: str, endpoint: str) -> None:
+    """Credential cleanup applies to every outcome, without deleting a resumable session."""
+
+    class Backend(_IsolatedBackend):
+        async def prompt(self, thread_id: str, message: str) -> SubagentTurnResult:
+            result = await super().prompt(thread_id, message)
+            if ending == "failure":
+                raise RuntimeError("The agent lost its connection.")
+            return result
+
+    async def scenario() -> None:
+        backend = Backend(hold_prompt=True)
+        service = _isolated_service(tmp_path, backend)
+        job = await _dispatch(service, "reviewer", session=SessionOptions(read_only=True, arena_mcp=endpoint))
+        await asyncio.wait_for(backend.prompt_started.wait(), timeout=2)
+        (context,) = backend.contexts
+        assert context is not None and service.resolve_session_token(_token(context)) == job.run_id
+        if ending in {"complete", "failure"}:
+            backend.finish_prompt.set()
+            await _wait_for_job(service, job.run_id)
+            expected = SubagentJobStatus.FAIL if ending == "failure" else SubagentJobStatus.DONE
+            assert service.get_job(job.run_id).status is expected
+        elif ending == "cancel":
+            await service.stop_run(job.run_id)
+            assert service.get_job(job.run_id).status is SubagentJobStatus.CANCELLED
+        else:
+            await service.stop_all()
+        assert service.resolve_session_token(_token(context)) is None
+        assert backend.released_threads == []
+        await service.stop_all()
+
+    asyncio.run(scenario())
+
+
 def test_activity_reported_while_an_isolated_session_is_configured_reaches_its_run(
     tmp_path: Path, agent_root: Path,
 ) -> None:
@@ -1720,8 +1886,9 @@ def test_an_isolated_run_without_its_arena_mcp_url_fails_before_its_session(tmp_
     asyncio.run(scenario())
 
 
-def test_failed_isolated_session_fails_its_run_without_exposing_the_credential(
-    tmp_path: Path, agent_root: Path, caplog: pytest.LogCaptureFixture,
+@pytest.mark.parametrize("isolated", [False, True])
+def test_failed_session_fails_its_run_without_exposing_the_credential(
+    tmp_path: Path, agent_root: Path, caplog: pytest.LogCaptureFixture, isolated: bool,
 ) -> None:
     """A session that cannot start fails its run, releases what it opened, and never reports the credential."""
 
@@ -1736,16 +1903,15 @@ def test_failed_isolated_session_fails_its_run_without_exposing_the_credential(
             raise RuntimeError(f"agent rejected headers {_token(context)}")
 
         backend.on_new = fail_with_echoed_request
-        job = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
+        job = await _dispatch(service, "reviewer", session=_JUDGE_SESSION.model_copy(update={"isolated": isolated}))
         await wait_for_callbacks(event_bus)
 
         (context,) = backend.contexts
-        assert context.cwd is not None
         assert job.status is SubagentJobStatus.FAIL
         assert job.response == "The reviewer session could not start: agent rejected headers [redacted]"
         assert service.resolve_session_token(_token(context)) is None
-        assert backend.released_threads == ["session-1"]
-        assert not context.cwd.exists()
+        assert backend.released_threads == (["session-1"] if isolated else [])
+        assert context.cwd is None or not context.cwd.exists()
         assert [event.payload["run_id"] for event in events] == [job.run_id]
         assert backend.prompts == []
         assert _token(context) not in caplog.text
@@ -1772,13 +1938,15 @@ class _RetrySetupBackend(_IsolatedBackend):
         attempt = len(self.contexts)
         if attempt >= len(self.failures):
             return await super().new(context)
-        assert context is not None and context.cwd is not None
-        assert not list(context.cwd.iterdir())
+        assert context is not None
+        if context.cwd is not None:
+            assert not list(context.cwd.iterdir())
+            (context.cwd / "partial-setup").touch()
         self.contexts.append(context)
-        (context.cwd / "partial-setup").touch()
         raise SubagentSetupError(self.failures[attempt])
 
 
+@pytest.mark.parametrize("isolated", [False, True])
 @pytest.mark.parametrize(
     ("retryable", "failures", "expected", "attempts"),
     [
@@ -1789,7 +1957,7 @@ class _RetrySetupBackend(_IsolatedBackend):
 )
 def test_session_setup_retries_only_classified_failures_with_a_bounded_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retryable: bool, failures: int,
-    expected: SubagentJobStatus, attempts: int,
+    expected: SubagentJobStatus, attempts: int, isolated: bool,
 ) -> None:
     async def scenario() -> None:
         failure = _SETUP_TIMEOUT.model_copy(update={"retryable": retryable})
@@ -1799,11 +1967,13 @@ def test_session_setup_retries_only_classified_failures_with_a_bounded_budget(
         async def inspect_replacement(context: SubagentSessionContext) -> None:
             previous = backend.contexts[-2]
             assert previous is not None and service.resolve_session_token(_token(previous)) is None
-            assert context.cwd is not None and list(context.cwd.iterdir()) == []
+            assert context.cwd is None or list(context.cwd.iterdir()) == []
 
         backend.on_new = inspect_replacement
         try:
-            initial = await _dispatch(service, "reviewer", session=_JUDGE_SESSION)
+            initial = await _dispatch(
+                service, "reviewer", session=_JUDGE_SESSION.model_copy(update={"isolated": isolated}),
+            )
             await _wait_for_job(service, initial.run_id)
             job = service.get_job(initial.run_id)
 
@@ -1811,7 +1981,7 @@ def test_session_setup_retries_only_classified_failures_with_a_bounded_budget(
             assert len(backend.contexts) == attempts
             tokens = set()
             for context in backend.contexts:
-                assert context is not None and context.cwd is not None and not context.cwd.exists()
+                assert context is not None and (context.cwd is None or not context.cwd.exists())
                 token = _token(context)
                 assert service.resolve_session_token(token) is None
                 tokens.add(token)
@@ -1828,19 +1998,21 @@ def test_session_setup_retries_only_classified_failures_with_a_bounded_budget(
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize("isolated", [False, True])
 def test_cancelling_session_setup_during_backoff_keeps_history_and_releases_credentials(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated: bool,
 ) -> None:
     async def scenario() -> None:
         backend = _RetrySetupBackend([_SETUP_TIMEOUT])
         service = _isolated_service(tmp_path, backend)
         try:
-            run_id = service.dispatch("reviewer", **_EXPERIMENT_INPUTS, session=_JUDGE_SESSION).run_id
+            session = _JUDGE_SESSION.model_copy(update={"isolated": isolated})
+            run_id = service.dispatch("reviewer", **_EXPERIMENT_INPUTS, session=session).run_id
             async with asyncio.timeout(2):
                 while not service.get_job(run_id).session_setup_failures:
                     await asyncio.sleep(0.005)
             (context,) = backend.contexts
-            assert context is not None and context.cwd is not None and not context.cwd.exists()
+            assert context is not None and (context.cwd is None or not context.cwd.exists())
             assert service.resolve_session_token(_token(context)) is None
 
             await service.stop_run(run_id)
@@ -1940,8 +2112,9 @@ def test_stop_run_leaves_ended_runs_and_cancels_runs_without_a_task(tmp_path: Pa
     assert service.get_job(orphan.run_id).status is SubagentJobStatus.CANCELLED
 
 
-def test_shutdown_while_an_isolated_session_is_created_releases_it_and_leaves_the_run(
-    tmp_path: Path, agent_root: Path,
+@pytest.mark.parametrize("isolated", [False, True])
+def test_shutdown_while_a_credentialed_session_is_created_revokes_it_and_leaves_the_run(
+    tmp_path: Path, agent_root: Path, isolated: bool,
 ) -> None:
     """Shutdown cancels the session start, releases what it opened, and leaves the run for the next startup."""
 
@@ -1955,18 +2128,18 @@ def test_shutdown_while_an_isolated_session_is_created_releases_it_and_leaves_th
 
         backend.on_new = hold_creation
         service = _isolated_service(tmp_path, backend, name="judge")
-        job = service.dispatch("judge", **_EXPERIMENT_INPUTS, session=_JUDGE_SESSION)
+        session = _JUDGE_SESSION.model_copy(update={"isolated": isolated})
+        job = service.dispatch("judge", **_EXPERIMENT_INPUTS, session=session)
         await asyncio.wait_for(creating.wait(), timeout=2)
         (context,) = backend.contexts
-        assert context.cwd is not None
 
         await service.stop_all()
 
         left = service.get_job(job.run_id)
         assert (left.status, left.submission_started) == (SubagentJobStatus.PENDING, False)
         assert service.resolve_session_token(_token(context)) is None
-        assert backend.released_threads == ["session-1"]
-        assert not context.cwd.exists()
+        assert backend.released_threads == (["session-1"] if isolated else [])
+        assert context.cwd is None or not context.cwd.exists()
         assert backend.prompts == []
 
     asyncio.run(scenario())

@@ -647,12 +647,29 @@ def test_read_only_sessions_use_the_agents_read_only_mode_when_it_has_one(
 
     async def open_sessions() -> None:
         await backend.new(SubagentSessionContext(read_only=True))
-        await backend.resume("saved-session", read_only=True)
+        await backend.resume("saved-session", SubagentSessionContext(read_only=True))
 
     asyncio.run(open_sessions())
 
     modes = [params["mode_id"] for method, params in connection.requests if method == "session/set_mode"]
     assert modes == [expected, expected]
+
+
+@pytest.mark.parametrize("endpoint", ["manager", "judge"])
+def test_resumed_session_receives_the_current_runs_endpoint_and_credential(endpoint: str) -> None:
+    """Loading an existing thread injects the current run's MCP configuration, including headers."""
+    backend = _session_backend()
+    connection = _SessionConnection()
+    backend.connection = connection
+    path = "/mcp-judge/" if endpoint == "judge" else "/mcp/"
+    headers = (("X-Arena-Token", "current-run-token"),) if endpoint == "judge" else ()
+    server = SubagentMcpServer(name=f"arena_{endpoint}_12345678", url=f"http://localhost:57341{path}", headers=headers)
+    asyncio.run(backend.resume("saved-session", SubagentSessionContext(read_only=True, mcp_servers=(server,))))
+    method, params = connection.requests[0]
+    assert method == "session/load"
+    injected = params["mcp_servers"][0]
+    assert (injected.name, injected.url) == (server.name, server.url)
+    assert [(header.name, header.value) for header in injected.headers] == list(headers)
 
 
 def test_a_sandboxed_agent_runs_every_session_in_its_sandbox_mode() -> None:
@@ -703,7 +720,7 @@ def test_acp_backend_applies_session_mode_to_new_and_loaded_sessions() -> None:
             self.requests.append(("new", cwd))
             return SimpleNamespace(session_id="session-1")
 
-        async def load_session(self, *, cwd: str, session_id: str) -> object:
+        async def load_session(self, *, cwd: str, session_id: str, mcp_servers: list[object]) -> object:
             """Load a synthetic session."""
             self.requests.append(("load", session_id))
             return object()
@@ -811,8 +828,8 @@ class _SessionConnection:
             raise self.new_error
         return SimpleNamespace(session_id="session-1")
 
-    async def load_session(self, *, cwd: str, session_id: str) -> object:
-        await self._answer("session/load", {"session_id": session_id})
+    async def load_session(self, *, cwd: str, session_id: str, mcp_servers: list[object]) -> object:
+        await self._answer("session/load", {"session_id": session_id, "mcp_servers": mcp_servers})
         if self.load_error is not None:
             raise self.load_error
         return object()

@@ -104,7 +104,7 @@ avatars and colors. **Send** adds a message to the conversation
 without moving the experiment. If an active run's agent supports live steering,
 Arena also sends the message into that run now, and every agent reads it with
 its history on its next run; a message that could not be delivered live adds an
-Arena notice. On a finished experiment without active work, the judge answers
+Arena notice. On a finished experiment without active work, the assistant answers
 the message, or sends the experiment to Develop when the message asks for
 changes to files. Each agent receives the shared history when it
 starts. Evaluation keeps using the project

@@ -23,7 +23,14 @@ from typing import Any, Literal
 import pytest
 import yaml
 
-from inventory_arena.config import DEFAULT_SANDBOX_IMAGE, ACPSubagentConfig, SandboxConfig
+from inventory_arena.config import (
+    DEFAULT_SANDBOX_IMAGE,
+    ACPSubagentConfig,
+    APIConfig,
+    CodexSubagentConfig,
+    SandboxConfig,
+)
+from inventory_arena.services.experiments.models import STAGES, ExperimentStatus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.sandbox import service as service_module
 from inventory_arena.services.sandbox.errors import SandboxRefusedError
@@ -194,7 +201,7 @@ def _sandboxes(
         agents={
             "developer": SandboxedAgent(type="acp", env=developer_env, model_hosts=developer_hosts, writes=True),
             "judge": SandboxedAgent(
-                type="codex", judge_endpoint=True, session_root=tmp_path / _SESSIONS / "judge",
+                type="codex", arena_mcp="judge", session_root=tmp_path / _SESSIONS / "judge",
             ),
         },
         project_root=project,
@@ -236,7 +243,7 @@ def _subagents(tmp_path: Path, sandboxes: SandboxService) -> SubagentService:
         registry=Registry(tmp_path / "jobs", record_type=SubagentJob, key=lambda job: job.run_id),
         session_root=tmp_path / _SESSIONS,
         workspace_root=tmp_path / "project",
-        arena_mcp_urls={"judge": sandboxes.judge_url or "http://127.0.0.1:1/mcp-judge/"},
+        arena_mcp_urls={"judge": sandboxes.mcp_url("judge") or "http://127.0.0.1:1/mcp-judge/"},
     )
 
 
@@ -332,7 +339,7 @@ def test_the_judge_sandbox_is_read_only_reaches_only_its_endpoint_and_stops_its_
         assert isinstance(backend, ACPSubagentBackend)
         sessions = dict(backend._adapters)
         await service.stop_all()
-        url = sandboxes.judge_url
+        url = sandboxes.mcp_url("judge")
         await sandboxes.close()
         return job, sessions, url
 
@@ -385,7 +392,7 @@ def test_auto_runs_an_agent_on_the_host_when_its_sandbox_cannot_be_created(
 
     assert job.status is SubagentJobStatus.DONE
     assert isinstance(backends["developer"], ACPSubagentBackend) and backends["developer"].executor is None
-    assert sandboxes.executors() == {} and sandboxes.judge_url is None
+    assert sandboxes.executors() == {} and sandboxes.mcp_url("judge") is None
     assert _states(sandboxes)["developer"] == ("host", "openshell sandbox create exited with status 1")
     assert "The developer agent runs on the host without a sandbox" in caplog.text
     assert not _calls(fakes, "openshell", "sandbox", "exec")
@@ -446,7 +453,7 @@ def test_disabled_sandboxes_never_look_for_the_cli(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(service_module.shutil, "which", fail)
     sandboxes = _sandboxes(tmp_path, enable=False)
     asyncio.run(sandboxes.start())
-    assert sandboxes.executors() == {} and sandboxes.judge_url is None
+    assert sandboxes.executors() == {} and sandboxes.mcp_url("judge") is None
 
 
 def test_a_leftover_sandbox_is_replaced_and_a_foreign_one_is_never_touched(fakes: Path, tmp_path: Path) -> None:
@@ -634,7 +641,7 @@ def test_an_api_off_loopback_keeps_only_the_judge_on_the_host(tmp_path: Path, fa
     states = _states(sandboxes)
     assert states["developer"] == ("sandbox", None)
     assert states["judge"] == ("host", "the API does not listen on 127.0.0.1, where a sandbox reaches it")
-    assert sandboxes.judge_url is None
+    assert sandboxes.mcp_url("judge") is None
 
 
 def test_configured_env_reaches_the_sandbox_through_a_private_file(
@@ -718,6 +725,28 @@ def test_a_configured_image_is_used_as_is(fakes: Path, tmp_path: Path) -> None:
     creates = _calls(fakes, "openshell", "sandbox", "create")
     assert len(creates) == 2
     assert {create[create.index("--from") + 1] for create in creates} == {"registry.example/agent:1"}
+
+
+def test_assistant_sandbox_allows_only_the_judge_endpoint(fakes: Path, tmp_path: Path) -> None:
+    """A resumable assistant gets the stage's restricted endpoint without an isolated session mount."""
+    sandboxes = SandboxService.from_config(
+        SandboxConfig(gpus="none"), subagents={"assistant": CodexSubagentConfig()}, api=APIConfig(),
+        project_root=tmp_path / "project", state_dir=tmp_path / "state",
+        session_options={"assistant": STAGES[ExperimentStatus.SUCCESS].session}, session_root=tmp_path / "sessions",
+    )
+
+    async def scenario() -> None:
+        await sandboxes.start()
+        policy = yaml.safe_load((tmp_path / "state/sandbox-policies/assistant.yaml").read_text())
+        network = policy["network_policies"]
+        assert "arena_manager_endpoint" not in network
+        endpoint = network["arena_judge_endpoint"]["endpoints"][0]
+        assert {rule["allow"]["path"] for rule in endpoint["rules"]} == {"/mcp-judge/"}
+        assert not (tmp_path / "sessions").exists()
+        assert sandboxes.summary()["agents"] == [{"name": "assistant", "state": "sandbox", "reason": None}]
+        await sandboxes.close()
+
+    asyncio.run(scenario())
 
 
 def test_configured_hosts_get_their_own_rule(fakes: Path, tmp_path: Path) -> None:

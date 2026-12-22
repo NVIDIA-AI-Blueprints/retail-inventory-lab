@@ -74,7 +74,7 @@ class SubagentService(ApplicationService):
         event_bus: EventBus | None = None,
         workspace_root: Path | str = REPO_ROOT,
         session_root: Path | str | None = None,
-        arena_mcp_urls: Mapping[str, str] | None = None,
+        arena_mcp_urls: Mapping[str | tuple[str, str], str] | None = None,
         ensure_ready: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
         super().__init__(event_bus=event_bus)
@@ -127,7 +127,7 @@ class SubagentService(ApplicationService):
         registry_path: Path | str | None = None,
         max_concurrent: int | None = None,
         event_bus: EventBus | None = None,
-        arena_mcp_urls: Mapping[str, str] | None = None,
+        arena_mcp_urls: Mapping[str | tuple[str, str], str] | None = None,
         executors: Mapping[str, ProcessExecutor] | None = None,
         ensure_ready: Callable[[str], Awaitable[None]] | None = None,
         session_root: Path | None = None,
@@ -136,7 +136,9 @@ class SubagentService(ApplicationService):
 
         ``arena_mcp_urls`` maps each Arena MCP endpoint name that a subagent
         may name in ``arena_mcp`` to its URL; a run that needs a missing
-        endpoint fails clearly. ``executors`` start the named subagents'
+        endpoint fails clearly. A ``(subagent, endpoint)`` key overrides the URL
+        for one worker, allowing host and sandbox workers to share an endpoint.
+        ``executors`` start the named subagents'
         processes elsewhere, such as in their OpenShell sandboxes.
         ``ensure_ready`` checks the execution environment before dispatch.
         ``session_root`` holds isolated runs' working directories; it must lie

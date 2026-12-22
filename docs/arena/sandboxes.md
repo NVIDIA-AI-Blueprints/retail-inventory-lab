@@ -1,6 +1,6 @@
 # Run Agents in OpenShell Sandboxes
 
-Arena can run its developer and judge agents in
+Arena can run its developer, judge, and assistant agents in
 [OpenShell](https://docs.nvidia.com/openshell/latest/about/overview) sandboxes.
 This guide assumes Arena is already [installed](getting-started.md). It covers
 why sandboxes help, how to install and configure OpenShell, and Arena's sandbox
@@ -9,18 +9,20 @@ network rules in detail.
 
 ## Why Use Sandboxes
 
-Without OpenShell, the developer and judge agents run on your machine as you.
+Without OpenShell, the developer, judge, and assistant agents run on your machine as you.
 They can read and change any file you can, use your credentials, and reach any
 network address. With OpenShell, each agent runs in its own long-lived sandbox,
 and only Arena, the evaluator, and the stage pipeline stay on your machine:
 
 - **Files.** Project files are read-only. The developer may write only the
   experiment's `src/`, `configs/`, and `runs/` folders and the project's uv
-  environment, so it can add dependencies. Neither agent's sandbox mounts the
-  project's `.git` entry or `evaluation/secrets/`. The judge may write nothing
+  environment, so it can add dependencies. No agent's sandbox mounts the
+  project's `.git` entry or `evaluation/secrets/`. The judge and assistant may write nothing
   in the project.
-- **Network.** An agent reaches npm, PyPI, its model service, and, for the
-  judge, only the `/mcp-judge/` path on Arena's API.
+- **Network.** Agents reach npm, PyPI, and their model service. On Arena’s API,
+  the judge and assistant can reach only `/mcp-judge/`, using a credential
+  scoped to their current run and experiment. The assistant can resume its
+  conversation thread, but each run gets a fresh credential.
 - **Credentials.** Your logins, such as `~/.codex`, and your other environment
   variables stay out. An agent receives only the variables its configuration
   names, an OpenShell provider's credentials, or a login made inside the sandbox.

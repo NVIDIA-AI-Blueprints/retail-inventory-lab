@@ -465,10 +465,23 @@ applies when it opens a run's session, whatever agent is configured:
   agent's own configuration can take its place. The job records the name in
   its launch metadata as `arena_mcp_server`, and the judge assignment names
   it. The run's credential travels in the server's `X-Arena-Token` header;
-  Arena keeps only its hash, in memory, and revokes it when it releases the
-  session.
+  Arena keeps only its hash, in memory, and revokes it when the run ends.
 
-The endpoint's HTTP gate rejects requests without a live credential, and
+Credential lifetime is independent of isolation. The assistant in Success and
+Fail uses the same experiment-bound endpoint in a read-only project session,
+resuming its conversation thread with a fresh credential for each run. Failed
+setup attempts revoke their credentials before retrying, and every run revokes
+its credential on completion, failure, cancellation, or shutdown. Only isolated
+sessions have their thread and directory deleted. OpenShell allows the assistant
+to reach only `/mcp-judge/`; host sessions can still load project or user MCP
+configuration independently of Arena's injected server.
+The endpoint URL is selected for each worker's execution location, so a host
+fallback uses loopback even when another worker uses the same endpoint through
+OpenShell's host alias.
+Every Arena-injected MCP endpoint receives a token header, including the full
+manager endpoint, which ignores it and does not enforce authentication.
+
+The judge endpoint's HTTP gate rejects requests without a live credential, and
 FastMCP middleware binds the run and its experiment for the tool handlers. The
 experiment service accepts a judge's move or block only while its run is the
 experiment's current run, so the first one ends its authority. The assignment

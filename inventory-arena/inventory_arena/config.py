@@ -43,6 +43,7 @@ _PathKind = Literal["file", "dir"]
 SUBAGENT_DESCRIPTIONS = {
     "developer": "ACP-compatible coding agent for implementation, debugging, tests, and repository changes.",
     "evaluator": "Runs the project's configured evaluation command as a managed process.",
+    "assistant": "Read-only ACP agent that answers questions on finished experiments.",
     "judge": "Read-only ACP agent that reviews evaluated experiments and moves them to their next stage.",
 }
 
@@ -441,8 +442,7 @@ def default_judge_config() -> CodexSubagentConfig:
 class SubagentsConfig(BaseModel):
     """The subagent that runs each agent stage.
 
-    Only ``evaluator`` runs the evaluation process; ``developer`` and ``judge``
-    are ACP agents.
+    Only ``evaluator`` runs the evaluation process. The other entries are ACP agents.
     """
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
@@ -461,10 +461,16 @@ class SubagentsConfig(BaseModel):
         default_factory=default_judge_config,
         description="ACP agent that runs the Judge stage.",
     )
+    assistant: AgentSubagentConfig = Field(
+        default_factory=CodexSubagentConfig,
+        description="ACP agent that answers messages in Success and Fail.",
+    )
 
     def backend_configs(self) -> dict[str, SubagentConfig]:
         """Return backend configs keyed by stable subagent name."""
-        return {"developer": self.developer, "evaluator": self.evaluator, "judge": self.judge}
+        return {
+            "developer": self.developer, "evaluator": self.evaluator, "judge": self.judge, "assistant": self.assistant,
+        }
 
     def backend_descriptions(self) -> dict[str, str]:
         """Return backend descriptions keyed by stable subagent name."""
@@ -523,7 +529,7 @@ def _endpoint_specs(specs: list[str]) -> list[str]:
 
 
 class SandboxConfig(BaseModel):
-    """Settings for the OpenShell sandboxes that developer and judge agents run in.
+    """Settings for the OpenShell sandboxes that ACP agents run in.
 
     Every field has a default, so a configuration needs no ``sandbox`` section:
     sandboxes are then used when OpenShell is installed, with OpenShell's community
@@ -535,7 +541,7 @@ class SandboxConfig(BaseModel):
     enable: StrictBool | Literal["auto"] = Field(
         default="auto",
         description=(
-            "Run developer and judge agents in OpenShell sandboxes: auto uses them when the openshell CLI is "
+            "Run ACP agents in OpenShell sandboxes: auto uses them when the openshell CLI is "
             "installed, true requires them, and false never uses them."
         ),
     )
