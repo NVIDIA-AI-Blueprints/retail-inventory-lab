@@ -117,6 +117,13 @@ other requests and re-prompt at most twice when a decline ends the turn. Keep
 the judge isolated from manager conversations and the project's agent
 configuration.
 
+Run credentials for injected Arena MCP endpoints are independent of session isolation.
+The terminal assistant resumes a read-only project thread with the judge endpoint;
+each run and setup retry gets a fresh credential, revoked when the attempt
+fails or the run ends. Only isolated sessions are deleted. OpenShell restricts
+both judge and assistant network access to `/mcp-judge/`.
+The manager endpoint receives the same token header but does not require or validate it.
+
 Services backed by registries must keep those registries private. Other
 components use service methods. Services that own durable or external work
 must provide explicit startup, reconciliation, and shutdown behavior.
@@ -137,8 +144,8 @@ invokes the backend, releases the session, and then records the ending.
 The ACP backend reports setup errors with safe structured diagnostics. The
 runner records those failures in attempt order and retries classified transient
 failures up to three total attempts before a session is recorded or a turn
-is submitted. It revokes the isolated attempt's credential and removes its
-directory before backoff.
+is submitted. It revokes each failed attempt's credential and removes any
+isolated session directory before backoff.
 `stop_run` records a cancellation only after the run's task has ended, so an
 ended run never still uses its thread.
 

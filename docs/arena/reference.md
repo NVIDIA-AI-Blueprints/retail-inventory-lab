@@ -107,10 +107,14 @@ subagents:
   - `judge` (optional) runs Judge with the same backend types as `developer`.
     It defaults to the read-only Codex judge shown above; see
     [judge subagent](#judge-subagent).
+  - `assistant` (optional, defaults to Codex) answers messages in Success and Fail.
+    Its project session is read-only and resumable, with the experiment-bound
+    tools at `/mcp-judge/`. Every run receives a fresh credential, including when
+    it resumes its previous thread. It answers in place or sends work to Develop.
   - `evaluator` must use the `process` type, and no other entry may use it.
 - `sandbox` (optional): [OpenShell sandbox](#openshell-sandboxes) settings, each
   with a default.
-  - `enable`: `auto` (default) runs the developer and judge in sandboxes when the
+  - `enable`: `auto` (default) runs the ACP agents in sandboxes when the
     `openshell` CLI is installed, `true` requires them, and `false` never uses
     them. Evaluation always runs on the host.
   - `image`: the sandbox image, which needs Node with `npx`; omitted,
@@ -127,8 +131,8 @@ The executable schema and defaults live in
 
 ## Subagents
 
-Each agent stage runs the `subagents` entry of the same name: Develop runs
-`developer`, Evaluate runs `evaluator`, and Judge runs `judge`. Every run
+Develop runs `developer`, Evaluate runs `evaluator`, and Judge runs `judge`.
+Success and Fail start `assistant` only when a message arrives while idle. Every run
 receives the same inputs: the experiment ID, project root, plan, report, run
 and source directories, the experiment conversation including any move
 message, and the latest evaluation result when there is one. Agents also
@@ -210,8 +214,9 @@ that Arena added to the session. Arena never selects a persistent option.
 ### Stage session requirements
 
 A stage, not an agent's configuration, decides how its runs open their
-sessions, so any agent configured for it meets the same requirements. Only
-Judge sets them, and it sets all three:
+sessions, so any agent configured for it meets the same requirements. Judge
+uses all three settings below. The assistant uses read-only mode and the
+credentialed judge endpoint while retaining a resumable project session.
 
 - Read-only: the session runs in the agent's `read_only_mode`, or in its
   `session_mode` when it has none.
@@ -222,15 +227,15 @@ Judge sets them, and it sets all three:
   startup removes directories left by a crash. Isolated sessions are never
   resumed. The agent reads the project through the absolute paths in its
   prompt.
-- Arena's judge endpoint: Arena adds `/mcp-judge/` to the isolated session.
+- Arena's judge endpoint: Arena adds `/mcp-judge/` with a credential for the current run.
 
 The judge endpoint is added as an HTTP MCP server with a name unique to the run,
 `arena_judge_<8 hex digits>`, so no server from the agent's own configuration
 can take its place. The job records that name in its `launch_metadata` as
 `arena_mcp_server`, and the judge assignment names it. The server carries an
 `X-Arena-Token` credential that is valid only for that run. Arena keeps only the
-credential's SHA-256 hash, in memory, and revokes it when the run's session is
-released. The agent must advertise HTTP MCP support; otherwise its session
+credential's SHA-256 hash, in memory, and revokes it when the run ends,
+whether or not its thread is retained. The agent must advertise HTTP MCP support; otherwise its session
 cannot start, the run fails, and the stage is blocked with that reason. For a wildcard `api.host`, the endpoint URL uses the
 loopback address of the same family: `127.0.0.1` for `0.0.0.0`, `[::1]` for `::`.
 
@@ -268,7 +273,7 @@ session with the judge endpoint; a custom `acp` agent should set
 To set up OpenShell for Arena, see [Run agents in sandboxes](sandboxes.md).
 
 When the [`openshell` CLI](https://docs.nvidia.com/openshell/latest/about/installation/)
-is installed and `sandbox.enable` is not `false`, the developer and the judge each
+is installed and `sandbox.enable` is not `false`, ACP agents each
 run in their own long-lived OpenShell sandbox. Arena, the evaluator, and the
 stage pipeline stay on the host.
 
@@ -309,6 +314,10 @@ Arena runs, that agent's runs fail until Arena restarts.
 | Its isolated session directories | — | read and write |
 | Its home, `/sandbox/.arena-home` | read and write | read and write |
 | Network | npm, PyPI, its model service (for Codex, also its streaming WebSocket paths), its `model_hosts`, `sandbox.hosts`, providers | the same, plus Arena's judge endpoint |
+
+The assistant has the judge’s read-only project mounts and access to the same
+judge endpoint, with no isolated session directory. Its conversation thread is
+resumable, and its endpoint credential is renewed for every run.
 
 In a sandbox, an agent runs every session in its `sandbox_mode`, its
 unrestricted mode for the presets, and the sandbox confines it instead of the
@@ -806,7 +815,7 @@ for interrupted attempts.
 ### Judge endpoint
 
 `/mcp-judge/` serves only requests that carry the `X-Arena-Token` credential of
-a live run, which Arena adds to judge sessions. Other requests receive HTTP 401,
+a live run, which Arena adds to judge and assistant sessions. Other requests receive HTTP 401,
 and `/.well-known/` discovery paths receive 404 because the endpoint does not
 use OAuth. The credential binds the run and its experiment, and every tool
 works only on that experiment:
@@ -820,9 +829,21 @@ works only on that experiment:
 | `move_experiment(experiment_id, column, message)` | Moves the experiment to `DEVELOP` with feedback, `SUCCESS`, or `FAIL`. |
 | `block_experiment(experiment_id, reason)` | Blocks Judge until someone moves the experiment. |
 
-A judge may move or block only while its run is the experiment's current run,
+A run may move or block only while it is the experiment's current run,
 so its first move or block ends its authority. Its move to Develop counts as an
-automatic return.
+automatic return, except from Success or Fail. The assistant's assignment
+permits only a move to Develop when the user requests work, leaving answers in
+the finished column otherwise.
+
+Credential lifetime is independent of session isolation. Arena issues a fresh
+credential for each setup attempt, injects it on session creation or resume,
+and revokes it when setup fails or the run ends, including cancellation and
+shutdown. Every Arena-injected MCP endpoint receives this token header; the
+manager endpoint at `/mcp/` ignores it and does not require authentication.
+Only isolated sessions are deleted; an assistant's thread remains
+available for the next message. OpenShell restricts judge and assistant network
+access to `/mcp-judge/`. On the host, project and user MCP configuration can
+still load independently of the endpoint Arena injects.
 
 The [installed manager skill](../../inventory-arena/inventory_arena/project_template/.agents/skills/inventory-agent-manager/SKILL.md)
 is the authoritative agent operating contract, including move and recovery

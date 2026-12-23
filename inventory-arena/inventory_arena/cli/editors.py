@@ -23,7 +23,7 @@ _ERROR_HEADER_START = "# --- inventory-agent validation errors ---"
 _ERROR_HEADER_END = "# --- end validation errors ---"
 _DEFAULT_CONFIG = """\
 sandbox:
-  # auto, true, or false: run developer and judge agents in OpenShell sandboxes.
+  # auto, true, or false: run ACP agents in OpenShell sandboxes.
   enable: auto
 api:
   host: 127.0.0.1
@@ -37,6 +37,8 @@ subagents:
   judge:
     type: codex
     permission_policy: deny
+  assistant:
+    type: codex
 """
 _DEFAULT_ENV = """\
 # Add secret values yourself. Inventory Agent never writes or displays them.

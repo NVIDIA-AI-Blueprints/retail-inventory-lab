@@ -221,8 +221,8 @@
 
 ### Node.js
 
-- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.119.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.119.0))
-- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.16.1) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.16.1))
+- [@agentclientprotocol/claude-agent-acp](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.119.2) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.119.2))
+- [@agentclientprotocol/codex-acp](https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.17.0) ([Apache-2.0](https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.17.0))
 - [@awesome.me/webawesome](https://www.npmjs.com/package/@awesome.me/webawesome/v/3.2.1) ([MIT](https://registry.npmjs.org/%40awesome.me%2Fwebawesome/3.2.1))
 - [@tailwindcss/browser](https://www.npmjs.com/package/@tailwindcss/browser/v/4.3.5) ([MIT](https://registry.npmjs.org/%40tailwindcss%2Fbrowser/4.3.5))
 - [cytoscape](https://www.npmjs.com/package/cytoscape/v/3.34.0) ([MIT](https://registry.npmjs.org/cytoscape/3.34.0))
@@ -230,4 +230,4 @@
 - [d3](https://www.npmjs.com/package/d3/v/7.9.0) ([ISC](https://registry.npmjs.org/d3/7.9.0))
 - [dompurify](https://www.npmjs.com/package/dompurify/v/3.4.12) ([(MPL-2.0 OR Apache-2.0)](https://registry.npmjs.org/dompurify/3.4.12))
 - [marked](https://www.npmjs.com/package/marked/v/18.0.6) ([MIT](https://registry.npmjs.org/marked/18.0.6))
-- [skills](https://www.npmjs.com/package/skills/v/1.12.1) ([MIT](https://registry.npmjs.org/skills/1.12.1))
+- [skills](https://www.npmjs.com/package/skills/v/1.12.2) ([MIT](https://registry.npmjs.org/skills/1.12.2))

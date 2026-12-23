@@ -206,7 +206,7 @@ class ACPSubagentBackend:
             await self._close_after_setup_failure(adapter, exc)
             raise
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         """Load an ACP session in a new adapter and return its thread ID.
 
         When the agent cannot load sessions or reports that this one is
@@ -216,20 +216,26 @@ class ACPSubagentBackend:
             return thread_id
         adapter = await self._start()
         try:
+            context = context or SubagentSessionContext()
             capabilities = adapter.capabilities
             if capabilities is None or not capabilities.load_session:
                 _LOGGER.warning("ACP backend %s cannot load sessions; starting a new one for %s.", self.name, thread_id)
-                return await self._open(adapter, SubagentSessionContext(read_only=read_only))
-            load = adapter.conn.load_session(cwd=str(self._workspace_root), session_id=thread_id)
+                return await self._open(adapter, context)
+            load = adapter.conn.load_session(
+                cwd=str(self._workspace_root), session_id=thread_id,
+                mcp_servers=self._mcp_server_descriptors(adapter, context),
+            )
             try:
                 await self._call(adapter, "session load", load, _SESSION_SETUP_TIMEOUT_SECONDS)
             except SubagentSetupError as exc:
                 if exc.failure.acp_code not in {_RESOURCE_NOT_FOUND, _METHOD_NOT_FOUND}:
                     raise
                 _LOGGER.warning("ACP backend %s starts a new session instead of %s: %s", self.name, thread_id, exc)
-                return await self._open(adapter, SubagentSessionContext(read_only=read_only))
+                return await self._open(adapter, context)
             self._adapters[thread_id] = adapter
-            await self._configure_session(adapter, thread_id, read_only=read_only)
+            if context.mcp_servers:
+                self._client.set_injected_mcp_servers(thread_id, (server.name for server in context.mcp_servers))
+            await self._configure_session(adapter, thread_id, read_only=context.read_only)
             return thread_id
         except BaseException as exc:
             if self._adapters.get(thread_id) is adapter:

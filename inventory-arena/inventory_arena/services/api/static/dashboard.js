@@ -95,7 +95,6 @@ const state = {
   conversationDrafts: {},
   expandedConversationMessages: new Set(),
   submittingMessageFor: null,
-  submittingMessageLabel: null,
 };
 
 let boardControls;
@@ -1059,18 +1058,22 @@ function renderConversation(activity) {
 function renderConversationComposer(experiment) {
   const draft = state.conversationDrafts?.[experiment.id]?.content ?? "";
   const submitting = state.submittingMessageFor === experiment.id;
-  // Sending moves the experiment to Develop, which would stop active work, so it waits for that work to end.
-  const canSend = !experiment.is_running;
+  const stage = stageOf(experiment.status);
+  let note = "No agent is running, so the message is saved for the next run.";
+  if (experiment.is_running) {
+    note = "New messages are saved for the next run. A running agent that supports live steering also receives them now.";
+  } else if (stage?.terminal && stage.subagent) {
+    note = `The ${stage.subagent} answers and leaves the experiment in its column. It sends work that changes files to the developer.`;
+  }
   return `
     <form class="conversation-composer" data-experiment-conversation="${escapeHtml(experiment.id)}"${submitting ? ' aria-busy="true"' : ""}>
       <label for="experiment-message" class="mb-2 block text-sm font-medium">Message</label>
       <textarea id="experiment-message" data-experiment-message rows="4" placeholder="Add instructions, feedback, or a question."${submitting ? " disabled" : ""}>${escapeHtml(draft)}</textarea>
       <div class="mt-3 flex flex-wrap justify-end gap-2">
-        <button type="submit" data-save-message class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium hover:bg-slate-100 dark:border-white/20 dark:hover:bg-white/10"${submitting ? " disabled" : ""}>Save message</button>
-        <button type="button" data-send-developer class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting || !canSend ? " disabled" : ""}>Send to developer</button>
+        <button type="submit" class="rounded-lg bg-nvidia px-3 py-2 text-sm font-semibold text-black hover:bg-nvidia/80"${submitting ? " disabled" : ""}>Send</button>
       </div>
-      ${canSend ? "" : '<p class="mt-2 text-xs text-slate-500 dark:text-slate-400">New messages are saved for the next run. A running agent that supports live steering also receives them now.</p>'}
-      <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite">${submitting ? escapeHtml(state.submittingMessageLabel ?? "Saving…") : ""}</p>
+      <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">${escapeHtml(note)}</p>
+      <p data-conversation-feedback class="mt-2 min-h-4 text-xs text-red-600 dark:text-red-400" role="status" aria-live="polite">${submitting ? "Sending…" : ""}</p>
     </form>`;
 }
 
@@ -1315,16 +1318,14 @@ async function showExperimentDetail(experimentId, { preserveScroll = false } = {
   }
 }
 
-/** Save a user entry, or move the experiment to Develop so the developer receives the updated conversation. */
-async function sendConversationMessage(form, sendToDeveloper = false) {
+async function sendConversationMessage(form) {
   const experimentId = form.dataset.experimentConversation;
   if (state.submittingMessageFor) return;
   const field = form.querySelector("[data-experiment-message]");
   const feedback = form.querySelector("[data-conversation-feedback]");
   const content = field.value;
-  const hasMessage = Boolean(content.trim());
-  if (!hasMessage && !sendToDeveloper) {
-    feedback.textContent = "Enter a message to save.";
+  if (!content.trim()) {
+    feedback.textContent = "Enter a message to send.";
     field.focus();
     return;
   }
@@ -1335,24 +1336,17 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
     state.conversationDrafts[experimentId] = draft;
   }
   draft.messageId ??= globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  const payload = sendToDeveloper ? { column: "DEVELOP" } : { content };
-  if (hasMessage) {
-    if (sendToDeveloper) payload.message = content;
-    payload.message_id = draft.messageId;
-  }
-  state.submittingMessageFor = experimentId;
   // A live message waits for the agent's answer, so a refresh can render the form while the request is pending.
-  state.submittingMessageLabel = sendToDeveloper ? "Sending…" : "Saving…";
+  state.submittingMessageFor = experimentId;
   form.setAttribute("aria-busy", "true");
   for (const control of form.elements) control.disabled = true;
-  feedback.textContent = state.submittingMessageLabel;
+  feedback.textContent = "Sending…";
   let failureMessage = "";
   try {
-    const action = sendToDeveloper ? "move" : "messages";
-    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/${action}`), {
+    await fetchJson(appUrl(`api/experiments/${encodeURIComponent(experimentId)}/messages`), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ content, message_id: draft.messageId }),
     });
     delete state.conversationDrafts[experimentId];
     await refresh();
@@ -1360,7 +1354,6 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
     failureMessage = requestError.message;
   } finally {
     state.submittingMessageFor = null;
-    state.submittingMessageLabel = null;
     const currentForm = state.selectedExperimentId === experimentId
       ? detailContent.querySelector("[data-experiment-conversation]") : null;
     if (currentForm) {
@@ -1369,9 +1362,6 @@ async function sendConversationMessage(form, sendToDeveloper = false) {
       currentForm.querySelector("[data-conversation-feedback]").textContent = failureMessage;
       // A refresh during the request can have rendered the sent text again; a rejected send keeps its draft.
       if (!failureMessage) currentForm.querySelector("[data-experiment-message]").value = "";
-      const experiment = state.selectedActivity?.experiment;
-      const sendButton = currentForm.querySelector("[data-send-developer]");
-      if (sendButton) sendButton.disabled = Boolean(experiment?.is_running);
     }
   }
 }
@@ -1396,15 +1386,6 @@ detailContent.addEventListener("click", (event) => {
   const toggleTarget = event.target.closest("[data-toggle-message]");
   if (toggleTarget) {
     toggleConversationMessage(toggleTarget);
-    return;
-  }
-  const messageButton = event.target.closest("[data-save-message], [data-send-developer]");
-  if (messageButton) {
-    event.preventDefault();
-    sendConversationMessage(
-      messageButton.closest("[data-experiment-conversation]"),
-      messageButton.hasAttribute("data-send-developer"),
-    );
     return;
   }
   const deleteTarget = event.target.closest("[data-delete-experiment-id]");

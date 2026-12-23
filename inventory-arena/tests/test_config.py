@@ -198,9 +198,10 @@ def test_subagents_config_exposes_one_subagent_per_agent_stage() -> None:
         "developer": config.developer,
         "evaluator": config.evaluator,
         "judge": config.judge,
+        "assistant": config.assistant,
     }
     assert config.backend_descriptions() == SUBAGENT_DESCRIPTIONS
-    assert set(SUBAGENT_DESCRIPTIONS) == {"developer", "evaluator", "judge"}
+    assert set(SUBAGENT_DESCRIPTIONS) == {"developer", "evaluator", "judge", "assistant"}
 
 
 def test_default_judge_is_the_codex_preset_declining_permission_requests() -> None:
@@ -240,7 +241,7 @@ def test_subagents_config_loads_custom_judge_and_evaluator() -> None:
     assert config.judge.permission_policy == "deny"
 
 
-@pytest.mark.parametrize("entry", ["developer", "judge"])
+@pytest.mark.parametrize("entry", ["developer", "judge", "assistant"])
 def test_only_the_evaluator_may_use_the_process_type(entry: str) -> None:
     """The evaluation process backend is reserved for the evaluator."""
     data: dict[str, object] = {"developer": {"type": "codex"}}
@@ -257,11 +258,10 @@ def test_evaluator_must_use_the_process_type(evaluator: dict[str, object]) -> No
         SubagentsConfig.model_validate({"developer": {"type": "codex"}, "evaluator": evaluator})
 
 
-def test_arena_mcp_requires_isolated_sessions() -> None:
-    """A per-run credential can only be added to a session that belongs to one run."""
-    with pytest.raises(ValidationError, match="arena_mcp requires an isolated session"):
-        SessionOptions(arena_mcp="judge")
-
+def test_arena_mcp_is_independent_of_session_isolation() -> None:
+    """A run can use either endpoint while keeping or isolating its conversation thread."""
+    assert SessionOptions(arena_mcp="judge").isolated is False
+    assert SessionOptions(arena_mcp="manager").isolated is False
     assert SessionOptions(isolated=True, arena_mcp="judge").arena_mcp == "judge"
 
 

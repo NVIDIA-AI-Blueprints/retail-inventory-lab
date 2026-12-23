@@ -44,7 +44,7 @@ class ExperimentMove(BaseModel):
 
 
 class ExperimentMessageCreate(BaseModel):
-    """Add one user message without starting a worker."""
+    """Add a user message and start the assistant on an idle finished experiment."""
 
     model_config = ConfigDict(extra="forbid")
 

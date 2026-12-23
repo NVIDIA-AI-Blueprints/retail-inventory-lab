@@ -33,8 +33,10 @@ from inventory_arena.services.experiments.events import (
 )
 from inventory_arena.services.experiments.service import RETURN_LIMIT
 from inventory_arena.services.sandbox.errors import SandboxUnavailable
-from inventory_arena.services.subagents import SubagentJobStatus
+from inventory_arena.services.subagents import SubagentJob, SubagentJobStatus
 from inventory_arena.services.subagents.errors import SubagentNotConnectedError
+from inventory_arena.services.subagents.events import JobEnd
+from inventory_arena.services.subagents.models import SteeringResult, SteeringStatus
 from pipeline_test_utils import FakeSubagents, build_service, end_run, reach_judge
 
 DEVELOP, EVALUATE, JUDGE = ExperimentStatus.DEVELOP, ExperimentStatus.EVALUATE, ExperimentStatus.JUDGE
@@ -84,7 +86,8 @@ def test_statuses_follow_the_stage_table(tmp_path: Path) -> None:
     assert [detail.status for detail in statuses] == [DRAFT, DEVELOP, EVALUATE, JUDGE, SUCCESS, FAIL]
     assert [detail.label for detail in statuses][3] == "Judge"
     assert [detail.status for detail in statuses if detail.terminal] == [SUCCESS, FAIL]
-    assert {stage.subagent for stage in STAGES.values()} == {None, "developer", "evaluator", "judge"}
+    assert [detail.status for detail in statuses if detail.subagent == "assistant"] == [SUCCESS, FAIL]
+    assert {stage.subagent for stage in STAGES.values()} == {None, "developer", "evaluator", "judge", "assistant"}
 
 
 def test_service_creates_standard_artifacts(tmp_path: Path) -> None:
@@ -694,6 +697,175 @@ def test_progression_gates_moves_and_the_scan_resumes_ended_runs(tmp_path: Path)
         await asyncio.gather(*restarted._tasks)
         assert restarted.get(experiment_id).status is EVALUATE
         await restarted.close()
+
+    asyncio.run(run_test())
+
+
+## TERMINAL STAGES
+
+
+async def _assistant(
+    tmp_path: Path, column: ExperimentStatus = SUCCESS,
+) -> tuple[FakeSubagents, ExperimentService, str, SubagentJob]:
+    """Finish one experiment in a column, send it a question, and return the run that answers."""
+    subagents, service, experiment_id = _pipeline(tmp_path)
+    judge = await reach_judge(service, subagents, experiment_id)
+    await service.move(experiment_id, column, message="Decided.", actor_run_id=judge.run_id)
+    await end_run(service, judge, response="The review is finished.")
+    service.scan()
+    await asyncio.gather(*service._tasks)
+    assert service.get(experiment_id).current_run_id is None
+    await service.send_message(experiment_id, "Why does it order early?")
+    return subagents, service, experiment_id, subagents.latest("assistant")
+
+
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+def test_a_message_to_a_finished_experiment_is_answered_in_place(tmp_path: Path, column: ExperimentStatus) -> None:
+    """The assistant answers in a read-only project session and preserves the result."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path, column)
+        asked = service.get(experiment_id)
+
+        assert (asked.status, asked.current_run_id) == (column, answer.run_id)
+        assert answer.session.read_only and not answer.session.isolated and answer.session.arena_mcp == "judge"
+        assert answer.launch_metadata["experiment_stage"] == column.value
+        assert answer.messages[-1].content == "Why does it order early?"
+
+        await end_run(service, answer, response="It covers the lead time.")
+
+        answered = service.get(experiment_id)
+        assert (answered.status, answered.metrics, answered.current_run_id) == (column, {"score": 7}, None)
+        assert (answered.block, answered.returns, answered.reruns) == (None, 0, 0)
+        last = service.get_messages(experiment_id)[-1]
+        assert (last.author, last.content, last.run_id) == ("assistant", "It covers the lead time.", answer.run_id)
+        assert [job.subagent for job in subagents.jobs.values()] == ["developer", "evaluator", "judge", "assistant"]
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("steering", [SteeringStatus.INJECTED, SteeringStatus.UNSUPPORTED])
+def test_a_message_starts_an_assistant_only_in_a_finished_stage_without_a_run(
+    tmp_path: Path, steering: SteeringStatus,
+) -> None:
+    """Draft and a blocked stage name no assistant, and a live assistant receives steering."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id = _pipeline(tmp_path)
+        await service.send_message(experiment_id, "A note on the draft.")
+        _experiment, developer = await service.move(experiment_id, DEVELOP)
+        await end_run(service, developer, SubagentJobStatus.FAIL, "The agent crashed.")
+        await service.send_message(experiment_id, "What went wrong?")
+        blocked = service.get(experiment_id)
+        assert blocked.block is not None and blocked.current_run_id is None
+        assert [job.subagent for job in subagents.jobs.values()] == ["developer"]
+
+    async def run_live() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path / "live")
+        subagents.steering = SteeringResult(steering)
+        await service.send_message(experiment_id, "And in week three?")
+        assert subagents.steered == [(answer.run_id, "And in week three?")]
+        assert subagents.latest("assistant") is answer
+
+        await end_run(service, answer, response="It covers the lead time.")
+        assert service.get(experiment_id).current_run_id is None
+        service.stop_progression()
+        await service.send_message(experiment_id, "Still there?")
+        assert subagents.latest("assistant") is answer and service.get(experiment_id).current_run_id is None
+
+    asyncio.run(run_test())
+    (tmp_path / "live").mkdir()
+    asyncio.run(run_live())
+
+
+@pytest.mark.parametrize("status", [SubagentJobStatus.FAIL, SubagentJobStatus.CANCELLED])
+def test_an_assistant_that_does_not_answer_leaves_the_experiment_finished(
+    tmp_path: Path, status: SubagentJobStatus,
+) -> None:
+    """A failed or stopped assistant adds an Arena notice; it never blocks or moves the experiment."""
+
+    async def run_test() -> None:
+        _subagents, service, experiment_id, answer = await _assistant(tmp_path)
+
+        await end_run(service, answer, status, "The agent lost its connection.")
+
+        finished = service.get(experiment_id)
+        assert (finished.status, finished.metrics, finished.current_run_id) == (SUCCESS, {"score": 7}, None)
+        assert finished.block is None
+        last = service.get_messages(experiment_id)[-1]
+        assert last.author == "arena"
+        assert last.content == f"The assistant run {answer.run_id} ended with status {status}."
+
+    asyncio.run(run_test())
+
+
+def test_an_assistant_interrupted_by_a_restart_is_started_again(tmp_path: Path) -> None:
+    """The question is not lost with the run: Arena notes the restart once and starts another answer."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path)
+
+        await end_run(service, answer, SubagentJobStatus.INTERRUPTED, "Arena restarted.")
+        await service.handle_events(JobEnd({"run_id": answer.run_id, "launch_metadata": answer.launch_metadata}))
+
+        again = subagents.latest("assistant")
+        restarted = service.get(experiment_id)
+        assert again is not answer
+        assert [m.content for m in again.messages if m.author == "user"][-1] == "Why does it order early?"
+        assert (restarted.status, restarted.metrics, restarted.current_run_id) == (SUCCESS, {"score": 7}, again.run_id)
+        notes = [m.content for m in service.get_messages(experiment_id) if m.id == f"arena:{answer.run_id}"]
+        assert notes == ["An Arena restart interrupted the assistant run, so Arena reran it."]
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+@pytest.mark.parametrize("refusal", ["dispatch", "readiness"])
+def test_an_assistant_that_cannot_start_adds_a_notice_without_blocking(
+    tmp_path: Path, column: ExperimentStatus, refusal: str,
+) -> None:
+    """A refused answer preserves the result and can be retried by sending another message."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path, column)
+        await end_run(service, answer, response="It covers the lead time.")
+        before = service.get(experiment_id)
+        jobs = list(subagents.jobs)
+        errors = subagents.readiness_errors if refusal == "readiness" else subagents.start_errors
+        errors["assistant"] = SandboxUnavailable("assistant unavailable")
+
+        await service.send_message(experiment_id, "And in week three?")
+
+        finished = service.get(experiment_id)
+        assert (finished.status, finished.block, finished.current_run_id) == (column, None, None)
+        assert (finished.metrics, finished.evaluation) == (before.metrics, before.evaluation)
+        assert list(subagents.jobs) == jobs
+        last = service.get_messages(experiment_id)[-1]
+        assert (last.author, last.content) == ("arena", "The assistant run could not start: assistant unavailable")
+
+        del errors["assistant"]
+        await service.send_message(experiment_id, "Please try again.")
+        retry = subagents.latest("assistant")
+        assert retry is not answer and service.get(experiment_id).current_run_id == retry.run_id
+        assert retry.messages[-1].content == "Please try again."
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.parametrize("column", [SUCCESS, FAIL])
+def test_an_assistant_handoff_uses_no_automatic_return(tmp_path: Path, column: ExperimentStatus) -> None:
+    """Work the user asked for starts Develop even when the automatic returns are used up."""
+
+    async def run_test() -> None:
+        subagents, service, experiment_id, answer = await _assistant(tmp_path, column)
+        service._save(experiment_id, returns=RETURN_LIMIT)
+
+        await service.move(experiment_id, DEVELOP, message="Add the weekly chart.", actor_run_id=answer.run_id)
+
+        handed = service.get(experiment_id)
+        developer = subagents.latest("developer")
+        assert (handed.status, handed.returns, handed.current_run_id) == (DEVELOP, RETURN_LIMIT, developer.run_id)
+        assert service.get_messages(experiment_id)[-1].author == "assistant"
 
     asyncio.run(run_test())
 

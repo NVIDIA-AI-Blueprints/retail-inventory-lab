@@ -114,7 +114,7 @@ class EvaluationProcessBackend:
             self._exit_reports[thread_id] = context.on_exit
         return thread_id
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
         """Reject continuation because evaluator commands run exactly once."""
         raise SubagentOperationNotSupported(f"Evaluation thread {thread_id} cannot be resumed.")
 

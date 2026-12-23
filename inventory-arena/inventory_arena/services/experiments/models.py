@@ -36,7 +36,8 @@ class Stage:
     """One board column, how the Dashboard describes it, and the rules the engine applies to it.
 
     ``description`` and ``tone`` describe the column to people and the Dashboard.
-    ``subagent`` names the ``subagents`` configuration entry the stage runs. A
+    ``subagent`` names the ``subagents`` configuration entry the stage runs. Terminal stages
+    run only on messages and stay put when the run ends. Otherwise, a
     successful run moves the experiment to ``on_success``; without one, the
     agent must move the experiment itself. A failed run moves the experiment to
     ``on_failure``, counted as an automatic return, or blocks the stage without one.
@@ -56,6 +57,8 @@ class Stage:
     terminal: bool = False
     session: SessionOptions = field(default_factory=SessionOptions)
 
+
+_ASSISTANT_SESSION = SessionOptions(read_only=True, arena_mcp="judge")
 
 STAGES: dict[ExperimentStatus, Stage] = {
     ExperimentStatus.DRAFT: Stage(
@@ -78,11 +81,11 @@ STAGES: dict[ExperimentStatus, Stage] = {
     ),
     ExperimentStatus.SUCCESS: Stage(
         description="Terminal state: the experiment goal was met and the final report is written.",
-        tone="success", terminal=True, requires_evaluation=True,
+        tone="success", terminal=True, requires_evaluation=True, subagent="assistant", session=_ASSISTANT_SESSION,
     ),
     ExperimentStatus.FAIL: Stage(
         description="Terminal state: the experiment goal was not met and the final report is written.",
-        tone="danger", terminal=True,
+        tone="danger", terminal=True, subagent="assistant", session=_ASSISTANT_SESSION,
     ),
 }
 

@@ -4324,12 +4324,12 @@ SOFTWARE.
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.119.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.119.0 sha256=1cb6694c45d084e6418a96fed4b879894b1bc887d592896001fccca3e8285791 -->
-## @agentclientprotocol/claude-agent-acp latest -> 0.119.0 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fclaude-agent-acp%7Clatest%20-%3E%200.119.2%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fclaude-agent-acp%2Fv%2F0.119.2 sha256=24535ad0e37760ec3a47b0b0862e26f16df243bef78a3c807956e8a0a4cc8089 -->
+## @agentclientprotocol/claude-agent-acp latest -> 0.119.2 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.119.0
+Package: https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp/v/0.119.2
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.119.0
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fclaude-agent-acp/0.119.2
 
 ### Attribution Statements
 
@@ -4345,7 +4345,7 @@ Copyright 2025 Zed Industries, Inc. and contributors
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.119.0.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claude-agent-acp-0.119.2.tgz#package/LICENSE
 
 ````text
 
@@ -4543,12 +4543,12 @@ Source: https://registry.npmjs.org/@agentclientprotocol/claude-agent-acp/-/claud
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.16.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.16.1 sha256=c31234f69c1d7e7d780f5d1c90e8872c0f959099df4a3681ad7dfe11516ef7a1 -->
-## @agentclientprotocol/codex-acp latest -> 2.16.1 (UNPINNED) (Apache-2.0)
+<!-- notice:start Node.js%7C%40agentclientprotocol%2Fcodex-acp%7Clatest%20-%3E%202.17.0%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2F%40agentclientprotocol%2Fcodex-acp%2Fv%2F2.17.0 sha256=04c2f007fc23a8fb587d6462ab9b7f851e0a6474475586f020689c43d4f04d2e -->
+## @agentclientprotocol/codex-acp latest -> 2.17.0 (UNPINNED) (Apache-2.0)
 
-Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.16.1
+Package: https://www.npmjs.com/package/@agentclientprotocol/codex-acp/v/2.17.0
 
-License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.16.1
+License reference: https://registry.npmjs.org/%40agentclientprotocol%2Fcodex-acp/2.17.0
 
 ### Attribution Statements
 
@@ -4564,7 +4564,7 @@ Copyright 2025 JetBrains s.r.o.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.16.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/@agentclientprotocol/codex-acp/-/codex-acp-2.17.0.tgz#package/LICENSE
 
 ````text
    Copyright 2025 JetBrains s.r.o.
@@ -5711,12 +5711,12 @@ This software is provided by the copyright holders and contributors “as is” 
 
 <!-- notice:end -->
 
-<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.12.1%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.12.1 sha256=68597472f5697fc0d6fdac73e50c597c4e28de600ecc5034de8b37255cf9cb08 -->
-## skills latest -> 1.12.1 (UNPINNED) (MIT)
+<!-- notice:start Node.js%7Cskills%7Clatest%20-%3E%201.12.2%20%28UNPINNED%29%7Chttps%3A%2F%2Fwww.npmjs.com%2Fpackage%2Fskills%2Fv%2F1.12.2 sha256=cca780fddcaa07ebc63f7c96ec44185db68c94dd0ac27f392582b87654ec9fb4 -->
+## skills latest -> 1.12.2 (UNPINNED) (MIT)
 
-Package: https://www.npmjs.com/package/skills/v/1.12.1
+Package: https://www.npmjs.com/package/skills/v/1.12.2
 
-License reference: https://registry.npmjs.org/skills/1.12.1
+License reference: https://registry.npmjs.org/skills/1.12.2
 
 ### Attribution Statements
 
@@ -5732,7 +5732,7 @@ Copyright (c) 2026 Vercel, Inc.
 
 #### package/LICENSE
 
-Source: https://registry.npmjs.org/skills/-/skills-1.12.1.tgz#package/LICENSE
+Source: https://registry.npmjs.org/skills/-/skills-1.12.2.tgz#package/LICENSE
 
 ````text
 MIT License

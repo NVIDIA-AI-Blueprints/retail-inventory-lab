@@ -21,6 +21,7 @@ from inventory_arena.services.eventbus import EventBus
 from inventory_arena.services.experiments import ExperimentService, ExperimentStatus
 from inventory_arena.services.registry import Registry
 from inventory_arena.services.subagents import (
+    ARENA_TOKEN_HEADER,
     ACPSubagentBackend,
     SubagentJob,
     SubagentJobStatus,
@@ -37,6 +38,7 @@ from inventory_arena.services.subagents.models import (
     SubagentReconciliation,
     SubagentReconciliationAction,
 )
+from inventory_arena.services.subagents.prompts import build_subagent_prompt
 from pipeline_test_utils import SCORE_CATALOG, experiment_registry
 
 DEVELOP, JUDGE, SUCCESS = ExperimentStatus.DEVELOP, ExperimentStatus.JUDGE, ExperimentStatus.SUCCESS
@@ -98,7 +100,8 @@ class _Agent:
             context.on_created(session_id)
         return session_id
 
-    async def resume(self, thread_id: str, *, read_only: bool = False) -> str:
+    async def resume(self, thread_id: str, context: SubagentSessionContext | None = None) -> str:
+        self.contexts.append(context)
         return thread_id
 
     async def release(self, thread_id: str) -> None:
@@ -139,15 +142,19 @@ class _Arena:
 
     def __init__(self, root: Path) -> None:
         self.bus = EventBus()
+        self.assistant = _Agent("assistant")
         self.developer, self.judge = _Agent("developer"), _Agent("judge", isolated=True)
         evaluator = EvaluationProcessBackend(config=EvaluationConfig(runner=["bash", "evaluation/run.sh"]))
         self.subagents = SubagentService(
-            backends={"developer": self.developer, "evaluator": evaluator, "judge": self.judge},  # type: ignore[dict-item]
+            backends={
+                "developer": self.developer, "judge": self.judge, "assistant": self.assistant,  # type: ignore[dict-item]
+                "evaluator": evaluator,
+            },
             registry=Registry(root / ".arena" / "subagents", record_type=SubagentJob, key=lambda job: job.run_id),
             event_bus=self.bus,
             workspace_root=root,
             session_root=root.parent / "agent-root" / "sessions",
-            arena_mcp_urls={"judge": _JUDGE_URL},
+            arena_mcp_urls={"judge": _JUDGE_URL, "manager": "http://localhost:57341/mcp/"},
         )
         self.experiments = ExperimentService(
             registry=experiment_registry(root), repo_root=root, metric_catalog=SCORE_CATALOG,
@@ -298,6 +305,47 @@ def test_a_judge_send_back_returns_to_develop_and_the_next_review_succeeds(tmp_p
         first, second = arena.jobs("developer")
         assert second.thread_id == first.thread_id
         assert "Decision: DEVELOP." in [message.content for message in second.messages]
+        await arena.stop()
+
+    asyncio.run(scenario())
+
+
+def test_assistant_answers_in_place_and_resumes(tmp_path: Path) -> None:
+    """A question keeps the finished experiment and its metrics; a second question resumes the assistant."""
+
+    async def scenario() -> None:
+        arena = _Arena(tmp_path)
+        arena.judge.turn = _decide(arena.experiments, SUCCESS)
+        await arena.start()
+        experiment_id = arena.experiments.create(name="Policy", slug="policy").id
+        await arena.experiments.move(experiment_id, DEVELOP, message="Build it.")
+        await _until(lambda: arena.experiments.get(experiment_id).status is SUCCESS)
+        await _until(lambda: all(job.status in TERMINAL_SUBAGENT_JOB_STATUSES for job in arena.jobs()))
+
+        await arena.experiments.send_message(experiment_id, "Why does it order early?")
+        await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
+
+        answered = arena.experiments.get(experiment_id)
+        assert (answered.status, answered.metrics, answered.returns) == (SUCCESS, {"score": 7}, 0)
+        assert (answered.messages[-1].author, answered.messages[-1].content) == ("assistant", "The assistant is done.")
+        context = arena.assistant.contexts[-1]
+        assert context is not None and context.read_only and context.cwd is None
+        (server,) = context.mcp_servers
+        first_token = dict(server.headers)[ARENA_TOKEN_HEADER]
+        assert server.url == _JUDGE_URL
+        assert arena.subagents.resolve_session_token(first_token) is None
+        assert build_subagent_prompt(arena.jobs("assistant")[-1]).endswith("> Why does it order early?")
+
+        await arena.experiments.send_message(experiment_id, "What about week three?")
+        await _until(lambda: arena.experiments.get(experiment_id).current_run_id is None)
+        first, second = arena.jobs("assistant")
+        assert second.thread_id == first.thread_id
+        resumed = arena.assistant.contexts[-1]
+        assert resumed is not None and resumed.read_only and resumed.cwd is None
+        second_token = dict(resumed.mcp_servers[0].headers)[ARENA_TOKEN_HEADER]
+        assert second_token != first_token
+        assert arena.subagents.resolve_session_token(second_token) is None
+        assert build_subagent_prompt(second).endswith("> What about week three?")
         await arena.stop()
 
     asyncio.run(scenario())

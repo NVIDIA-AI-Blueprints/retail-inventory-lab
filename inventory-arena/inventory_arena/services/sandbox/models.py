@@ -20,8 +20,8 @@ GpuRequest = Literal["all", "none"] | int
 class SandboxedAgent:
     """What one ACP subagent's sandbox needs: its configuration, and its stage's session options.
 
-    ``writes`` gives it ``src/``, ``configs/`` and ``runs/``; ``judge_endpoint`` lets it
-    reach the judge endpoint; ``session_root`` holds its isolated session directories.
+    ``writes`` gives it ``src/``, ``configs/`` and ``runs/``; ``arena_mcp`` lets it
+    reach the selected MCP endpoint; ``session_root`` holds its isolated session directories.
     ``model_hosts`` are endpoint entries it may reach beyond its preset's model service.
     """
 
@@ -29,7 +29,7 @@ class SandboxedAgent:
     env: tuple[str, ...] = ()
     model_hosts: tuple[str, ...] = ()
     writes: bool = False
-    judge_endpoint: bool = False
+    arena_mcp: Literal["judge", "manager"] | None = None
     session_root: Path | None = None
 
 
