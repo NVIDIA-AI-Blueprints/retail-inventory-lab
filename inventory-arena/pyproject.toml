@@ -12,7 +12,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Jeremy Coupe" }, { name = "Ryan Kraus" }]
 dependencies = [
-    "fastmcp>=4.2.9,<4.3",
+    "fastmcp>=4.2.10,<4.3",
     # FastAPI 0.x reserves compatibility for patch releases.
     "fastapi>=0.168.0,<0.169",
     # FastAPI 0.165 passes get_logger arguments positionally; 1.46.0 makes them keyword-only.
